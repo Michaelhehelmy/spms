@@ -328,7 +328,6 @@ def validate_policy_config(action_policy_json: str = "", property_rules: str = "
             "roles": r.get("roles") or [],
             "reason": _norm(r.get("reason")),
         })
-    pr = property_rules if property_rules is not None else services.get_setting("assistant_property_rules", "")
     prop = load_property_rules() if property_rules is None else []
     if property_rules is not None:
         # temporarily parse by setting local? easier to parse directly
