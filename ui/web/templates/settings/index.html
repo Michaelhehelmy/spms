@@ -331,6 +331,7 @@
     <form method="post" action="/assistant/models/rollback" class="inline sm-model-form" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit" class="ghost">Rollback model</button></form>
     <form method="post" action="/assistant/models/pull-bundle" class="inline sm-model-form" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit" class="ghost">Pull active bundle models</button></form>
     <form method="post" action="/assistant/models/pull-bundle-job" class="inline sm-model-form" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit" class="ghost">Pull in background job</button></form>
+    <button type="button" class="ghost" onclick="location.reload()">Refresh status/jobs</button>
     <a class="button-like ghost" href="/assistant/smart/status" target="_blank">Smart status JSON</a>
     <a class="button-like ghost" href="/assistant/policy/audit" target="_blank">Policy audit JSON</a>
     <a class="button-like ghost" href="/assistant/models/jobs" target="_blank">Model jobs JSON</a>
@@ -362,6 +363,61 @@
     </table></div>
   </details>
   {% endif %}
+  <details style="margin-top:10px" open><summary>Sanitized datasets &amp; fine-tune jobs ({{ (sm.training_datasets or [])|length }} datasets)</summary>
+    <p class="muted small">Explicit operator actions only. Datasets are built from controlled app data, sanitized for PII/secrets, versioned, and quality-gated. No silent uploads/downloads. Deterministic engine remains source of truth.</p>
+    <form method="post" action="/assistant/training/build-dataset" class="inline sm-model-form" style="margin:6px 0">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <button type="submit">Build sanitized dataset</button>
+      <span class="muted small">Creates versioned JSONL + manifest under data/datasets/processed.</span>
+    </form>
+    <div style="overflow:auto;margin-top:6px">
+      <table>
+        <tr><th>Dataset</th><th>Status</th><th>Records</th><th>Size</th><th>Fingerprint</th><th>Created</th></tr>
+        {% for ds in (sm.training_datasets or [])[:10] %}
+        <tr>
+          <td><code style="font-size:11px">{{ ds.id }}</code><div class="muted small">{{ ds.path or ds.jsonl_path or '' }}</div></td>
+          <td>{% if ds.status in ['ready','success'] %}<span class="ok">{{ ds.status or 'ready' }}</span>{% elif ds.status %}<span class="warn">{{ ds.status }}</span>{% else %}<span class="muted">unknown</span>{% endif %}</td>
+          <td class="muted">{{ ds.record_count or 0 }}</td>
+          <td class="muted">{{ ds.bytes or ds.size_bytes or 0 }}</td>
+          <td class="muted" style="font-size:11px">{{ (ds.fingerprint or ds.sha256 or '')[:12] }}</td>
+          <td class="muted">{{ ds.created_at or '' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">No sanitized datasets yet. Build one before fine-tuning/eval dataset lineage workflows.</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+    <hr style="margin:10px 0;border:none;border-top:1px solid #ddd"/>
+    <form method="post" action="/assistant/models/finetune" class="sm-model-form" style="display:grid;gap:6px;max-width:720px">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>Model
+        <select name="model_id">
+          {% for m in sm.catalog or [] %}
+          {% if m.id != 'deterministic-core' %}
+          <option value="{{ m.id }}">{{ m.name or m.id }} ({{ m.id }})</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+      </label>
+      <label>Dataset
+        <select name="dataset_id">
+          <option value="">Controlled defaults (no specific dataset)</option>
+          {% for ds in (sm.training_datasets or [])[:20] %}
+          <option value="{{ ds.id }}">{{ ds.id }} · {{ ds.record_count or 0 }} records</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Backend
+        <select name="backend">
+          <option value="sklearn">sklearn (intent, fast/local)</option>
+          <option value="setfit">setfit (intent, heavier)</option>
+          <option value="llm_lora">llm_lora (LLM fine-tune prep/GPU recommended)</option>
+        </select>
+      </label>
+      <button type="submit">Start fine-tune job</button>
+      <span class="muted small">Creates a background job with model+dataset lineage. Unsupported model/backend combos are rejected.</span>
+    </form>
+  </details>
   {% if sm.policy_audit %}
   <details style="margin-top:10px"><summary>Recent policy audit ({{ sm.policy_audit|length }})</summary>
     <div style="overflow:auto"><table><tr><th>At</th><th>Effect</th><th>Intent/Action</th><th>Rule</th><th>Reason</th></tr>

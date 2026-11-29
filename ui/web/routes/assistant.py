@@ -428,6 +428,7 @@ async def assistant_ask(request: Request):
                 "user_message": message,
                 "ui_actions": result.get("ui_actions") or [],
                 "proposed_action": result.get("proposed_action") or None,
+                "policy": result.get("policy"),
                 "relevant_playbooks": (result.get("relevant_playbooks") or [])[:3],
                 "business_map": (result.get("business_map") or [])[:5],
             }
@@ -665,6 +666,29 @@ async def assistant_action_confirm(request: Request):
     pol = pending.get("policy") if isinstance(pending.get("policy"), dict) else {}
     if str(pol.get("effect") or "").lower() == "deny":
         msg = f"Action denied by policy: {pol.get('reason') or 'denied'}"
+        try:
+            from app_core.assistant import policy as policy_engine
+
+            sess = deps.get_session(request)
+            actor = {}
+            try:
+                actor = deps.current_actor(request)
+            except Exception:  # pragma: no cover
+                actor = {}
+            policy_engine.log_decision(
+                pol,
+                session_id=str(sess.get("assistant_session_id") or ""),
+                actor=str(actor.get("actor") or ""),
+                actor_user_id=actor.get("actor_user_id"),
+                actor_role=str(actor.get("actor_role") or "manager"),
+                message=str(pending.get("summary") or ""),
+                intent=str(pending.get("intent") or ""),
+                action_type=str(pending.get("type") or pending.get("action_type") or ""),
+                args=pending.get("args") if isinstance(pending.get("args"), dict) else {},
+                outcome="blocked_confirm",
+            )
+        except Exception:  # pragma: no cover
+            logger.debug("assistant confirm deny policy log failed", exc_info=True)
         if want_json:
             return {
                 "ok": False,
@@ -737,6 +761,7 @@ async def assistant_action_confirm(request: Request):
             "user_message": f"[confirm action] {pending.get('summary') or pending.get('type') or action_id}",
             "ui_actions": exec_result.get("ui_actions") or [],
             "action_result": exec_result,
+            "policy": (exec_result.get("policy") if isinstance(exec_result, dict) else None) or pending.get("policy"),
             "proposed_action": None,
         }
     )
@@ -755,6 +780,8 @@ async def assistant_action_confirm(request: Request):
             if isinstance((exec_result or {}).get("ui_actions"), list)
             else [],
         }
+        if isinstance((exec_result or {}).get("verification"), dict):
+            safe_exec["verification"] = _json_safe_value((exec_result or {}).get("verification"))
         if exec_policy:
             safe_exec["policy"] = _json_safe_value(exec_policy)  # pragma: no cover
         if not ok and (exec_result or {}).get("error"):
@@ -835,7 +862,32 @@ async def assistant_action_cancel(request: Request):
             request, partial_template="assistant/_messages.html", partial_context=ctx, redirect_url="/assistant"
         )
 
+    cancelled_policy = pending.get("policy") if isinstance(pending, dict) and isinstance(pending.get("policy"), dict) else None
     if pending:
+        try:
+            from app_core.assistant import policy as policy_engine
+
+            sess = deps.get_session(request)
+            actor = {}
+            try:
+                actor = deps.current_actor(request)
+            except Exception:  # pragma: no cover
+                actor = {}
+            pol_for_log = cancelled_policy or {"effect": "ask", "reason": "Action cancelled by user"}
+            policy_engine.log_decision(
+                pol_for_log,
+                session_id=str(sess.get("assistant_session_id") or ""),
+                actor=str(actor.get("actor") or ""),
+                actor_user_id=actor.get("actor_user_id"),
+                actor_role=str(actor.get("actor_role") or "manager"),
+                message=str(pending.get("summary") or ""),
+                intent=str(pending.get("intent") or ""),
+                action_type=str(pending.get("type") or pending.get("action_type") or ""),
+                args=pending.get("args") if isinstance(pending.get("args"), dict) else {},
+                outcome="cancelled",
+            )
+        except Exception:  # pragma: no cover
+            logger.debug("assistant cancel policy log failed", exc_info=True)
         clear_pending_action(request)
         hist = _history(request)
         hist.append(
@@ -851,6 +903,7 @@ async def assistant_action_cancel(request: Request):
                 "user_message": f"[cancel action] {pending.get('summary') or pending.get('type') or ''}",
                 "ui_actions": [],
                 "proposed_action": None,
+                "policy": cancelled_policy,
             }
         )
         deps.get_session(request)["assistant_history"] = hist[-40:]
@@ -859,7 +912,10 @@ async def assistant_action_cancel(request: Request):
         msg = "No pending action to cancel."
 
     if want_json:
-        return {"ok": True, "answer": msg, "pending_action": None, "proposed_action": None, "ui_actions": []}
+        resp = {"ok": True, "answer": msg, "pending_action": None, "proposed_action": None, "ui_actions": []}
+        if cancelled_policy:
+            resp["policy"] = _json_safe_value(cancelled_policy)
+        return resp
 
     deps.add_flash(request, msg, "info" if pending else "warning")
     shown = _history(request)[-20:]
@@ -880,9 +936,18 @@ async def assistant_action_cancel(request: Request):
 
 @router.post("/assistant/clear")
 async def assistant_clear(request: Request):
-    form = await deps.get_form(request)
-    deps.get_session(request)["assistant_history"] = []
+    await deps.get_form(request)
+    sess = deps.get_session(request)
+    sess["assistant_history"] = []
     clear_pending_action(request)
+    try:
+        from app_core.assistant import memory as assistant_memory
+
+        sid = str(sess.get("assistant_session_id") or "").strip()
+        if sid:
+            assistant_memory.clear_session(sid)
+    except Exception:  # pragma: no cover
+        logger.debug("assistant_clear: failed to clear session memory", exc_info=True)
     ctx = {
         "request": request,
         "history": [],
@@ -1443,6 +1508,34 @@ async def assistant_models_job_fail(request: Request, job_id: int):
     except Exception:  # pragma: no cover
         logger.exception("assistant_models_job_fail_failed")
         return Response(content=json.dumps({"ok": False, "error": "job_fail_failed"}), media_type="application/json", status_code=500)
+
+
+@router.post("/assistant/models/finetune")
+async def assistant_models_finetune(request: Request):
+    if not _assistant_allowed(request):
+        return Response(content=json.dumps({"ok": False, "error": "unlock_required"}), media_type="application/json", status_code=403)  # pragma: no cover
+    form = await request.form()
+    try:
+        deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
+    except Exception:  # pragma: no cover
+        return Response(content=json.dumps({"ok": False, "error": "csrf"}), media_type="application/json", status_code=403)
+    try:
+        from app_core.assistant import training as at
+        actor = "manager"
+        try:
+            actor = str((deps.current_actor(request) or {}).get("actor") or actor) if hasattr(deps, "current_actor") else actor
+        except Exception:  # pragma: no cover
+            pass  # pragma: no cover
+        res = at.start_finetune_job(
+            model_id=str(form.get("model_id") or form.get("id") or ""),
+            dataset_id=str(form.get("dataset_id") or ""),
+            backend=str(form.get("backend") or ""),
+            actor=actor,
+        )
+        return _json_safe_value(res)
+    except Exception:  # pragma: no cover
+        logger.exception("assistant_models_finetune_failed")
+        return Response(content=json.dumps({"ok": False, "error": "finetune_failed"}), media_type="application/json", status_code=500)
 
 
 @router.post("/assistant/models/pull-bundle-job")

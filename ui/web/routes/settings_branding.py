@@ -205,6 +205,12 @@ def settings(request: Request, tab: str = "general"):
                 m["availability_reason"] = f"eval_gate_blocked:{m.get('eval_block_reason') or 'failed'}"
                 if m.get("installed"):
                     m["status"] = "blocked_by_eval_gate"
+        training_datasets = []
+        try:
+            from app_core.assistant import training as at
+            training_datasets = at.list_sanitized_datasets(limit=10)
+        except Exception:
+            training_datasets = []
         assistant_smart = {
             "enabled": str(services.get_setting("assistant_smart_enabled", "false")).lower() == "true",
             "active_model": str(services.get_setting("assistant_smart_model", "") or ""),
@@ -213,6 +219,7 @@ def settings(request: Request, tab: str = "general"):
             "policy_audit": policy.list_policy_audit(limit=20),
             "eval_gate_enabled": eval_gate_enabled,
             "eval_threshold": eval_threshold,
+            "training_datasets": training_datasets,
         }
     except Exception:
         logger.debug("web.settings: failed to load assistant smart status", exc_info=True)

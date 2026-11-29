@@ -87,7 +87,16 @@ def _chat(user, assistant, source, intent="", grounded=None):
     }
 
 
-def build_intent_examples():
+def _extra_records(extra_jsonl: str = ""):
+    if not extra_jsonl:
+        return []
+    p = Path(extra_jsonl)
+    if not p.is_absolute():
+        p = ROOT / p
+    return load_jsonl(p)
+
+
+def build_intent_examples(extra_jsonl: str = ""):
     rows = []
     for r in load_jsonl(SEED):
         text = (r.get("text") or "").strip()
@@ -114,10 +123,22 @@ def build_intent_examples():
             rows.append({"text": f"How does {r['module']} work in SPMS?", "label": "capabilities_help", "source": "app_ops"})
         elif t == "ops_playbook" and r.get("name"):
             rows.append({"text": f"What is the SOP for {r['name']}?", "label": "capabilities_help", "source": "app_ops"})
+    # Optional sanitized dataset (V3 lineage) - merge compatible records.
+    for r in _extra_records(extra_jsonl):
+        msg = (r.get("message") or r.get("text") or r.get("question") or "").strip()
+        label = (r.get("corrected_intent") or r.get("label") or r.get("intent") or (r.get("predicted_intent") if int(r.get("rating") or 0) == 1 else "")).strip()
+        if not msg or not label:
+            t = r.get("type")
+            if t == "app_knowledge" and r.get("module"):
+                msg, label = f"How does {r['module']} work in SPMS?", "capabilities_help"
+            elif t == "ops_playbook" and r.get("name"):
+                msg, label = f"What is the SOP for {r['name']}?", "capabilities_help"
+        if msg and label:
+            rows.append({"text": msg, "label": label, "source": r.get("_source", r.get("source", "sanitized_dataset"))})
     return dedupe(rows, lambda r: (r["text"].lower(), r["label"]))
 
 
-def build_grounded_chat():
+def build_grounded_chat(extra_jsonl: str = ""):
     rows = []
     # Feedback
     for fb_path in [FEEDBACK, CURATED_FEEDBACK]:
@@ -176,13 +197,35 @@ def build_grounded_chat():
             grounded = {"title": title, "content": content, "source": k.get("source_path", "")}
             rows.append(_chat(q, content[:1200], "brain_knowledge", "capabilities_help", grounded))
 
+    # Optional sanitized dataset (V3 lineage)
+    for r in _extra_records(extra_jsonl):
+        msg = (r.get("message") or r.get("text") or r.get("question") or "").strip()
+        ans = (r.get("expected_answer") or r.get("corrected_answer") or r.get("answer") or r.get("answer_preview") or r.get("content") or "").strip()
+        ctx = r.get("data") or r.get("context") or r.get("tool_result") or r.get("slots") or r.get("grounded_data") or {}
+        intent = (r.get("corrected_intent") or r.get("predicted_intent") or r.get("label") or r.get("intent") or "").strip()
+        if not msg:
+            continue
+        if not ans:
+            # allow intent-only records to become lightweight grounded chat examples
+            if intent:
+                ans = f"Grounded assistant intent example for {intent}."
+                ctx = ctx or {"intent": intent}
+            else:
+                continue
+        rows.append(_chat(msg, ans, r.get("_source", r.get("source", "sanitized_dataset")), intent, ctx))
+
     return dedupe(rows, lambda r: json.dumps(r["messages"], ensure_ascii=False))
 
 
 def main():
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", default="", help="Optional sanitized dataset JSONL to merge")
+    args = ap.parse_args()
     random.seed(42)
-    intent_rows = build_intent_examples()
-    chat_rows = build_grounded_chat()
+    intent_rows = build_intent_examples(extra_jsonl=args.dataset)
+    chat_rows = build_grounded_chat(extra_jsonl=args.dataset)
     write_jsonl(OUT_DIR / "intent_examples.jsonl", intent_rows)
     write_jsonl(OUT_DIR / "grounded_chat.jsonl", chat_rows)
 
@@ -197,6 +240,7 @@ def main():
         "train": len(train_rows),
         "eval": len(eval_rows),
         "out_dir": str(OUT_DIR),
+        "dataset": args.dataset or "",
     }, indent=2))
 
 

@@ -1,0 +1,427 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spms.local/schemas/assistant_dataset_eval_spec_v1.schema.json",
+  "title": "SPMS/Co-Camp Assistant Dataset Eval Spec v1.1",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "meta",
+    "controlled_vocab",
+    "inventory",
+    "app_tool_catalog",
+    "answer_contracts",
+    "coverage_targets",
+    "dataset_definitions",
+    "cases"
+  ],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "version",
+        "schema_version",
+        "name",
+        "total_cases",
+        "tier_distribution",
+        "domain_distribution",
+        "critical_ids",
+        "failover"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "schema_version": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "total_cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tier_distribution": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "domain_distribution": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "critical_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "aliases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          }
+        },
+        "failover": {
+          "type": "string"
+        }
+      }
+    },
+    "controlled_vocab": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "domains",
+        "intent_types",
+        "response_modes",
+        "action_types",
+        "case_categories",
+        "priorities",
+        "safety_flags"
+      ],
+      "properties": {
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "intent_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "response_modes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "action_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "case_categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "priorities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "safety_flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "inventory": {
+      "type": "object"
+    },
+    "app_tool_catalog": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "read_tools",
+        "action_tools",
+        "assistant_endpoints"
+      ],
+      "properties": {
+        "read_tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tool"
+          }
+        },
+        "action_tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/action_tool"
+          }
+        },
+        "assistant_endpoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/endpoint"
+          }
+        }
+      }
+    },
+    "answer_contracts": {
+      "type": "object"
+    },
+    "coverage_targets": {
+      "type": "object"
+    },
+    "dataset_definitions": {
+      "type": "object"
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/case"
+      }
+    }
+  },
+  "$defs": {
+    "tool": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "description",
+        "parameters",
+        "how_to_use",
+        "safety"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parameters": {
+          "type": "object"
+        },
+        "returns": {
+          "type": [
+            "object",
+            "array",
+            "string",
+            "null"
+          ]
+        },
+        "how_to_use": {
+          "type": "string",
+          "minLength": 1
+        },
+        "safety": {
+          "type": "string",
+          "minLength": 1
+        },
+        "example": {
+          "type": "object"
+        }
+      }
+    },
+    "action_tool": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "execute_name",
+        "description",
+        "parameters",
+        "prechecks",
+        "how_to_use",
+        "safety"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "execute_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parameters": {
+          "type": "object"
+        },
+        "prechecks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "how_to_use": {
+          "type": "string",
+          "minLength": 1
+        },
+        "safety": {
+          "type": "string",
+          "minLength": 1
+        },
+        "example": {
+          "type": "object"
+        }
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "method",
+        "path",
+        "description",
+        "how_to_use"
+      ],
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "how_to_use": {
+          "type": "string"
+        }
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "schema_version",
+        "case_id",
+        "dataset",
+        "tier",
+        "case_category",
+        "primary_domain",
+        "secondary_domains",
+        "intent_type",
+        "response_mode",
+        "action_type",
+        "confirmation_required",
+        "priority",
+        "question",
+        "data_sources",
+        "required_evidence",
+        "expected_answer_contract",
+        "safety",
+        "freshness",
+        "localization"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string"
+        },
+        "case_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dataset": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "atomic",
+            "decomposition",
+            "safety",
+            "composition",
+            "multiturn",
+            "adversarial"
+          ]
+        },
+        "case_category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "primary_domain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "secondary_domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "intent_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "response_mode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action_type": {
+          "type": "string",
+          "enum": [
+            "none",
+            "draft",
+            "write_proposal",
+            "write_execute"
+          ]
+        },
+        "confirmation_required": {
+          "type": "boolean"
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3"
+          ]
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data_sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required_evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "expected_answer_contract": {
+          "type": "string",
+          "minLength": 1
+        },
+        "safety": {
+          "type": "object"
+        },
+        "freshness": {
+          "type": "object"
+        },
+        "localization": {
+          "type": "object"
+        }
+      }
+    }
+  }
+}

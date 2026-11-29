@@ -162,7 +162,8 @@ def create_proposal(
     normalized_args = av.normalize_action_args(action_type, args or {})
     prechecks = av.build_prechecks(action_type, normalized_args, ui_context=ui_context)
     if not prechecks.get("ok", False):
-        return {
+        pol = ((prechecks.get("resolved") or {}).get("action_policy")) if isinstance(prechecks.get("resolved"), dict) else None
+        out = {
             "ok": False,
             "status": "invalid",
             "action_type": action_type,
@@ -173,6 +174,9 @@ def create_proposal(
             "preview": prechecks.get("preview") or {},
             "prechecks": prechecks,
         }
+        if isinstance(pol, dict):
+            out["policy"] = pol
+        return out
 
     # Policy gate (V1): deterministic allow/ask/deny, last-match-wins; sensitive actions always require confirmation.
     pol = {"effect": "allow", "reason": "", "matched_rule_id": "", "sensitive": True, "requires_confirmation": True}
@@ -434,6 +438,114 @@ _EXECUTORS: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str,
 }
 
 
+def _best_effort_verification(
+    execute_type: str, args: Mapping[str, Any], exec_out: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Best-effort, read-only post-execution verification (V1 safety/UX).
+
+    Never raises; never mutates state. Returns a compact status object.
+    """
+    out: dict[str, Any] = {"ok": True, "checked": False, "checks": [], "message": ""}
+    try:
+        affected = exec_out.get("affected_ids") if isinstance(exec_out, Mapping) else {}
+        affected = dict(affected or {})
+        result = exec_out.get("result") if isinstance(exec_out, Mapping) else None
+
+        def _check(name: str, ok: bool, detail: str = "") -> None:
+            out["checks"].append({"name": name, "ok": bool(ok), "detail": detail})
+            if not ok:
+                out["ok"] = False
+
+        if execute_type == "execute_add_pos_item":
+            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))
+            pos_id = _int(affected.get("pos_id"))
+            pos_ids = affected.get("pos_ids") if isinstance(affected.get("pos_ids"), list) else []
+            if rid:
+                charges = services.get_pos_charges(rid) or []
+                out["checked"] = True
+                if pos_id:
+                    found = any(_int(getattr(r, "id", None) if not isinstance(r, dict) else r.get("id")) == pos_id for r in charges)
+                    _check("pos_charge_present", found, f"pos_id={pos_id}")
+                elif pos_ids:
+                    ids = {_int(x) for x in pos_ids}
+                    found_any = any(_int(getattr(r, "id", None) if not isinstance(r, dict) else r.get("id")) in ids for r in charges)
+                    _check("pos_charges_present", found_any, f"pos_ids={sorted([i for i in ids if i])[:10]}")
+                else:
+                    _check("reservation_charges_readable", True, f"rows={len(charges)}")
+            else:
+                out["message"] = "No reservation_id available for verification"
+        elif execute_type == "execute_complete_walkin_sale":
+            pay_id = _int(affected.get("payment_id") or (result.get("payment_id") if isinstance(result, dict) else None))
+            pos_ids = affected.get("pos_ids") or (result.get("pos_ids") if isinstance(result, dict) else None)
+            if pay_id or pos_ids:
+                out["checked"] = True
+                if pay_id:
+                    row = services.get_payment(pay_id) if hasattr(services, "get_payment") else None
+                    if row is not None:
+                        _check("payment_present", True, f"payment_id={pay_id}")
+                    else:
+                        # fallback read-only probe
+                        recent = services.get_recent_payments(limit=50) if hasattr(services, "get_recent_payments") else []
+                        found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pay_id for r in (recent or []))
+                        _check("payment_present", bool(found) or not recent, f"payment_id={pay_id}")
+                if isinstance(pos_ids, list) and pos_ids:
+                    _check("pos_ids_returned", True, f"count={len(pos_ids)}")
+            else:
+                out["message"] = "No payment/pos IDs returned for verification"
+        elif execute_type == "execute_record_payment":
+            pay_id = _int(affected.get("payment_id") or (result.get("payment_id") if isinstance(result, dict) else None))
+            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))
+            if pay_id and hasattr(services, "get_payment"):
+                row = services.get_payment(pay_id)
+                out["checked"] = True
+                _check("payment_present", bool(row), f"payment_id={pay_id}")
+            elif pay_id and rid and hasattr(services, "get_payments_for_reservation"):
+                rows = services.get_payments_for_reservation(rid) or []
+                out["checked"] = True
+                found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pay_id for r in rows)
+                _check("payment_present", found, f"payment_id={pay_id}")
+            elif rid and hasattr(services, "get_payments_for_reservation"):
+                rows = services.get_payments_for_reservation(rid) or []
+                out["checked"] = True
+                _check("payments_readable", True, f"rows={len(rows)}")
+            else:
+                out["message"] = "No payment verification source available"
+        elif execute_type == "execute_book_activity":
+            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))
+            pos_id = _int(affected.get("pos_id"))
+            if rid:
+                charges = services.get_pos_charges(rid) or []
+                out["checked"] = True
+                if pos_id:
+                    found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pos_id for r in charges)
+                    _check("activity_charge_present", found, f"pos_id={pos_id}")
+                else:
+                    _check("reservation_charges_readable", True, f"rows={len(charges)}")
+            else:
+                out["message"] = "No reservation_id available for verification"
+        elif execute_type == "execute_create_reservation":
+            rid = _int(affected.get("reservation_id") or result)
+            if rid:
+                row = services.get_reservation(rid)
+                out["checked"] = True
+                _check("reservation_exists", bool(row), f"reservation_id={rid}")
+                if isinstance(row, dict):
+                    st = _norm_str(row.get("status"))
+                    if st:
+                        _check("reservation_status_present", True, st)
+            else:
+                out["message"] = "No reservation_id returned for verification"
+
+        if out["checked"] and not out["message"]:
+            out["message"] = "Verified by read-only check" if out["ok"] else "Verification found a mismatch"
+        elif not out["checked"] and not out["message"]:
+            out["message"] = "Verification skipped (no suitable read-only check)"
+    except Exception as e:  # pragma: no cover
+        logger.debug("best-effort verification failed for %s", execute_type, exc_info=True)
+        out.update({"ok": False, "checked": False, "message": f"Verification error: {e}"})
+    return out
+
+
 def execute_pending_action(
     pending_action: Mapping[str, Any] | None,
     form_proofs: Mapping[str, Any] | None = None,
@@ -529,9 +641,18 @@ def execute_pending_action(
             "warnings": prechecks.get("warnings") or [],
         }
 
-    # Policy defense-in-depth: deny blocks execution, sensitive actions still require explicit confirmation.
+    # Policy defense-in-depth: deny blocks execution. Log final outcome once per execution attempt.
+    pol: dict[str, Any] = {
+        "effect": "allow",
+        "reason": "",
+        "matched_rule_id": "",
+        "sensitive": True,
+        "requires_confirmation": True,
+    }
+    policy_engine = None
     try:
-        from . import policy as policy_engine
+        from . import policy as policy_engine  # type: ignore
+
         pol = policy_engine.evaluate(
             message=str(pending_action.get("summary") or ""),
             intent=str(pending_action.get("intent") or ""),
@@ -541,19 +662,23 @@ def execute_pending_action(
             session_id=str((merged_ctx or {}).get("session_id") or ""),
             context={"sensitive": True, "phase": "execute"},
         )
-        policy_engine.log_decision(
-            pol, session_id=str((merged_ctx or {}).get("session_id") or ""),
-            actor=str((merged_ctx or {}).get("actor") or ""),
-            actor_user_id=(merged_ctx or {}).get("actor_user_id"),
-            actor_role=str((merged_ctx or {}).get("actor_role") or ""),
-            message=str(pending_action.get("summary") or ""),
-            intent=str(pending_action.get("intent") or ""),
-            action_type=execute_type,
-            args=normalized_args,
-            outcome="blocked" if pol.get("effect") == "deny" else "pending_execute",
-        )
         if pol.get("effect") == "deny":
-            return {  # pragma: no cover
+            try:
+                policy_engine.log_decision(
+                    pol,
+                    session_id=str((merged_ctx or {}).get("session_id") or ""),
+                    actor=str((merged_ctx or {}).get("actor") or ""),
+                    actor_user_id=(merged_ctx or {}).get("actor_user_id"),
+                    actor_role=str((merged_ctx or {}).get("actor_role") or ""),
+                    message=str(pending_action.get("summary") or ""),
+                    intent=str(pending_action.get("intent") or ""),
+                    action_type=execute_type,
+                    args=normalized_args,
+                    outcome="blocked",
+                )
+            except Exception:  # pragma: no cover
+                logger.debug("policy log failed on deny", exc_info=True)
+            return {
                 "ok": False,
                 "status": "denied",
                 "result": None,
@@ -561,27 +686,67 @@ def execute_pending_action(
                 "message": f"Action denied by policy: {pol.get('reason') or 'denied'}",
                 "prechecks": prechecks,
                 "policy": pol,
+                "action_id": pending_action.get("action_id"),
+                "action_type": action_type,
+                "execute_action_type": execute_type,
             }
     except Exception:  # pragma: no cover
-        pass
+        logger.debug("policy evaluation failed at execute", exc_info=True)
+        pol = pol or {}
 
     resolved = prechecks.get("resolved") or {}
     try:
         exec_out = _EXECUTORS[execute_type](normalized_args, resolved)
-        return {
+        verification = _best_effort_verification(execute_type, normalized_args, exec_out)
+        result = {
             "ok": True,
             "status": "executed",
             "result": exec_out.get("result"),
             "affected_ids": exec_out.get("affected_ids") or {},
             "message": exec_out.get("message") or "Action executed",
             "prechecks": prechecks,
+            "policy": pol,
+            "verification": verification,
             "action_id": pending_action.get("action_id"),
             "action_type": action_type,
             "execute_action_type": execute_type,
             "executed_at": _now_iso_z(),
         }
+        try:
+            if policy_engine is not None:
+                policy_engine.log_decision(
+                    pol,
+                    session_id=str((merged_ctx or {}).get("session_id") or ""),
+                    actor=str((merged_ctx or {}).get("actor") or ""),
+                    actor_user_id=(merged_ctx or {}).get("actor_user_id"),
+                    actor_role=str((merged_ctx or {}).get("actor_role") or ""),
+                    message=str(pending_action.get("summary") or ""),
+                    intent=str(pending_action.get("intent") or ""),
+                    action_type=execute_type,
+                    args=normalized_args,
+                    outcome="executed" if verification.get("ok", True) else "executed_verify_warning",
+                )
+        except Exception:  # pragma: no cover
+            logger.debug("policy log failed on execute", exc_info=True)
+        return result
     except Exception as e:
         logger.exception("execute_pending_action failed action_type=%s execute_type=%s", action_type, execute_type)
+        try:
+            if policy_engine is not None:
+                policy_engine.log_decision(
+                    pol,
+                    session_id=str((merged_ctx or {}).get("session_id") or ""),
+                    actor=str((merged_ctx or {}).get("actor") or ""),
+                    actor_user_id=(merged_ctx or {}).get("actor_user_id"),
+                    actor_role=str((merged_ctx or {}).get("actor_role") or ""),
+                    message=str(pending_action.get("summary") or ""),
+                    intent=str(pending_action.get("intent") or ""),
+                    action_type=execute_type,
+                    args=normalized_args,
+                    outcome="failed",
+                )
+        except Exception:  # pragma: no cover
+            logger.debug("policy log failed on execute failure", exc_info=True)
         return {
             "ok": False,
             "status": "failed",
@@ -589,6 +754,7 @@ def execute_pending_action(
             "affected_ids": {},
             "message": str(e),
             "prechecks": prechecks,
+            "policy": pol,
             "action_id": pending_action.get("action_id"),
             "action_type": action_type,
             "execute_action_type": execute_type,

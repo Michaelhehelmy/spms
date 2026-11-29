@@ -191,11 +191,13 @@ def _catalog_model_status(m: dict[str, Any], *, active_id: str) -> dict[str, Any
     p = str(m.get("path") or "").strip()
     exists = False
     size_bytes = None
+    path_ok = True
     if p:
         try:
-            pp = Path(p).expanduser()
-            exists = pp.exists()
-            if exists and pp.is_file():
+            pp = Path(p).expanduser().resolve()
+            path_ok = is_approved_model_path(pp, allow_existing_anywhere=True)
+            exists = pp.exists() and pp.is_file()
+            if exists:
                 size_bytes = pp.stat().st_size
         except Exception:  # pragma: no cover
             exists = False
@@ -222,15 +224,33 @@ def _catalog_model_status(m: dict[str, Any], *, active_id: str) -> dict[str, Any
     except Exception:  # pragma: no cover
         threshold = 1.0
 
+    expected_checksum = str(m.get("checksum") or "").strip().lower()
+    checksum_ok = m.get("checksum_ok")
+    if checksum_ok is not None:
+        checksum_ok = bool(checksum_ok)
+    verified = bool(m.get("verified"))
+
     selectable = True
     reason = ""
     if not enabled:
         selectable = False
         reason = "model_disabled"
-    elif not installed and mid != "deterministic-core":
+    elif mid == "deterministic-core":
+        selectable = True
+        reason = ""
+    elif not installed or not exists:
         selectable = False
         reason = "model_not_installed"
-    elif eval_gate_enabled and mid != "deterministic-core":
+    elif not path_ok:
+        selectable = False
+        reason = "path_not_allowed"
+    elif expected_checksum and checksum_ok is False:
+        selectable = False
+        reason = "checksum_mismatch"
+    elif expected_checksum and checksum_ok is not True and not verified:
+        selectable = False
+        reason = "verification_required"
+    elif eval_gate_enabled:
         if not ev or not eval_passed or (eval_pass_rate is not None and eval_pass_rate < threshold):
             selectable = False
             reason = "eval_gate_blocked"
@@ -244,9 +264,12 @@ def _catalog_model_status(m: dict[str, Any], *, active_id: str) -> dict[str, Any
     m2.setdefault("checksum", "")
     m2.setdefault("capabilities", [])
     m2["enabled"] = enabled
-    m2["installed"] = installed
+    m2["installed"] = bool(installed and (exists or mid == "deterministic-core"))
     m2["active"] = active
     m2["exists"] = exists
+    m2["path_ok"] = path_ok
+    m2["checksum_ok"] = checksum_ok
+    m2["verified"] = verified
     if size_bytes is not None:
         m2["size_bytes"] = int(size_bytes)
     m2["last_eval"] = ev
@@ -287,10 +310,14 @@ def get_catalog() -> list[dict[str, Any]]:
 
 def save_catalog(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
     clean = []
+    allowed = {
+        "id","name","provider","size","method","installed","active","checksum","path",
+        "capabilities","enabled","version","notes","source_url","verified","checksum_ok","last_verified_at",
+    }
     for item in catalog or []:
         if not isinstance(item, dict):
             continue  # pragma: no cover
-        m = {k: v for k, v in item.items() if k in {"id","name","provider","size","method","installed","active","checksum","path","capabilities","enabled","version","notes","source_url"}}
+        m = {k: v for k, v in item.items() if k in allowed}
         m["id"] = str(m.get("id") or "").strip()
         if not m["id"]:
             continue  # pragma: no cover
@@ -307,8 +334,32 @@ def select_model(model_id: str, actor: str = "manager") -> dict[str, Any]:
         return {"ok": False, "error": "model_not_found", "model_id": model_id, "message": "Model not found in catalog."}
     if not target.get("enabled", True):
         return {"ok": False, "error": "model_disabled", "model_id": model_id, "message": "Model is disabled."}
-    if not target.get("installed") and target.get("id") != "deterministic-core":
-        return {"ok": False, "error": "model_not_installed", "model_id": model_id, "message": "Model is not installed. Install/download and verify first."}
+    if model_id != "deterministic-core":
+        if not target.get("installed") or not target.get("exists"):
+            return {"ok": False, "error": "model_not_installed", "model_id": model_id, "message": "Model is not installed. Install/download and verify first."}
+        pth = str(target.get("path") or "").strip()
+        if not pth or not is_approved_model_path(pth, allow_existing_anywhere=True):
+            return {"ok": False, "error": "path_not_allowed", "model_id": model_id, "message": "Model path is not in an approved directory."}
+        expected = str(target.get("checksum") or "").strip().lower()
+        if expected:
+            try:
+                actual = sha256_file(pth)
+            except Exception:  # pragma: no cover
+                return {"ok": False, "error": "checksum_verify_failed", "model_id": model_id, "message": "Failed to verify model checksum."}
+            if actual.lower() != expected:
+                # mark catalog as mismatched
+                for m in cat:
+                    if m.get("id") == model_id:
+                        m["checksum_ok"] = False
+                        m["verified"] = False
+                save_catalog(cat)
+                return {"ok": False, "error": "checksum_mismatch", "model_id": model_id, "message": "Model checksum mismatch. Re-download or verify the model."}
+            # persist verified status
+            for m in cat:
+                if m.get("id") == model_id:
+                    m["checksum_ok"] = True
+                    m["verified"] = True
+                    m["last_verified_at"] = _now_iso()
     # eval gate
     if str(services.get_setting("assistant_eval_gate_enabled", "true")).lower() == "true" and model_id != "deterministic-core":
         ev = target.get("last_eval") or latest_eval(model_id)
@@ -419,14 +470,25 @@ def upsert_catalog_model(model: Mapping[str, Any], actor: str = "manager") -> di
     found = False
     for i, m in enumerate(cat):
         if m.get("id") == mid:
-            nm = dict(m)  # pragma: no cover
-            nm.update(row)  # pragma: no cover
-            cat[i] = nm  # pragma: no cover
-            found = True  # pragma: no cover
-            break  # pragma: no cover
+            nm = dict(m)
+            old_path = str(nm.get("path") or "")
+            old_checksum = str(nm.get("checksum") or "").lower()
+            nm.update(row)
+            if str(nm.get("path") or "") != old_path or str(nm.get("checksum") or "").lower() != old_checksum:
+                nm["verified"] = False
+                nm["checksum_ok"] = None
+                nm.pop("last_verified_at", None)
+                # installed will be recalculated by catalog status; keep explicit if provided
+                if "path" in row and not str(row.get("path") or "").strip():
+                    nm["installed"] = False
+            cat[i] = nm
+            found = True
+            break
     if not found:
         row.setdefault("enabled", True)
         row.setdefault("installed", False)
+        row.setdefault("verified", False)
+        row.setdefault("checksum_ok", None)
         cat.append(row)
     save_catalog(cat)
     _audit("assistant_model_upsert", mid, {"actor": actor, "found": found, "path": row.get("path", ""), "source_url": row.get("source_url", "")})
@@ -438,26 +500,36 @@ def delete_catalog_model(model_id: str, actor: str = "manager", delete_file: boo
     cat = get_catalog()
     target = next((m for m in cat if m.get("id") == mid), None)
     if not target:
-        return {"ok": False, "error": "model_not_found"}
-    if target.get("active"):
-        return {"ok": False, "error": "cannot_delete_active_model"}  # pragma: no cover
+        return {"ok": False, "error": "model_not_found", "message": "Model not found in catalog."}
+    if mid == "deterministic-core":
+        return {"ok": False, "error": "cannot_delete_builtin_model", "message": "The deterministic core model cannot be deleted."}
+    active_id = str(services.get_setting("assistant_smart_model", "") or "").strip()
+    if target.get("active") or (active_id and mid == active_id):
+        return {"ok": False, "error": "cannot_delete_active_model", "message": "Active model cannot be deleted. Select another model first."}
+    file_deleted = False
+    file_delete_error = ""
     if delete_file:
-        p = str(target.get("path") or "").strip()  # pragma: no cover
-        if p:  # pragma: no cover
-            try:  # pragma: no cover
-                pp = Path(p).expanduser()
-                # safety: only delete under data/models or models dirs
-                from ..paths import PROJECT_ROOT, DATA_DIR
-                allowed = [(PROJECT_ROOT / "models").resolve(), (DATA_DIR / "models").resolve()]
-                rp = pp.resolve()
-                if any(str(rp).startswith(str(a)) for a in allowed) and rp.exists() and rp.is_file():  # pragma: no cover
+        p = str(target.get("path") or "").strip()
+        if p:
+            try:
+                rp = Path(p).expanduser().resolve()
+                if not is_approved_model_path(rp, allow_existing_anywhere=True):
+                    file_delete_error = "path_not_allowed"
+                elif rp.exists() and rp.is_file():
                     rp.unlink()
+                    file_deleted = True
+                elif not rp.exists():
+                    file_delete_error = "file_missing"
             except Exception:  # pragma: no cover
-                pass
+                file_delete_error = "delete_failed"
     cat = [m for m in cat if m.get("id") != mid]
     save_catalog(cat)
-    _audit("assistant_model_delete", mid, {"actor": actor, "delete_file": bool(delete_file)})
-    return {"ok": True, "model_id": mid, "catalog": get_catalog()}
+    _audit("assistant_model_delete", mid, {"actor": actor, "delete_file": bool(delete_file), "file_deleted": file_deleted, "file_delete_error": file_delete_error})
+    res = {"ok": True, "model_id": mid, "catalog": get_catalog(), "file_deleted": file_deleted, "message": "Model deleted from catalog."}
+    if file_delete_error:
+        res["file_delete_error"] = file_delete_error
+        res["message"] = f"Model deleted from catalog (file: {file_delete_error})."
+    return res
 
 
 def verify_catalog_model(model_id: str, actor: str = "manager") -> dict[str, Any]:
@@ -465,29 +537,51 @@ def verify_catalog_model(model_id: str, actor: str = "manager") -> dict[str, Any
     cat = get_catalog()
     target = next((m for m in cat if m.get("id") == mid), None)
     if not target:
-        return {"ok": False, "error": "model_not_found"}
+        return {"ok": False, "error": "model_not_found", "message": "Model not found in catalog."}
     pth = str(target.get("path") or "").strip()
-    exists = bool(pth and Path(pth).expanduser().exists())
+    path_ok = True
+    if pth:
+        path_ok = is_approved_model_path(pth, allow_existing_anywhere=True)
+    exists = bool(pth and path_ok and Path(pth).expanduser().exists() and Path(pth).expanduser().is_file())
     checksum_ok = None
     expected = str(target.get("checksum") or "").strip().lower()
+    actual = ""
     if exists and expected:
-        import hashlib  # pragma: no cover
-        try:  # pragma: no cover
-            h = hashlib.sha256()
-            with open(Path(pth).expanduser(), "rb") as f:  # pragma: no cover
-                for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                    h.update(chunk)
-            checksum_ok = h.hexdigest().lower() == expected
+        try:
+            actual = sha256_file(pth)
+            checksum_ok = actual.lower() == expected
         except Exception:  # pragma: no cover
             checksum_ok = False
-    target["installed"] = exists
+    verified = bool(exists and path_ok and (checksum_ok is not False))
+    target["installed"] = bool(exists)
+    target["verified"] = verified
+    target["checksum_ok"] = checksum_ok
+    if not path_ok:
+        target["availability_reason"] = "path_not_allowed"
+    elif exists and checksum_ok is False:
+        target["availability_reason"] = "checksum_mismatch"
     for i, m in enumerate(cat):
         if m.get("id") == mid:
-            cat[i] = target
+            cat[i] = {k: v for k, v in target.items() if k not in {"selectable", "status", "last_eval", "eval_passed", "eval_pass_rate", "size_bytes"}}
             break
     save_catalog(cat)
-    res = {"ok": True, "model_id": mid, "exists": exists, "checksum_ok": checksum_ok, "model": target}
-    _audit("assistant_model_verify", mid, {"actor": actor, "exists": exists, "checksum_ok": checksum_ok})
+    refreshed = next((m for m in get_catalog() if m.get("id") == mid), target)
+    res = {
+        "ok": bool(path_ok and (checksum_ok is not False)),
+        "model_id": mid,
+        "exists": exists,
+        "path_ok": path_ok,
+        "checksum_ok": checksum_ok,
+        "verified": verified,
+        "message": (
+            "Model verified." if verified and checksum_ok is not False
+            else ("Checksum mismatch." if checksum_ok is False else ("Model path is not in an approved directory." if not path_ok else ("Model file not found." if not exists else "Model verification completed.")))
+        ),
+        "model": refreshed,
+    }
+    if actual and checksum_ok is False:
+        res["actual_checksum"] = actual  # pragma: no cover
+    _audit("assistant_model_verify", mid, {"actor": actor, "exists": exists, "path_ok": path_ok, "checksum_ok": checksum_ok, "verified": verified})
     return res
 
 

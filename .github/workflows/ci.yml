@@ -45,6 +45,12 @@ jobs:
           python -m py_compile launcher.py main.py
           PYTHONPATH=src python -m compileall -q src ui tests
 
+      - name: Validate assistant dataset spec
+        env:
+          PYTHONPATH: src
+        run: |
+          python scripts/validate_dataset_spec.py data/datasets.json
+
       - name: Lint / dead-code quality gates (ruff)
         env:
           PYTHONPATH: src

@@ -17,6 +17,24 @@
       <div class="bubble">
         <div class="msg-head"><span class="role-assistant">Assistant</span>{% if show_assistant_debug and m.meta %}<span class="muted" style="font-weight:500">· {{ m.meta }}</span>{% endif %}</div>
         <div class="msg-body assistant-content"{% if should_animate %} data-animate="1" data-fulltext="{{ m.content|e }}"{% endif %}>{% if not should_animate %}{{ m.content }}{% endif %}</div>
+        {% set mpol = m.policy if m.policy is mapping else none %}
+        {% set mres = m.action_result if m.action_result is mapping else none %}
+        {% set mver = mres.verification if mres and mres.verification is mapping else none %}
+        {% if mres or (mpol and (mpol.get('effect') in ['ask','deny'] or m.intent in ['action_confirm','action_cancel','propose_add_pos_item','propose_complete_walkin_sale','propose_record_payment','propose_book_activity','propose_create_reservation'])) %}
+          <div style="margin-top:8px; padding:8px; border-radius:6px; font-size:12px; border:1px solid var(--border, #ddd); background: var(--bg-subtle, #f8fafc);">
+            {% if mpol %}
+              {% set meff = (mpol.get('effect') or 'allow')|lower %}
+              <div><strong>Policy:</strong> <span style="text-transform:uppercase; font-weight:700; color: {{ '#b91c1c' if meff == 'deny' else ('#92400e' if meff == 'ask' else '#166534') }};">{{ meff }}</span>{% if mpol.get('matched_rule_id') %} <span class="muted">({{ mpol.get('matched_rule_id') }})</span>{% endif %}</div>
+              {% if mpol.get('reason') %}<div class="muted">{{ mpol.get('reason') }}</div>{% endif %}
+            {% endif %}
+            {% if mres %}
+              <div><strong>Execution:</strong> {{ mres.get('status') or ('ok' if mres.get('ok') else 'failed') }}{% if mres.get('message') %} — {{ mres.get('message') }}{% endif %}</div>
+            {% endif %}
+            {% if mver %}
+              <div><strong>Verification:</strong> {{ 'passed' if mver.get('ok') else 'warning' }}{% if mver.get('checked') %} (read-only){% endif %}{% if mver.get('message') %} — {{ mver.get('message') }}{% endif %}</div>
+            {% endif %}
+          </div>
+        {% endif %}
         <div class="feedback-bar muted">
           Was this helpful?
           <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; align-items:center;">
@@ -66,6 +84,16 @@
             <ul style="margin:6px 0 0 18px;">
               {% for p in m.relevant_playbooks[:3] %}
                 <li><strong>{{ p.title or p.id }}</strong>{% if p.routes %} <span class="muted">({{ p.routes|join(', ') }})</span>{% endif %}{% if p.description %}<div class="muted">{{ p.description }}</div>{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </details>
+        {% endif %}
+        {% if m.business_map %}
+          <details style="margin-top:6px; font-size:12px;">
+            <summary style="cursor:pointer;">Grounded business areas ({{ m.business_map|length }})</summary>
+            <ul style="margin:6px 0 0 18px;">
+              {% for b in m.business_map[:5] %}
+                <li><strong>{{ b.label or b.id }}</strong>{% if b.route %} <span class="muted">({{ b.route }})</span>{% endif %}</li>
               {% endfor %}
             </ul>
           </details>

@@ -196,3 +196,66 @@ def test_install_register_path_validation(monkeypatch, tmp_path):
     # /etc/passwd is not under approved dirs; allow_existing_anywhere is not set, pytest temp escape hatch doesn't apply
     assert res["ok"] is False
     assert res["error"] == "path_not_allowed"
+
+
+def test_memory_ttl_redaction_and_hydration(monkeypatch, tmp_path):
+    import app_core.assistant.memory as mem
+
+    _settings_map(monkeypatch, {"assistant_session_memory_enabled": "true", "assistant_session_memory_ttl_minutes": "120"})
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    try:
+        db.close()
+    except Exception:
+        pass
+    db.migrate()
+    ctx = {"session_id": "sess2", "actor_user_id": 1}
+    msg = "email me at test@example.com or +1 555 123 4567 password=hunter2 token=abc"
+    res = {
+        "intent": "reservation_lookup",
+        "slots": {"reservation_id": 7, "guest_id": 3},
+        "proposed_action": {"action_type": "propose_record_payment", "status": "pending", "summary": "pay test@example.com"},
+    }
+    mem.update_after_chat(msg, res, ui_context=ctx)
+    loaded = mem.load_for_chat(ui_context=ctx)
+    assert loaded.get("slots", {}).get("reservation_id") == 7
+    assert loaded.get("slots", {}).get("guest_id") == 3
+    raw = json.dumps(loaded)
+    assert "test@example.com" not in raw
+    assert "hunter2" not in raw
+    assert "abc" not in raw or "<redacted" in raw
+    assert "<redacted-email>" in raw or "<redacted-phone>" in raw or "<redacted>" in raw
+
+    # TTL expiry: force now to future
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(mem, "_now", lambda: datetime.now(timezone.utc) + timedelta(minutes=121))
+    expired = mem.load_for_chat(ui_context=ctx)
+    assert expired == {}
+
+
+def test_model_verify_checksum_mismatch_and_delete_builtin(monkeypatch, tmp_path):
+    _settings_map(monkeypatch)
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    try:
+        db.close()
+    except Exception:
+        pass
+    db.migrate()
+    p = tmp_path / "m.gguf"
+    p.write_bytes(b"abc")
+    bad_checksum = "0" * 64
+    res = model_ops.upsert_catalog_model({"id": "m-bad", "name": "Bad", "path": str(p), "checksum": bad_checksum, "provider": "local_gguf"}, actor="test")
+    assert res["ok"] is True
+    v = model_ops.verify_catalog_model("m-bad", actor="test")
+    assert v["ok"] is False
+    assert v["checksum_ok"] is False
+    cat = model_ops.get_catalog()
+    m = next(x for x in cat if x["id"] == "m-bad")
+    assert m["selectable"] is False
+    assert m["availability_reason"] in ("checksum_mismatch", "verification_required")
+    sel = model_ops.select_model("m-bad", actor="test")
+    assert sel["ok"] is False
+    assert sel["error"] in ("checksum_mismatch", "model_not_installed", "eval_gate_blocked", "verification_required")
+
+    d = model_ops.delete_catalog_model("deterministic-core", actor="test")
+    assert d["ok"] is False
+    assert d["error"] == "cannot_delete_builtin_model"

@@ -38,41 +38,64 @@ def load_jsonl(p: Path):
     return items
 
 
-def load_dataset():
+def _rows_from_record(r):
+    rows = []
+    if not isinstance(r, dict):
+        return rows
+    if r.get("text") and r.get("label"):
+        rows.append({"text": r["text"], "label": r["label"]})
+    # feedback-like
+    msg = r.get("message")
+    if msg:
+        intent = r.get("corrected_intent") or (r.get("predicted_intent") if int(r.get("rating") or 0) == 1 else "")
+        if intent:
+            rows.append({"text": msg, "label": intent})
+    # history qa
+    if r.get("type") == "history_qa" and r.get("question") and r.get("intent"):
+        rows.append({"text": r["question"], "label": r["intent"]})
+    # ops knowledge
+    t = r.get("type")
+    if t == "app_knowledge" and r.get("module"):
+        rows.append({"text": f"How does {r['module']} work in SPMS?", "label": "capabilities_help"})
+    elif t == "ops_playbook" and r.get("name"):
+        rows.append({"text": f"What is the SOP for {r['name']}?", "label": "capabilities_help"})
+    return rows
+
+
+def load_dataset(extra_jsonl: str = ""):
     rows = []
     for r in load_jsonl(SEED):
-        if r.get("text") and r.get("label"):
-            rows.append({"text": r["text"], "label": r["label"]})
+        rows.extend(_rows_from_record(r))
     # include corrected/positive feedback as training data
     for r in load_jsonl(FEEDBACK):
-        intent = r.get("corrected_intent") or (r.get("predicted_intent") if int(r.get("rating") or 0) == 1 else "")
-        msg = r.get("message")
-        if msg and intent:
-            rows.append({"text": msg, "label": intent})
+        rows.extend(_rows_from_record(r))
     for r in load_jsonl(PERSONA):
-        if r.get("text") and r.get("label"):
-            rows.append({"text": r["text"], "label": r["label"]})
+        rows.extend(_rows_from_record(r))
     for r in load_jsonl(CURATED_INTENT):
-        if r.get("text") and r.get("label"):
-            rows.append({"text": r["text"], "label": r["label"]})
+        rows.extend(_rows_from_record(r))
     for r in load_jsonl(CURATED_HISTORY):
-        if r.get("type") == "history_qa" and r.get("question") and r.get("intent"):
-            rows.append({"text": r["question"], "label": r["intent"]})
+        rows.extend(_rows_from_record(r))
     for r in load_jsonl(CURATED_OPS):
-        t = r.get("type")
-        if t == "app_knowledge" and r.get("module"):
-            rows.append({"text": f"How does {r['module']} work in SPMS?", "label": "capabilities_help"})
-        elif t == "ops_playbook" and r.get("name"):
-            rows.append({"text": f"What is the SOP for {r['name']}?", "label": "capabilities_help"})
+        rows.extend(_rows_from_record(r))
+    if extra_jsonl:
+        p = Path(extra_jsonl)
+        if not p.is_absolute():
+            p = ROOT / p
+        for r in load_jsonl(p):
+            rows.extend(_rows_from_record(r))
     # dedupe
     seen = set()
     out = []
     for r in rows:
-        k = (r["text"].strip().lower(), r["label"])
+        text = str(r.get("text") or "").strip()
+        label = str(r.get("label") or "").strip()
+        if not text or not label:
+            continue
+        k = (text.lower(), label)
         if k in seen:
             continue
         seen.add(k)
-        out.append(r)
+        out.append({"text": text, "label": label})
     return out
 
 
@@ -151,8 +174,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backend", choices=["sklearn", "setfit"], required=True)
     ap.add_argument("--base-model", default="sentence-transformers/paraphrase-MiniLM-L3-v2")
+    ap.add_argument("--dataset", default="", help="Optional sanitized dataset JSONL to merge into training")
     args = ap.parse_args()
-    rows = load_dataset()
+    rows = load_dataset(extra_jsonl=args.dataset)
     if not rows:
         raise SystemExit("No training data found. Ensure data/assistant_nlu/intents_seed.jsonl exists.")
     print(f"Loaded {len(rows)} labeled examples across {len(set(r['label'] for r in rows))} intents")

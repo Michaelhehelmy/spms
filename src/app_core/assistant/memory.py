@@ -14,6 +14,10 @@ from typing import Any, Mapping
 from .. import db, services
 
 _SENSITIVE_RE = re.compile(r"(?i)(password|secret|token|csrf|api[_-]?key|authorization|cookie|session)")
+# Light PII redaction for session memory previews/values. Keep conservative/bounded.
+_EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\s().-]{7,}\d)(?!\d)")
+_LONG_DIGIT_RE = re.compile(r"(?<!\d)\d{13,19}(?!\d)")  # card-like/account-like sequences
 
 
 def _now() -> datetime:
@@ -38,6 +42,15 @@ def _ttl_minutes() -> int:
         return 120
 
 
+def _redact_pii(text: str) -> str:
+    if not text:
+        return text
+    v = _EMAIL_RE.sub("<redacted-email>", text)
+    v = _PHONE_RE.sub("<redacted-phone>", v)
+    v = _LONG_DIGIT_RE.sub("<redacted-number>", v)
+    return v
+
+
 def _sanitize(value: Any, key: str = "", depth: int = 0) -> Any:
     if depth > 4:
         return "<max_depth>"  # pragma: no cover
@@ -56,10 +69,11 @@ def _sanitize(value: Any, key: str = "", depth: int = 0) -> Any:
             v = v[:297] + "..."  # pragma: no cover
         if _SENSITIVE_RE.search(v):
             return "<redacted>"  # pragma: no cover
+        v = _redact_pii(v)
         return v
     if isinstance(value, (int, float, bool)) or value is None:
         return value
-    return str(value)[:300]  # pragma: no cover
+    return _sanitize(str(value)[:300], key, depth + 1)  # pragma: no cover
 
 
 def _session_id(ui_context: Mapping[str, Any] | None) -> str:
@@ -85,20 +99,34 @@ def load_for_chat(ui_context: Mapping[str, Any] | None = None, history: list[dic
         exp = str(row["expires_at"] or "")
         if exp:
             try:
-                if datetime.fromisoformat(exp.replace("Z", "+00:00")) < _now():
+                exp_dt = datetime.fromisoformat(exp.replace("Z", "+00:00"))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)  # pragma: no cover
+                if exp_dt < _now():
                     clear_session(sid)
                     return {}
             except Exception:  # pragma: no cover
-                pass
+                # corrupt/unknown expiry: fail closed by ignoring stale memory
+                clear_session(sid)
+                return {}
         mem = json.loads(row["memory_json"] or "{}")
         if not isinstance(mem, dict):
             return {}  # pragma: no cover
-        # return small context for slot hydration
-        slots = {}
+        mem = _sanitize(mem)
+        # return small context for slot hydration (only safe continuity keys)
+        slots: dict[str, Any] = {}
         for k in ("reservation_id", "guest_id", "room_id", "activity_id", "date_start", "date_end"):
-            if mem.get("last_" + k) is not None:
-                slots[k] = mem.get("last_" + k)
-        return {"memory": mem, "slots": slots}
+            v = mem.get("last_" + k)
+            if v is not None and v != "":
+                slots[k] = v
+        return {
+            "memory": {
+                "last_intent": mem.get("last_intent", ""),
+                "last_updated_at": mem.get("last_updated_at", ""),
+                "slots": dict(slots),
+            },
+            "slots": slots,
+        }
     except Exception:  # pragma: no cover
         return {}
 
@@ -127,8 +155,8 @@ def update_after_chat(message: str, result: Mapping[str, Any] | None, ui_context
             v = slots.get(k)
             if v is not None and v != "":
                 mem["last_" + k] = _sanitize(v, k)
-        if res.get("resolved_guest_id"):
-            mem["last_guest_id"] = _sanitize(res.get("resolved_guest_id"), "guest_id")  # pragma: no cover
+        if res.get("resolved_guest_id") is not None and res.get("resolved_guest_id") != "":
+            mem["last_guest_id"] = _sanitize(res.get("resolved_guest_id"), "guest_id")
         if isinstance(res.get("proposed_action"), dict):
             pa = res["proposed_action"]
             mem["last_proposed_action"] = {
