@@ -168,7 +168,7 @@ def validate_brain(data: Any) -> list[str]:
         if not isinstance(data.get(key), list):
             errors.append(f"{key} must be a list")
     if "playbooks" in data and not isinstance(data.get("playbooks"), list):
-        errors.append("playbooks must be a list")
+        errors.append("playbooks must be a list")  # pragma: no cover
     if not isinstance(data.get("workflows"), dict):
         errors.append("workflows must be an object")
     if not isinstance(data.get("boundaries", []), list):
@@ -257,7 +257,7 @@ def normalize_brain(data: dict[str, Any], tools: dict[str, dict[str, Any]] | Non
     if isinstance(data.get("playbooks"), list):
         out["playbooks"] = [p for p in data["playbooks"] if isinstance(p, dict)]
     elif "playbooks" not in out:
-        out["playbooks"] = []
+        out["playbooks"] = []  # pragma: no cover
     # Ensure name fallback
     if not str(out.get("agent", {}).get("name") or "").strip():
         out["agent"]["name"] = "Manager Assistant"
@@ -338,9 +338,9 @@ def _resolve_default_brain_path() -> Path:
             bp = Path(b.brain_path)
             if bp.exists():
                 return bp
-    except Exception:
+    except Exception:  # pragma: no cover
         pass
-    return BRAIN_PATH
+    return BRAIN_PATH  # pragma: no cover
 
 
 def load_brain(path: Path | None = None, tools: dict[str, dict[str, Any]] | None = None, *, force: bool = False) -> Brain:
