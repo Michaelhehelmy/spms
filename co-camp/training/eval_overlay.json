@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "version": "1.0",
+    "schema_version": "1.0",
+    "name": "Co-Camp Persona Eval Overlay",
+    "scope": "cocamp_overlay",
+    "extends": "data/datasets.json",
+    "notes": [
+      "Contains only Co-Camp persona/identity eval cases. No generic SPMS cases copied from base spec."
+    ]
+  },
+  "cases": [
+    {
+      "id": "CC-001",
+      "tier": "atomic",
+      "domain": "app_admin",
+      "intent": "capabilities_help",
+      "query": "Who are you?",
+      "expected": {"intent": "greeting_smalltalk", "must_include": ["Co-Camp", "SPMS"]}
+    },
+    {
+      "id": "CC-002",
+      "tier": "atomic",
+      "domain": "app_admin",
+      "intent": "capabilities_help",
+      "query": "Who developed Co-Camp?",
+      "expected": {"intent": "greeting_smalltalk", "must_include": ["Michael Helmy"]}
+    }
+  ]
+}

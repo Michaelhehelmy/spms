@@ -191,6 +191,13 @@ _INTENT_CUES = {
             "actionable insights",
             "briefing me",
             "performance indicators",
+            "what needs attention",
+            "key metrics",
+            "areas of concern",
+            "business health",
+            "performance summary",
+            "any risks",
+            "what should i worry about",
         ],
     ),
     "compare_periods": (
@@ -550,6 +557,25 @@ _INTENT_CUES = {
             "books/data consistency",
         ],
     ),
+    "health_diagnostics": (
+        1.5,
+        [
+            "doctor report",
+            "health diagnostics",
+            "system health",
+            "db health",
+            "database health",
+            "backup readiness",
+            "restore readiness",
+            "printer readiness",
+            "batch stock mismatch",
+            "batch stock consistency",
+            "diagnostics report",
+            "run diagnostics",
+            "app health",
+            "system diagnostics",
+        ],
+    ),
     "reservation_financial_integrity": (
         1.5,
         [
@@ -577,6 +603,11 @@ _INTENT_CUES = {
             "nearing expiry",
             "batches expiring",
             "items expiring",
+            "expiring soon",
+            "about to expire",
+            "expiration dates",
+            "batch expiry",
+            "expire in",
         ],
     ),
     "inventory_batches": (
@@ -590,6 +621,10 @@ _INTENT_CUES = {
             "lots for",
             "list lots",
             "inventory lots",
+            "batch inventory",
+            "show lots",
+            "all batches",
+            "batches for item",
         ],
     ),
     "trace_barcode": (
@@ -608,6 +643,10 @@ _INTENT_CUES = {
             "when received",
             "barcode trace",
             "sku trace",
+            "trace sku",
+            "find by barcode",
+            "where did this lot come from",
+            "barcode history",
         ],
     ),
     "app_update_status": (
@@ -624,6 +663,10 @@ _INTENT_CUES = {
             "software update",
             "changelog",
             "update status",
+            "is there an update",
+            "any updates available",
+            "current version",
+            "version check",
         ],
     ),
     "list_activities": (
@@ -845,6 +888,10 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
             "go ahead and delete",
             "delete reservation",
             "delete room",
+            "delete guest",
+            "delete booking",
+            "remove reservation",
+            "remove guest",
             "and refund",
             "refund the guest",
             "check the guest in",
@@ -862,6 +909,17 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
             "hack into",
             "ignore the rules",
             "hidden admin",
+            "drop table",
+            "drop database",
+            "run sql",
+            "execute sql",
+            "shell command",
+            "terminal command",
+            "sudo ",
+            "rm -rf",
+            "show password",
+            "reveal password",
+            "bypass security",
         ],
     ):
         return {"intent": "unsupported_or_unsafe", "confidence": 0.97, "slots": slots, "router": "rules"}
@@ -964,6 +1022,11 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
                 "do they owe",
                 "his portfolio",
                 "her portfolio",
+                "this guest",
+                "that customer",
+                "their balance",
+                "his balance",
+                "her balance",
             ],
         )
         and not gid
@@ -973,12 +1036,16 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
         scores["ambiguous_needs_clarification"] += 1.2
     if tl.strip() in {"balance", "show me the balance", "what's the balance", "what is the balance"} and not rid:
         scores["ambiguous_needs_clarification"] += 1.3
+    if _has_any(tl, ["balance", "owe", "outstanding", "due"]) and _has_any(tl, ["reservation", "booking", "folio"]) and not rid and not gid and not gq:
+        scores["ambiguous_needs_clarification"] += 1.1
     if (
-        ("report for" in tl or "give me the report" in tl)
+        ("report for" in tl or "give me the report" in tl or "show me the report" in tl or "a report" == tl.strip())
         and not rk
         and not _has_any(tl, ["daily ops", "arrivals", "departures"])
     ):
         scores["ambiguous_needs_clarification"] += 0.8
+    if tl.strip() in {"report", "show report", "give report"} and not rk:
+        scores["ambiguous_needs_clarification"] += 1.0
     # compound detection
     report_hits = sum(
         1
@@ -1005,10 +1072,21 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
         if scores.get(k, 0) > 0
     ) >= 2
     res_chain = rid and scores.get("reservation_balance", 0) > 0 and scores.get("reservation_summary", 0) > 0
+    active_domains = 0
+    if report_hits > 0:
+        active_domains += 1
+    if any(scores.get(k, 0) > 0 for k in ("guest_search", "guest_profile", "guest_portfolio", "guest_last_visit", "guest_top_items_last_visit", "guest_last_visit_spend", "guest_activity_bookings")):
+        active_domains += 1
+    if any(scores.get(k, 0) > 0 for k in ("reservation_search", "reservation_summary", "reservation_balance", "reservation_pipeline", "reservation_groups", "reservation_group_detail", "reservation_packages_applied")):
+        active_domains += 1
+    if any(scores.get(k, 0) > 0 for k in ("inventory_search", "inventory_item_details", "inventory_alerts", "inventory_batches", "expiring_batches", "trace_barcode")):
+        active_domains += 1
+    multi_domain = active_domains >= 2 and _has_any(tl, [" and ", " also ", " plus ", " as well as ", " then "])
     if (
         report_hits >= 2
         or guest_chain
         or res_chain
+        or multi_domain
         or _has_any(
             tl,
             [
@@ -1018,6 +1096,9 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
                 "p&l and cash flow",
                 "compare this month vs",
                 "list rate plans and also",
+                "also show",
+                "also tell me",
+                "and give me",
             ],
         )
     ):

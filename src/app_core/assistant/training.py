@@ -49,11 +49,11 @@ DEFAULT_SOURCES = [
     },
     {
         "id": "cocamp_persona",
-        "label": "Co-Camp persona & app/business examples",
+        "label": "Co-Camp persona & app/business examples (optional overlay)",
         "path": "co-camp/co_camp/data/persona_examples.jsonl",
         "kind": "intent+grounded",
-        "description": "Co-Camp persona, SPMS app how-to, business/operations/history awareness examples.",
-        "default": True,
+        "description": "Optional Co-Camp persona overlay examples. Not required for basic SPMS assistant training.",
+        "default": False,
     },
     {
         "id": "curated_business_history",

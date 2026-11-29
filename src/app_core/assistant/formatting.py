@@ -1029,20 +1029,35 @@ def _fmt_decision_support(data: dict) -> str:
 
 
 def _proactive_suggestions(intent: str, data: dict, answer_text: str = "") -> list[str]:
+    """Return grounded, optional follow-up suggestions (max 2). Uses only core_result data."""
     sug = []
+    d = data or {}
     try:
         if intent == "outstanding_balances":
-            if (data or {}).get("count", 0) > 0:
-                sug.append("Want the full list sorted by largest balance, or a specific reservation’s folio?")
+            count = int(d.get("count", 0) or 0)
+            total = d.get("total_outstanding")
+            if count > 0:
+                sug.append(
+                    f"Want the top balance details or a specific reservation folio? ({count} outstanding, total {_fmt_money(total or 0)}.)"
+                )
             sug.append("I can also run a business partner briefing for this month.")
+        elif intent in ("reservation_balance", "guest_balance"):
+            rid = d.get("reservation_id") or d.get("id")
+            bal = d.get("balance_due") or d.get("balance")
+            if rid and bal is not None and float(bal or 0) > 0:
+                sug.append(f"Want the full reservation #{rid} summary or folio breakdown?")
+            else:
+                sug.append("Want the full reservation summary as well?")
+        elif intent in ("today_ops", "front_desk_ops", "front_desk_arrivals", "front_desk_departures", "front_desk_in_house"):
+            sug.append("Want housekeeping details, arrivals/departures breakdown, or who owes money?")
         elif intent == "inventory_alerts":
-            a = (data or {}).get("alerts") or {}
+            a = d.get("alerts") or {}
             if a.get("low") or a.get("negative"):
                 sug.append("Want to see top-selling items to prioritize what to restock?")
+            else:
+                sug.append("Want to check batches expiring soon or top-selling items?")
         elif intent == "property_stats":
             sug.append("Ask for “today’s ops” or “business partner briefing for this month” for more detail.")
-        elif intent == "today_ops":
-            sug.append("Want housekeeping details, today’s arrivals/departures list, or who owes money?")
         elif intent in (
             "report_pl",
             "report_cash_flow",
@@ -1055,27 +1070,29 @@ def _proactive_suggestions(intent: str, data: dict, answer_text: str = "") -> li
         elif intent == "compare_periods":
             sug.append("Want a business partner briefing or a deeper P&L/cash-flow breakdown for the current period?")
         elif intent in ("guest_profile", "guest_last_visit", "guest_top_items_last_visit", "guest_last_visit_spend"):
-            gid = (data or {}).get("guest_id") or (((data or {}).get("guest") or {}).get("id"))
+            gid = d.get("guest_id") or (((d.get("guest") or {}).get("id")))
             if gid:
                 sug.append(f"Want the full 360° portfolio for guest #{gid} (all stays, POS, payments, invoices)?")
             sug.append("I can also show their booked activities/trips.")
         elif intent == "guest_portfolio":
-            gid = ((data or {}).get("guest") or {}).get("id") or (data or {}).get("guest_id")
-            outst = ((data or {}).get("stats") or {}).get("total_outstanding") or 0
-            if outst and outst > 0:
+            gid = ((d.get("guest") or {}).get("id")) or d.get("guest_id")
+            outst = ((d.get("stats") or {}).get("total_outstanding")) or 0
+            if outst and float(outst) > 0:
                 sug.append("This guest has an outstanding balance — want details on which reservation is due?")  # pragma: no cover
-            if gid:
+            elif gid:
                 sug.append(f"Want to see booked activities/trips for guest #{gid}?")  # pragma: no cover
+            else:
+                sug.append("Want to see this guest’s booked activities or last visit details?")
         elif intent == "guest_search":
-            if (data or {}).get("guests"):
+            if d.get("guests"):
                 sug.append("Tell me the guest ID to open their full portfolio or last visit.")  # pragma: no cover
         elif intent == "reservation_summary":
-            rid = (data or {}).get("reservation_id") or (data or {}).get("id")
-            bal = (data or {}).get("balance_due") or (data or {}).get("balance")
-            if bal and float(bal) > 0:
-                sug.append(f"Reservation #{rid} has a balance due — want the folio breakdown?")
-        elif intent == "reservation_balance":
-            sug.append("Want the full reservation summary as well?")
+            rid = d.get("reservation_id") or d.get("id")
+            bal = d.get("balance_due") or d.get("balance")
+            if bal is not None and float(bal or 0) > 0:
+                sug.append(f"Reservation #{rid} has a balance due — want the folio breakdown?" if rid else "This reservation has a balance due — want the folio breakdown?")
+            else:
+                sug.append("Want the guest portfolio or related reservation group details?")
         elif intent == "top_selling_items":
             sug.append("Want to check inventory alerts to make sure top sellers are stocked?")
         elif intent == "list_activities":
@@ -1095,20 +1112,24 @@ def _proactive_suggestions(intent: str, data: dict, answer_text: str = "") -> li
     # batch/expiry/trace, integrity/health, updates
     try:
         if intent in ("expiring_batches", "get_expiring_batches"):
-            n = (data or {}).get("count", 0)
+            n = int(d.get("count", 0) or 0)
+            days = d.get("within_days")
             if n:
                 sug.append("Want to trace a specific lot/barcode to see received date, expiry, and movements?")
-            sug.append("I can also list all inventory batches/lots or show inventory alerts.")
+            sug.append(
+                f"I can also list all inventory batches/lots or show inventory alerts{f' (window: {days} days)' if days is not None else ''}."
+            )
         elif intent in ("inventory_batches", "list_inventory_batches"):
             sug.append("Want to trace a barcode/SKU/lot code for full traceability (received/expiry/movements)?")
             sug.append("I can also show batches expiring soon.")
         elif intent in ("trace_barcode", "barcode_trace"):
             sug.append("Want to list all batches for this item or see which batches are expiring soon?")
-        elif intent in ("ledger_integrity", "verify_ledger_integrity"):
-            ok = (data or {}).get("ok")
-            if ok is False:
+        elif intent in ("ledger_integrity", "verify_ledger_integrity", "health_diagnostics", "doctor_report"):
+            ok = d.get("ok")
+            issues = d.get("issues") or []
+            if ok is False or (isinstance(issues, list) and issues) or (isinstance(issues, dict) and issues):
                 sug.append(
-                    "Consider reviewing the flagged items in-app (Settings/health checks) before relying on reports."
+                    "Consider reviewing the flagged items in-app before relying on reports; I can also summarize today’s ops."
                 )
             else:
                 sug.append("Want today’s ops or a business partner briefing for a quick health/ops snapshot?")
@@ -1124,7 +1145,8 @@ def _proactive_suggestions(intent: str, data: dict, answer_text: str = "") -> li
     out = []
     seen = set()
     for s in sug:
-        if s in seen:
+        s = str(s).strip()
+        if not s or s in seen:
             continue  # pragma: no cover
         seen.add(s)
         out.append(s)
@@ -1136,12 +1158,14 @@ def _fmt_expiring_batches(data: dict) -> str:
         return f"I couldn’t load expiring batches ({data.get('error')})."
     batches = data.get("batches") or []
     days = data.get("within_days")
+    window = f" within {days} day(s)" if days is not None else ""
     lines = [
-        f"Inventory batches expiring/expired{f' within {days} day(s)' if days is not None else ''} (real, traceable lots):"
+        f"**Summary:** {len(batches)} inventory batch(es) expiring/expired{window} (real, traceable lots)."
     ]
     if not batches:
         lines.append("- None found. Stock looks clear for the selected window.")
         return "\n".join(lines)
+    lines.append("**Key batches:**")
     for b in batches[:25]:
         st = b.get("expiry_state") or b.get("status") or ""
         lines.append(
@@ -1241,13 +1265,26 @@ def _fmt_app_update_status(data: dict) -> str:
 
 
 def _apply_proactive(intent: str, data: dict, answer: str) -> str:
-    sugg = _proactive_suggestions(intent, data or {}, answer)
+    """Append one grounded, optional follow-up suggestion when appropriate."""
+    ans = (answer or "").strip()
+    if not ans:
+        return answer
+    # Do not add follow-ups to hard errors.
+    low = ans.lower()
+    if low.startswith(("i couldn’t", "i couldn't", "error:", "failed")):
+        return answer
+    sugg = _proactive_suggestions(intent, data or {}, ans)
     if not sugg:
         return answer
-    if "Want " in answer or "want " in answer.splitlines()[-1].lower():
-        # avoid overdoing
+    # Avoid overdoing: skip if answer already ends with a clear follow-up question/suggestion.
+    tail = ans.splitlines()[-1].lower() if ans.splitlines() else ""
+    if any(k in tail for k in ("want ", "would you like", "can i ", "shall i ", "if you need", "ask me")):
         return answer
-    return answer.rstrip() + "\n\n" + " ".join(sugg)
+    # Keep at most one grounded follow-up suggestion.
+    pick = str(sugg[0]).strip()
+    if not pick:
+        return answer
+    return ans + "\n\n**Next step:** " + pick
 
 
 def _fmt_reservation_search(data: dict) -> str:
@@ -1954,21 +1991,30 @@ def _format_for_intent(intent: str, data: dict, fallback_title: str = "Result") 
 
 # Deterministic local "talking" rephraser (no model, no external calls)
 def _local_talking_rephrase(message: str, core_result: dict) -> str:
-    """Produce a friendly, grounded natural reply from core result (pure local, deterministic)."""
-    intent = (core_result or {}).get("intent") or ""
-    data = core_result.get("data") or {}
-    core_answer = (core_result.get("core_answer") or core_result.get("answer") or "").strip()
-    if core_result.get("needs_clarification") or intent == "ambiguous_needs_clarification":
-        # make clarification warm
+    """Produce a friendly, grounded natural reply from core result (pure local, deterministic).
+
+    Uses ONLY data from core_result; never invents facts.
+    """
+    cr = core_result or {}
+    intent = cr.get("intent") or ""
+    data = cr.get("data") or {}
+    core_answer = (cr.get("core_answer") or cr.get("answer") or "").strip()
+
+    if cr.get("needs_clarification") or intent == "ambiguous_needs_clarification":
         if core_answer:
             ans = core_answer
             if not ans.lower().startswith(("sure", "of course", "i can help", "happy to")):
                 ans = "Sure — " + ans[0].lower() + ans[1:] if len(ans) > 1 else "Sure — " + ans
             return ans
-    # Prefer well-formatted core answer (we now generate friendly ones); lightly frame if very terse
+        return "Sure — I can help with that. Could you share a bit more detail so I can answer from real app data?"
+
+    # Prefer well-formatted core answer (already grounded/formatted by engine).
     if core_answer:
-        ans = core_answer
-        # avoid double-wrapping
-        return ans
-    # fallback: format from data
-    return _format_for_intent(intent, data if isinstance(data, dict) else {}, fallback_title="Result")
+        return core_answer
+
+    # Deterministic fallback: format from grounded core_result data only.
+    formatted = _format_for_intent(intent, data if isinstance(data, dict) else {}, fallback_title="Result")
+    formatted = (formatted or "").strip()
+    if not formatted:
+        return "I can help with that using real app data. What would you like to know?"
+    return _apply_proactive(intent, data if isinstance(data, dict) else {}, formatted)

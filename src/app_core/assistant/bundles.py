@@ -129,7 +129,7 @@ def normalize_legacy_cocamp_manifest(data: dict[str, Any]) -> dict[str, Any]:
 
 def bundle_from_manifest(manifest: dict[str, Any], *, root: Path, manifest_path: Path | None = None, source: str = "local") -> Bundle:
     bid = str(manifest.get("bundle_id") or manifest.get("id") or "").strip() or "unknown"
-    name = str(manifest.get("display_name") or manifest.get("name") or bid).strip()
+    name = str(manifest.get("name") or manifest.get("display_name") or bid).strip()
     models = manifest.get("models") or {}
     intent = models.get("intent_router") or {}
     gguf = models.get("gguf") or {}
@@ -159,6 +159,15 @@ def bundle_from_manifest(manifest: dict[str, Any], *, root: Path, manifest_path:
 def _builtin_default_bundle() -> Bundle:
     from .brain import BRAIN_PATH
 
+    manifest_path = PROJECT_ROOT / "assistant_bundles" / "spms_default" / "bundle.json"
+    if manifest_path.exists():
+        manifest = load_manifest(manifest_path)
+        if isinstance(manifest, dict):
+            b = bundle_from_manifest(manifest, root=manifest_path.parent, manifest_path=manifest_path, source="builtin")
+            # ensure brain_path points at a real file (fallback to runtime brain)
+            if b.brain_path is None or not b.brain_path.exists():
+                b.brain_path = BRAIN_PATH
+            return b
     return Bundle(
         id=DEFAULT_BUNDLE_ID,
         name="SPMS Default",
@@ -174,6 +183,13 @@ def _builtin_default_bundle() -> Bundle:
 
 def _candidate_manifest_paths() -> list[tuple[Path, str]]:
     candidates: list[tuple[Path, str]] = []
+    # in-repo canonical bundles (SPMS default, etc.)
+    repo_bundles = PROJECT_ROOT / "assistant_bundles"
+    if repo_bundles.exists():
+        for p in sorted(repo_bundles.glob("*/bundle.json")):
+            candidates.append((p, "builtin"))
+        for p in sorted(repo_bundles.glob("*/manifest.json")):
+            candidates.append((p, "builtin"))
     # local dev co-camp bundle
     candidates.append((PROJECT_ROOT / "co-camp" / "brain_bundle" / "manifest.json", "local"))
     candidates.append((PROJECT_ROOT / "co-camp" / "manifest.json", "local"))
@@ -181,7 +197,6 @@ def _candidate_manifest_paths() -> list[tuple[Path, str]]:
     if PULLED_MODELS_DIR.exists():
         for p in PULLED_MODELS_DIR.glob("*/manifest.json"):
             candidates.append((p, "pulled"))
-        # legacy flat pulled Co-Camp manifest
         legacy = PULLED_MODELS_DIR / "manifest.json"
         if legacy.exists():
             candidates.append((legacy, "pulled"))

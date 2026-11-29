@@ -233,6 +233,17 @@ def _parse_date_range(text: str):
         return _iso(today - timedelta(days=13)), _iso(today)
     if re.search(r"\b(last|past|previous)\s+(30|thirty)\s+days\b", tl):
         return _iso(today - timedelta(days=29)), _iso(today)
+    if "this quarter" in tl or "current quarter" in tl:
+        q = (today.month - 1) // 3
+        start = today.replace(month=q * 3 + 1, day=1)
+        return _iso(start), _iso(today)
+    if "last quarter" in tl or "previous quarter" in tl:
+        q = (today.month - 1) // 3
+        this_q_start = today.replace(month=q * 3 + 1, day=1)
+        last_q_end = this_q_start - timedelta(days=1)
+        last_q = (last_q_end.month - 1) // 3
+        last_q_start = last_q_end.replace(month=last_q * 3 + 1, day=1)
+        return _iso(last_q_start), _iso(last_q_end)
     if re.search(r"\b(last|past|previous)\s+(90|ninety)\s+days\b", tl) or "quarter" in tl:
         return _iso(today - timedelta(days=89)), _iso(today)
     if "this month" in tl or "current month" in tl or "month to date" in tl or "mtd" in tl:
@@ -277,18 +288,46 @@ def extract_slots(text: str, history=None) -> dict:
     t = text or ""
     tl = _norm_text(t)
     slots: dict[str, Any] = {}
-    m = re.search(r"\b(?:reservation|res|booking|folio)\s*#?\s*(\d+)\b", tl)
+    m = re.search(r"\b(?:reservation|res|booking|folio)\s*(?:id\s*)?#?\s*(\d+)\b", tl)
     if m:
         slots["reservation_id"] = int(m.group(1))
-    m = re.search(r"\bguest\s*#?\s*(\d+)\b", tl)
+    m = re.search(r"\bguest\s*(?:id\s*)?#?\s*(\d+)\b", tl)
     if m:
         slots["guest_id"] = int(m.group(1))
-    m = re.search(r"\b(?:reservation\s+)?group\s*#?\s*(\d+)\b", tl)
+    m = re.search(r"\b(?:reservation\s+)?(?:group|grp)\s*(?:id\s*)?#?\s*(\d+)\b", tl)
     if m:
         slots["group_id"] = int(m.group(1))
     m = re.search(r"\broom\s*#?\s*([a-z0-9-]+)\b", tl)
     if m:
         slots["room_query"] = m.group(1)
+    m = re.search(r"\bapproval\s*(?:request\s*)?(?:id\s*)?#?\s*(\d+)\b", tl)
+    if m:
+        slots["approval_id"] = int(m.group(1))
+    m = re.search(r"\b(?:inventory\s+)?item\s*(?:id\s*)?#?\s*(\d+)\b", tl)
+    if m:
+        slots["item_id"] = int(m.group(1))
+    m = re.search(r"\b(?:batch|lot)\s*(?:id\s*)?#?\s*(\d+)\b", tl)
+    if m:
+        slots["batch_id"] = int(m.group(1))
+    m = re.search(r"\b(?:barcode|bar\s*code)\s*[:=#]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,63})\b", t, re.I)
+    if m:
+        slots["barcode"] = m.group(1)
+        slots.setdefault("code", m.group(1))
+    m = re.search(r"\bsku\s*[:=#]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,63})\b", t, re.I)
+    if m:
+        slots["sku"] = m.group(1)
+        slots.setdefault("code", m.group(1))
+    m = re.search(r"\b(?:lot(?:\s*code)?|batch(?:\s*code)?)\s*[:=#]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,63})\b", t, re.I)
+    if m:
+        val = m.group(1)
+        if not re.fullmatch(r"\d+", val):
+            slots["lot_code"] = val
+            slots.setdefault("code", val)
+    m = re.search(r"\b(?:trace|lookup|scan)\s+(?:barcode|lot|sku|code)?\s*[:=#]?\s*([A-Za-z0-9][A-Za-z0-9._-]{2,63})\b", t, re.I)
+    if m and not slots.get("code"):
+        val = m.group(1)
+        if val.lower() not in {"barcode", "lot", "sku", "code", "batch", "item"}:
+            slots["code"] = val
     s, e = _parse_date_range(t)
     slots["date_start"], slots["date_end"] = s, e
     rk = None
@@ -386,38 +425,41 @@ def extract_slots(text: str, history=None) -> dict:
         slots["guest_query"] = mq.group(1).strip()
     if "guest_query" not in slots:
         mf = re.search(
-            r"\b(?:find|search|look up|locate|named?|called|for|about)\s+(?:guest\s+|customer\s+)?([A-Za-z\u0600-\u06FF][A-Za-z\u0600-\u06FF\s'.-]{1,50}?)(?:\s+(?:last|most|ordered|visit|stayed|reservation|balance|profile|history|check|who|and|portfolio|invoices|activities|trips)\b|[?.!,]|$)",
+            r"\b(?:find|search|look up|locate|named?|called|for|about)\s+(?:guest\s+|customer\s+)?([A-Za-z\u0600-\u06FF][A-Za-z\u0600-\u06FF\s'.-]{1,50}?)(?:\s+(?:last|most|ordered|visit|stayed|reservation|balance|profile|history|check|who|and|portfolio|invoices|activities|trips|spend|spent|owing|owe|room|rooms|batch|batches|barcode|sku|lot|code|update|health|diagnostic|report)\b|[?.!,]|$)",
             t,
             re.I,
         )
         if mf:
             cand = mf.group(1).strip(" ?.,!")
             bad = {
-                "id",
-                "number",
-                "#",
-                "the",
-                "a",
-                "someone",
-                "anyone",
-                "he",
-                "she",
-                "they",
-                "him",
-                "her",
-                "them",
-                "last",
-                "visit",
-                "most",
-                "ordered",
-                "me",
-                "us",
-                "today",
-                "yesterday",
-                "month",
-                "week",
+                "id", "number", "#", "the", "a", "an", "someone", "anyone", "everyone",
+                "he", "she", "they", "him", "her", "them", "it", "this", "that",
+                "last", "visit", "most", "ordered", "me", "us", "today", "yesterday",
+                "month", "week", "quarter", "year", "tomorrow",
+                "guest", "customer", "reservation", "booking", "room", "report",
+                "balance", "balances", "inventory", "item", "items", "batch", "batches",
+                "barcode", "sku", "lot", "code", "update", "health", "diagnostics",
+                "status", "summary", "details", "profile", "portfolio", "activity",
+                "activities", "payment", "payments", "expense", "expenses", "sales",
+                "occupancy", "availability", "help", "capabilities", "all", "any",
+                "something", "anything", "nothing",
             }
-            if cand.lower() not in bad and not re.fullmatch(r"\d+", cand):
+            cand_l = cand.lower()
+            cand_tokens = set(re.findall(r"[a-z0-9]+", cand_l))
+            generic_domain = {
+                "report", "reports", "balance", "balances", "reservation", "reservations",
+                "booking", "bookings", "inventory", "batch", "batches", "barcode", "sku",
+                "lot", "code", "update", "updates", "health", "diagnostic", "diagnostics",
+                "status", "summary", "details", "profile", "portfolio", "occupancy",
+                "availability", "payment", "payments", "expense", "expenses", "sales",
+                "checkin", "checkout", "arrival", "arrivals", "departure", "departures",
+            }
+            if (
+                cand_l not in bad
+                and not re.fullmatch(r"\d+", cand)
+                and len(cand) >= 2
+                and not (cand_tokens and cand_tokens.issubset(generic_domain))
+            ):
                 slots["guest_query"] = cand
     # booking source / market segment hints (for reservation search/filtering)
     m = re.search(

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "bundle_id": "spms_default",
+  "name": "SPMS Default",
+  "display_name": "SPMS Manager Assistant (Default)",
+  "version": "1.0.0",
+  "description": "Neutral default SPMS Manager Assistant bundle: grounded, read-only, local-first.",
+  "repo_url": "https://github.com/Michaelhehelmy/spms",
+  "brain": {
+    "path": "brain/agent_brain.json",
+    "format": "spms_agent_brain_v1"
+  },
+  "models": {
+    "intent_router": {
+      "setfit_dir": "models/assistant_intent_setfit",
+      "sklearn_joblib": "models/assistant_intent_sklearn.joblib"
+    },
+    "gguf": {
+      "path": "models/assistant.gguf"
+    }
+  },
+  "training": {
+    "build_script": "scripts/train_assistant_intent.py",
+    "eval_spec": "data/datasets.json",
+    "sources": [
+      "data/assistant_nlu/intents_seed.jsonl",
+      "data/assistant_nlu/feedback.jsonl",
+      "data/datasets/processed/intent_examples.jsonl",
+      "data/datasets/curated/business_history.jsonl",
+      "data/datasets/curated/app_operations_knowledge.jsonl"
+    ]
+  },
+  "capabilities": {
+    "deterministic_tools": true,
+    "local_nlu": true,
+    "local_gguf_rephrase": true,
+    "training_share": false
+  }
+}

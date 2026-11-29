@@ -13,6 +13,8 @@ from .common import extract_slots
 from .engine import _execute_compound, _execute_single
 from .formatting import _local_talking_rephrase
 from .nlu import classify_intent, rule_classify
+from .brain import load_brain
+from .executor import search_knowledge
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,97 @@ def _pkg():
 # ── Local-only LLM config & runtime (no external/OpenAI calls) ──────────────
 
 
+
+
+def _assistant_grounding_context(message: str, intent: str = "", core_result: dict | None = None, max_chars: int = 4500) -> str:
+    """Build compact grounded context from the assistant brain/knowledge for GGUF.
+
+    The assistant is the knowledge base: even a generic GGUF should answer using
+    this context only, never inventing app facts.
+    """
+    try:
+        b = load_brain()
+    except Exception:
+        return ""
+    parts: list[str] = []
+    agent = b.agent or {}
+    name = str(agent.get("name") or "Manager Assistant")
+    character = str(agent.get("character") or "").strip()
+    boundaries = b.boundaries[:6]
+    parts.append(f"Assistant: {name}")
+    if character:
+        parts.append(f"Character: {character}")
+    if boundaries:
+        parts.append("Boundaries: " + " | ".join(str(x) for x in boundaries))
+
+    # Tool catalog (compact)
+    try:
+        tools = b.tools(enabled_only=True)
+        tool_lines = []
+        for t in tools[:40]:
+            tid = str(t.get("id") or "")
+            desc = str(t.get("description") or "").strip()
+            if tid:
+                tool_lines.append(f"- {tid}: {desc[:120]}")
+        if tool_lines:
+            parts.append("Available grounded tools:\n" + "\n".join(tool_lines))
+    except Exception:
+        pass
+
+    # Relevant knowledge
+    try:
+        q = (message or "").strip()
+        if intent:
+            q = f"{q} {intent.replace('_', ' ')}"
+        kres = search_knowledge(q, top_k=4, brain=b)
+        hits = []
+        for item in (kres.get("results") or []):
+            e = item.get("entry") or {}
+            title = str(e.get("title") or e.get("id") or "")
+            section = str(e.get("section") or "")
+            body = str(e.get("content") or e.get("body") or "").strip()
+            src = str(e.get("source_path") or "")
+            if body:
+                body = body[:450]
+                hits.append(f"- {title}" + (f" ({section})" if section else "") + (f" [{src}]" if src else "") + f": {body}")
+        if hits:
+            parts.append("Relevant assistant knowledge:\n" + "\n".join(hits))
+    except Exception:
+        pass
+
+    # Relevant playbooks
+    try:
+        playbooks = [p for p in (b.data.get("playbooks") or []) if isinstance(p, dict)]
+        qn = (message or " ").lower()
+        scored = []
+        for pb in playbooks:
+            text = " ".join([
+                str(pb.get("id") or ""), str(pb.get("title") or ""), str(pb.get("description") or ""),
+                " ".join(str(x) for x in (pb.get("tags") or [])),
+                " ".join(str(x) for x in (pb.get("steps") or [])),
+            ]).lower()
+            score = sum(1 for tok in set(qn.replace("_"," ").split()) if len(tok) > 3 and tok in text)
+            if intent and intent.replace('_',' ') in text:
+                score += 2
+            if score > 0:
+                scored.append((score, pb))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        pb_lines = []
+        for _, pb in scored[:2]:
+            title = str(pb.get("title") or pb.get("id") or "")
+            steps = pb.get("steps") or []
+            step_txt = "; ".join(str(s)[:120] for s in steps[:4])
+            if title:
+                pb_lines.append(f"- {title}: {step_txt}")
+        if pb_lines:
+            parts.append("Relevant playbooks:\n" + "\n".join(pb_lines))
+    except Exception:
+        pass
+
+    ctx = "\n\n".join(parts).strip()
+    if len(ctx) > max_chars:
+        ctx = ctx[:max_chars] + "\n...[context trimmed]"
+    return ctx
 def _llm_config():
     """Local-only config. No external endpoints or OpenAI API calls."""
     smart_enabled = False
@@ -134,6 +227,65 @@ def _local_llm_generate(prompt: str, max_tokens: int = 512, temperature: float =
         return None
 
 
+
+
+def _knowledge_grounded_llm_answer(message: str, core_result: dict, config: dict | None = None, intent: str = "") -> str | None:
+    """Use GGUF + assistant knowledge base when tool results are weak but knowledge is strong.
+
+    Strictly grounded: only assistant context/knowledge/core data. No invention.
+    """
+    config = config or _pkg()._llm_config()
+    if not config.get("enabled"):
+        return None
+    try:
+        b = load_brain()
+        q = (message or "").strip()
+        if intent:
+            q = f"{q} {intent.replace('_', ' ')}"
+        kres = search_knowledge(q, top_k=4, brain=b)
+        hits = [h for h in (kres.get("results") or []) if float(h.get("score") or 0) >= 0.22]
+        if not hits:
+            return None
+        # Only use when core result is weak/generic or explicitly knowledge/help oriented
+        core_answer = str((core_result or {}).get("answer") or "")
+        weak = (not (core_result or {}).get("ok")) or (core_result or {}).get("needs_clarification") or intent in {"capabilities_help", "greeting_smalltalk"} or len(core_answer.strip()) < 40
+        has_tool_data = bool((core_result or {}).get("tools_used")) and isinstance((core_result or {}).get("data"), dict) and len(str((core_result or {}).get("data"))) > 80
+        if has_tool_data and not weak and intent not in {"capabilities_help"}:
+            return None
+        grounding = _assistant_grounding_context(message, intent=intent, core_result=core_result)
+        knowledge_lines = []
+        for item in hits[:4]:
+            e = item.get("entry") or {}
+            title = str(e.get("title") or e.get("id") or "")
+            section = str(e.get("section") or "")
+            src = str(e.get("source_path") or "")
+            body = str(e.get("content") or e.get("body") or "").strip()[:700]
+            knowledge_lines.append(f"- {title}" + (f" ({section})" if section else "") + (f" [{src}]" if src else "") + f": {body}")
+        try:
+            data_str = json.dumps((core_result or {}).get("data"), ensure_ascii=False, default=str)[:1800]
+        except Exception:
+            data_str = str((core_result or {}).get("data"))[:1800]
+        prompt = (
+            "You are the SPMS Manager Assistant. Use the assistant knowledge base below as your source of truth. "
+            "A generic local model may be running, but you MUST NOT invent app facts.\\n"
+            "RULES: Answer only from provided assistant context/knowledge and grounded data. "
+            "If the answer is not supported by provided context, say what is missing and suggest a grounded next step. "
+            "Do not invent IDs, amounts, dates, guest names, bookings, policies, or actions. "
+            "Be concise, answer-first, and cite knowledge titles/sources in text when used.\\n\\n"
+            f"Assistant context:\\n{grounding}\\n\\n"
+            f"Relevant knowledge entries:\\n" + "\n".join(knowledge_lines) + "\\n\\n"
+            f"Manager question: {message}\\n\\n"
+            f"Current grounded result (may be partial):\\n{core_answer}\\n\\n"
+            f"Grounded data (JSON):\\n{data_str}\\n\\n"
+            "Grounded reply:"
+        )
+        gen = getattr(_pkg(), "_local_llm_generate", _local_llm_generate)
+        txt = gen(prompt, max_tokens=450, temperature=0.1)
+        if txt:
+            return txt.strip()
+    except Exception:
+        return None
+    return None
 def talking_rephrase(message: str, core_result: dict, config: dict | None = None) -> str | None:
     """Local-only friendly rephrase. Uses local GGUF model if available, else deterministic formatter."""
     config = config or _pkg()._llm_config()
@@ -142,14 +294,16 @@ def talking_rephrase(message: str, core_result: dict, config: dict | None = None
     # Try local model first (if enabled)
     if config.get("enabled"):
         try:
-            data_str = json.dumps(data, ensure_ascii=False, default=str)[:3500]
+            data_str = json.dumps(data, ensure_ascii=False, default=str)[:3000]
         except Exception:
-            data_str = str(data)[:3500]
+            data_str = str(data)[:3000]
+        grounding = _assistant_grounding_context(message, intent=str((core_result or {}).get("intent") or ""), core_result=core_result)
         prompt = (
-            "You are a friendly, clear property-manager business partner assistant. "
-            "Rewrite the grounded answer below for the manager in warm, natural English. "
-            "RULES: Use ONLY the provided grounded data/answer. Do NOT invent or guess any facts, numbers, names, dates, IDs, items, or actions. "
-            "Keep all IDs/dates/amounts accurate. Be concise, answer-first, use short bullets when helpful, and include 1 helpful follow-up suggestion if relevant.\n\n"
+            "You are the SPMS Manager Assistant. The assistant brain/knowledge below is your source of truth for app behavior and domain knowledge. "
+            "A generic local model may be running, but you MUST stay grounded in the provided assistant context, grounded answer, and grounded data.\n"
+            "RULES: Use ONLY provided context/grounded data/answer. Do NOT invent facts, numbers, names, dates, IDs, items, policies, or actions. "
+            "If information is missing, say what is missing. Keep IDs/dates/amounts accurate. Be concise, answer-first, use short bullets when helpful, and include 1 helpful grounded follow-up suggestion if relevant.\n\n"
+            f"Assistant context:\n{grounding}\n\n"
             f"Manager question: {message}\n\nGrounded answer:\n{core_answer}\n\nGrounded data (JSON):\n{data_str}\n\nFriendly reply:"
         )
         gen = getattr(_pkg(), "_local_llm_generate", _local_llm_generate)
@@ -201,6 +355,15 @@ def llm_route(message: str, history: list[dict] | None = None, config: dict | No
     core["confidence"] = cls.get("confidence", 0.0)
     core["slots"] = slots
     core["router"] = cls.get("router", "rules")
+    # knowledge-grounded answer when tool result is weak but knowledge is strong
+    if config.get("enabled"):
+        kg = _knowledge_grounded_llm_answer(message, core, config, intent=intent)
+        if kg:
+            core["answer"] = kg
+            core["source"] = "local_llm+knowledge+" + core.get("core_source", core.get("source", "core"))
+            core["talking_model"] = "local_gguf"
+            core["knowledge_grounded"] = True
+            return core
     # optionally polish with local model
     if config.get("enabled") and core.get("ok") and not core.get("needs_clarification"):
         polished = _pkg().talking_rephrase(message, {**core, "core_answer": core.get("answer")}, config)
@@ -650,26 +813,49 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
     except Exception:  # pragma: no cover
         pass
 
-    # Local "talking" polish (deterministic always, optional local GGUF) — no external calls
-    if (
-        mode in ("talking", "auto", "local")
-        and core.get("ok")
-        and not core.get("needs_clarification")
-        and intent not in ("greeting_smalltalk",)
-    ):
-        polished = _pkg().talking_rephrase(message, core, config)
-        if polished and polished.strip():
-            # ensure grounded: if model somehow drops key, prefer core; here we trust but keep core data
-            core["answer"] = polished
-            core["source"] = f"talking_local+{core.get('core_source', 'core')}"
-            if config.get("enabled"):
-                core["talking_model"] = "local_gguf"  # pragma: no cover
-            else:
-                core["talking_model"] = "deterministic"
+    # Knowledge-grounded GGUF answer when tool result is weak but assistant knowledge is strong
+    if config.get("enabled") and mode in ("talking", "auto", "local", "full_llm"):
+        kg = _knowledge_grounded_llm_answer(message, core, config, intent=intent)
+        if kg:
+            core["answer"] = kg
+            core["source"] = f"knowledge_local+{core.get('core_source', core.get('source', 'core'))}"
+            core["talking_model"] = "local_gguf"
+            core["knowledge_grounded"] = True
         else:
-            core["source"] = core.get("core_source") or core.get("source")  # pragma: no cover
-    elif mode == "core":
-        core["source"] = core.get("core_source") or core.get("source")
+            # Local "talking" polish (deterministic always, optional local GGUF) — no external calls
+            if (
+                mode in ("talking", "auto", "local")
+                and core.get("ok")
+                and not core.get("needs_clarification")
+                and intent not in ("greeting_smalltalk",)
+            ):
+                polished = _pkg().talking_rephrase(message, core, config)
+                if polished and polished.strip():
+                    # ensure grounded: if model somehow drops key, prefer core; here we trust but keep core data
+                    core["answer"] = polished
+                    core["source"] = f"talking_local+{core.get('core_source', 'core')}"
+                    core["talking_model"] = "local_gguf"  # pragma: no cover
+                else:
+                    core["source"] = core.get("core_source") or core.get("source")  # pragma: no cover
+            elif mode == "core":
+                core["source"] = core.get("core_source") or core.get("source")
+    else:
+        # Local "talking" polish (deterministic always, optional local GGUF) — no external calls
+        if (
+            mode in ("talking", "auto", "local")
+            and core.get("ok")
+            and not core.get("needs_clarification")
+            and intent not in ("greeting_smalltalk",)
+        ):
+            polished = _pkg().talking_rephrase(message, core, config)
+            if polished and polished.strip():
+                core["answer"] = polished
+                core["source"] = f"talking_local+{core.get('core_source', 'core')}"
+                core["talking_model"] = "deterministic"
+            else:
+                core["source"] = core.get("core_source") or core.get("source")  # pragma: no cover
+        elif mode == "core":
+            core["source"] = core.get("core_source") or core.get("source")
 
     # propagate resolved guest for context
     if core.get("resolved_guest_id"):
