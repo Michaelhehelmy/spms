@@ -9,10 +9,19 @@ from typing import Any
 
 
 def _load_json(path: str | Path) -> Any:
+    import os
+    import tempfile
+
     p = Path(path)
     candidates = [p]
-    if str(p).startswith("/tmp/"):
-        candidates.append(Path("/data/data/com.termux/files/usr/tmp") / p.name)
+    p_str = str(p)
+    tmp_markers = ("/tmp/", tempfile.gettempdir() + os.sep)
+    if p_str.startswith(tmp_markers):
+        termux_tmp = os.environ.get("PREFIX")
+        if termux_tmp:
+            candidates.append(Path(termux_tmp) / "tmp" / p.name)
+        else:
+            candidates.append(Path(tempfile.gettempdir()) / p.name)
     last_err: Exception | None = None
     for cand in candidates:
         try:
@@ -175,12 +184,20 @@ def _compare_baseline(report: dict[str, Any], baseline: dict[str, Any]) -> tuple
 
 
 def _write_report(path: str | Path, report: dict[str, Any]) -> str:
+    import os
+    import tempfile
+
     p = Path(path)
     candidates = [p]
     # Termux may not allow /tmp; fall back to PREFIX tmp.
-    if str(p).startswith("/tmp/"):
-        prefix = Path("/data/data/com.termux/files/usr/tmp")
-        candidates.append(prefix / p.name)
+    p_str = str(p)
+    tmp_markers = ("/tmp/", tempfile.gettempdir() + os.sep)
+    if p_str.startswith(tmp_markers):
+        termux_prefix = os.environ.get("PREFIX")
+        if termux_prefix:
+            candidates.append(Path(termux_prefix) / "tmp" / p.name)
+        else:
+            candidates.append(Path(tempfile.gettempdir()) / p.name)
     last_err: Exception | None = None
     for cand in candidates:
         try:
