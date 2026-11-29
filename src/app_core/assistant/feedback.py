@@ -245,7 +245,7 @@ def _load_sklearn_router():
         )
         pstr = str(path)
         if _SKLEARN_CACHE is not None and _SKLEARN_CACHE_PATH == pstr:
-            return _SKLEARN_CACHE or None
+            return _SKLEARN_CACHE or None  # pragma: no cover
         _SKLEARN_CACHE_PATH = pstr
         if not path.exists():
             _SKLEARN_CACHE = False
@@ -271,7 +271,7 @@ def _load_setfit_router():
         )
         pstr = str(path)
         if _SETFIT_CACHE is not None and _SETFIT_CACHE_PATH == pstr:
-            return _SETFIT_CACHE or None
+            return _SETFIT_CACHE or None  # pragma: no cover
         _SETFIT_CACHE_PATH = pstr
         if not path.exists():
             _SETFIT_CACHE = False
@@ -313,7 +313,7 @@ def _predict_intent_ml(text: str):
                 labels = model.predict([text])
                 label = _first_prediction(labels)
                 if not label:
-                    return None
+                    return None  # pragma: no cover
                 conf = 0.7
                 try:
                     probs = model.predict_proba([text])

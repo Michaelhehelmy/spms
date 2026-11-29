@@ -29,18 +29,27 @@ jobs:
       - name: Build sdist and wheel (spms)
         run: python -m build
 
-      - name: Build sdist and wheel (co-camp)
+      - name: Build sdist and wheel (co-camp add-on)
         working-directory: co-camp
-        run: python -m build --outdir ../dist
+        run: python -m build --outdir ../dist-co-camp
 
       - name: Check distributions
-        run: python -m twine check dist/*
+        run: |
+          python -m twine check dist/*
+          python -m twine check dist-co-camp/*
 
-      - name: Upload package artifacts
+      - name: Upload SPMS package artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: spms-python-packages
           path: dist/*
+          if-no-files-found: error
+
+      - name: Upload Co-Camp add-on package artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: spms-co-camp-python-packages
+          path: dist-co-camp/*
           if-no-files-found: error
 
   publish-pypi:
@@ -54,16 +63,33 @@ jobs:
       contents: read
       id-token: write  # Required for PyPI Trusted Publishing (OIDC)
     steps:
-      - name: Download package artifacts
+      - name: Download SPMS package artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: spms-python-packages
           path: dist
 
-      - name: Publish to PyPI (Trusted Publishing or API token)
+      - name: Download Co-Camp add-on package artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: spms-co-camp-python-packages
+          path: dist-co-camp
+
+      - name: Publish SPMS to PyPI (main package)
         uses: pypa/gh-action-pypi-publish@ed0c53931b1dc9bd32cbe73a98c7f6766f8a527e # release/v1
         # Trusted Publishing (recommended): configure PyPI trusted publisher for this repo/workflow/environment.
         # API token fallback: add repository secret PYPI_API_TOKEN.
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
           skip-existing: true
+          packages-dir: dist
+
+      - name: Publish Co-Camp add-on to PyPI (optional)
+        continue-on-error: true
+        uses: pypa/gh-action-pypi-publish@ed0c53931b1dc9bd32cbe73a98c7f6766f8a527e # release/v1
+        # Co-Camp is an optional SPMS add-on. Main SPMS publish must not fail if
+        # Co-Camp PyPI project/trusted publisher is not configured yet.
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true
+          packages-dir: dist-co-camp

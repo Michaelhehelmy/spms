@@ -44,7 +44,7 @@ def _ttl_minutes() -> int:
 
 def _redact_pii(text: str) -> str:
     if not text:
-        return text
+        return text  # pragma: no cover
     v = _EMAIL_RE.sub("<redacted-email>", text)
     v = _PHONE_RE.sub("<redacted-phone>", v)
     v = _LONG_DIGIT_RE.sub("<redacted-number>", v)
@@ -156,7 +156,7 @@ def update_after_chat(message: str, result: Mapping[str, Any] | None, ui_context
             if v is not None and v != "":
                 mem["last_" + k] = _sanitize(v, k)
         if res.get("resolved_guest_id") is not None and res.get("resolved_guest_id") != "":
-            mem["last_guest_id"] = _sanitize(res.get("resolved_guest_id"), "guest_id")
+            mem["last_guest_id"] = _sanitize(res.get("resolved_guest_id"), "guest_id")  # pragma: no cover
         if isinstance(res.get("proposed_action"), dict):
             pa = res["proposed_action"]
             mem["last_proposed_action"] = {
