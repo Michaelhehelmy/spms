@@ -71,6 +71,22 @@ def _fmt_capabilities(data: dict) -> str:
         "- I only read real app data (no changes, no guesses). If something is missing for the period, I’ll tell you."
     )
     lines.append("- You can rate answers and correct my intent in the app so I learn your phrasing over time.")
+    bm = (data or {}).get("business_map") or []
+    if bm:
+        lines.append("")
+        lines.append("**Business areas (ranked map)**")
+        for e in bm[:8]:
+            route = f" — `{e.get('route')}`" if e.get("route") else ""
+            lines.append(f"- **{e.get('label', e.get('id', 'Area'))}**{route}")
+    pbs = (data or {}).get("relevant_playbooks") or []
+    if pbs:
+        lines.append("")
+        lines.append("**Relevant playbooks**")
+        for p in pbs[:5]:
+            title = p.get("title") or p.get("id") or "Playbook"
+            routes = ", ".join([f"`{r}`" for r in (p.get("routes") or [])[:3]])
+            suffix = f" ({routes})" if routes else ""
+            lines.append(f"- **{title}**{suffix}")
     return "\n".join(lines)
 
 

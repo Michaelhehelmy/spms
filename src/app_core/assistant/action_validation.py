@@ -966,6 +966,49 @@ def build_prechecks(
         preview.setdefault("type", action_type)
     if ui_context:
         out["resolved"]["ui_context"] = dict(ui_context)
+
+    # Policy gate (deterministic, V1/V2) - attach decision to prechecks.
+    try:
+        from . import policy as policy_engine
+        pol = policy_engine.evaluate(
+            message=str((ui_context or {}).get("message") or ""),
+            intent=str((ui_context or {}).get("intent") or ""),
+            action_type=action_type,
+            actor_role=str((ui_context or {}).get("actor_role") or "manager"),
+            unlocked=bool((ui_context or {}).get("unlocked")),
+            session_id=str((ui_context or {}).get("session_id") or ""),
+            context={"sensitive": True, "phase": "precheck"},
+        )
+        if isinstance(out.get("resolved"), dict):
+            out["resolved"]["action_policy"] = pol
+        out.setdefault("checks", []).append(
+            {
+                "name": "action_policy",
+                "ok": pol.get("effect") != "deny",
+                "detail": f"{pol.get('effect')}: {pol.get('reason') or pol.get('matched_rule_id') or 'ok'}",
+            }
+        )
+        is_preview_only = action_type.startswith("preview_")
+        if pol.get("effect") == "deny" and not is_preview_only:
+            _add_error(out, f"Policy denied: {pol.get('reason') or 'denied by assistant policy'}")
+        elif pol.get("effect") == "ask" and not is_preview_only:
+            _add_warning(out, f"Policy requires confirmation: {pol.get('reason') or 'explicit confirmation required'}")
+        # Record audit only when explicitly requested to avoid noisy duplicate logs during preview-only flows.
+        if (ui_context or {}).get("audit_policy_decision"):
+            policy_engine.log_decision(
+                pol,
+                session_id=str((ui_context or {}).get("session_id") or ""),
+                actor=str((ui_context or {}).get("actor") or ""),
+                actor_user_id=(ui_context or {}).get("actor_user_id"),
+                actor_role=str((ui_context or {}).get("actor_role") or ""),
+                message=str((ui_context or {}).get("message") or ""),
+                intent=str((ui_context or {}).get("intent") or ""),
+                action_type=action_type,
+                args=dict(args or {}),
+                outcome="precheck_" + str(pol.get("effect") or "unknown"),
+            )
+    except Exception:  # pragma: no cover
+        logger.debug("build_prechecks: policy evaluation failed", exc_info=True)
     return out
 
 

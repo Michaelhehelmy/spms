@@ -493,6 +493,12 @@ def _execute_single(intent: str, text: str, slots: dict, ui_context=None):
     if intent == "capabilities_help":
         data = execute_tool("list_capabilities", {})
         tools_used.append("list_capabilities")
+        try:
+            from . import business_map as _bmap, playbooks as _pbs
+            data["business_map"] = _bmap.get_map()
+            data["relevant_playbooks"] = _pbs.find_relevant(message=text, intent=intent, limit=5)
+        except Exception:  # pragma: no cover
+            pass
         return _answer(intent, tools_used, data)
 
     if intent == "unsupported_or_unsafe":

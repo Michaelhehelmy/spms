@@ -313,6 +313,7 @@ def test_nlu_quickwins(monkeypatch):
     assert r["intent"] == "today_ops" and r["router"].startswith("exemplar")
 
     monkeypatch.setattr(fb, "exemplar_match", lambda text: None)
+    monkeypatch.setattr(nlu, "semantic_classify", lambda text: None)
     monkeypatch.setattr(
         fb, "_predict_intent_ml", lambda text: {"intent": "today_ops", "confidence": 0.8, "router": "ml"}
     )

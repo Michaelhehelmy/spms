@@ -373,6 +373,23 @@
   {% endif %}
   <details style="margin-top:10px"><summary>Policy rules editor / preview</summary>
     <p class="muted small">Deterministic last-match-wins rules. Sensitive actions always require explicit confirmation. Policy cannot override safety/permissions/data integrity.</p>
+
+    <div style="margin:8px 0">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+        <strong style="font-size:13px">Structured policy rules</strong>
+        <button type="button" class="ghost" id="sm-policy-add-rule">Add rule</button>
+        <button type="button" class="ghost" id="sm-policy-sync-json">Sync builder → JSON</button>
+        <button type="button" class="ghost" id="sm-policy-load-json">Load JSON → builder</button>
+      </div>
+      <div style="overflow:auto">
+        <table id="sm-policy-builder" style="width:100%;font-size:12px">
+          <thead><tr><th>Effect</th><th>Action types (comma)</th><th>Intent patterns (comma)</th><th>Reason</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted small" style="margin-top:4px">Use <code>*</code> for wildcards. Last match wins; sensitive actions are still elevated to confirmation.</p>
+    </div>
+
     <label>Action policy JSON (<code>assistant_action_policy_json</code>)
       <textarea id="sm-policy-json" rows="6" style="width:100%;font-family:monospace">{{ values.get("assistant_action_policy_json","[]") }}</textarea>
     </label>
@@ -419,6 +436,60 @@
       } catch(e) { smSetStatus('Request failed', false); }
     });
   });
+
+  // Structured policy rule builder (writes to sm-policy-json)
+  function smSplitCsv(v){ return String(v||'').split(',').map(function(x){return x.trim();}).filter(Boolean); }
+  function smJoinCsv(v){ return Array.isArray(v) ? v.join(', ') : String(v||''); }
+  function smPolicyRows(){ return Array.prototype.slice.call(document.querySelectorAll('#sm-policy-builder tbody tr')); }
+  function smRenderPolicyRule(rule){
+    var tr=document.createElement('tr');
+    var eff = String((rule && rule.effect) || 'ask').toLowerCase();
+    tr.innerHTML = ''
+      + '<td><select class="sm-r-effect"><option value="allow">allow</option><option value="ask">ask</option><option value="deny">deny</option></select></td>'
+      + '<td><input class="sm-r-actions" placeholder="e.g. propose_record_payment, execute_*" style="width:100%"/></td>'
+      + '<td><input class="sm-r-intents" placeholder="e.g. reservation_balance, *" style="width:100%"/></td>'
+      + '<td><input class="sm-r-reason" placeholder="Reason" style="width:100%"/></td>'
+      + '<td><button type="button" class="ghost sm-r-del">Remove</button></td>';
+    tr.querySelector('.sm-r-effect').value = ['allow','ask','deny'].indexOf(eff)>=0 ? eff : 'ask';
+    tr.querySelector('.sm-r-actions').value = smJoinCsv(rule && rule.action_types);
+    tr.querySelector('.sm-r-intents').value = smJoinCsv(rule && rule.intent_patterns);
+    tr.querySelector('.sm-r-reason').value = String((rule && rule.reason) || '');
+    tr.querySelector('.sm-r-del').addEventListener('click', function(){ tr.remove(); });
+    return tr;
+  }
+  function smLoadPolicyBuilder(){
+    var ta=document.getElementById('sm-policy-json');
+    var tb=document.querySelector('#sm-policy-builder tbody');
+    if(!ta || !tb) return;
+    var rules=[];
+    try { var parsed=JSON.parse(ta.value || '[]'); if(Array.isArray(parsed)) rules=parsed; } catch(e) { rules=[]; }
+    tb.innerHTML='';
+    rules.forEach(function(r){ if(r && typeof r==='object') tb.appendChild(smRenderPolicyRule(r)); });
+  }
+  function smSyncPolicyBuilder(){
+    var ta=document.getElementById('sm-policy-json');
+    if(!ta) return;
+    var rules=smPolicyRows().map(function(tr, i){
+      var eff=(tr.querySelector('.sm-r-effect').value||'ask').toLowerCase();
+      var actions=smSplitCsv(tr.querySelector('.sm-r-actions').value);
+      var intents=smSplitCsv(tr.querySelector('.sm-r-intents').value);
+      var reason=String(tr.querySelector('.sm-r-reason').value||'').trim();
+      var r={id:'ui-rule-'+(i+1), effect:eff, reason:reason || (eff+' rule')};
+      if(actions.length) r.action_types=actions;
+      if(intents.length) r.intent_patterns=intents;
+      return r;
+    });
+    ta.value = JSON.stringify(rules, null, 2);
+  }
+  var addRuleBtn=document.getElementById('sm-policy-add-rule');
+  if(addRuleBtn) addRuleBtn.addEventListener('click', function(){ var tb=document.querySelector('#sm-policy-builder tbody'); if(tb) tb.appendChild(smRenderPolicyRule({effect:'ask',action_types:['*'],intent_patterns:['*'],reason:''})); });
+  var syncBtn=document.getElementById('sm-policy-sync-json');
+  if(syncBtn) syncBtn.addEventListener('click', function(){ smSyncPolicyBuilder(); smSetStatus('Policy builder synced to JSON. Save settings to persist.', true); });
+  var loadBtn=document.getElementById('sm-policy-load-json');
+  if(loadBtn) loadBtn.addEventListener('click', function(){ smLoadPolicyBuilder(); smSetStatus('Policy builder loaded from JSON.', true); });
+  smLoadPolicyBuilder();
+  var pv2=document.getElementById('sm-policy-validate');
+  if(pv2){ pv2.addEventListener('click', function(){ smSyncPolicyBuilder(); }, {capture:true}); }
 })();
 </script>
 

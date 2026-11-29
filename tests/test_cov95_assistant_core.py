@@ -81,10 +81,14 @@ def test_feedback_exemplar_match_and_ml_load_branches(monkeypatch, tmp_path):
 
     # sklearn loader branches: missing path
     monkeypatch.setattr(feedback, "_SKLEARN_CACHE", None)
+    monkeypatch.setattr(feedback, "_SKLEARN_CACHE_PATH", None)
+    monkeypatch.setattr(feedback.services, "get_setting", lambda k, d="": "")
+    monkeypatch.setattr(feedback, "_bundle_model_paths", lambda: {})
     monkeypatch.setenv("ASSISTANT_SKLEARN_MODEL", str(tmp_path / "missing.joblib"))
     assert feedback._load_sklearn_router() is None
     # load failure exception path
     monkeypatch.setattr(feedback, "_SKLEARN_CACHE", None)
+    monkeypatch.setattr(feedback, "_SKLEARN_CACHE_PATH", None)
     bad = tmp_path / "bad.joblib"
     bad.write_text("not a joblib")
     monkeypatch.setenv("ASSISTANT_SKLEARN_MODEL", str(bad))
@@ -92,10 +96,12 @@ def test_feedback_exemplar_match_and_ml_load_branches(monkeypatch, tmp_path):
 
     # setfit loader branches: missing path
     monkeypatch.setattr(feedback, "_SETFIT_CACHE", None)
+    monkeypatch.setattr(feedback, "_SETFIT_CACHE_PATH", None)
     monkeypatch.setenv("ASSISTANT_SETFIT_MODEL_DIR", str(tmp_path / "missing_setfit"))
     assert feedback._load_setfit_router() is None
     # import/load failure (SetFitModel likely unavailable) -> None
     monkeypatch.setattr(feedback, "_SETFIT_CACHE", None)
+    monkeypatch.setattr(feedback, "_SETFIT_CACHE_PATH", None)
     monkeypatch.setenv("ASSISTANT_SETFIT_MODEL_DIR", str(tmp_path))
     assert feedback._load_setfit_router() is None
 
@@ -161,6 +167,7 @@ def test_nlu_rule_and_classify_branches(monkeypatch):
 
     # classify_intent: ml lower-confidence/low-rl path chooses ml when rl.conf < ml.conf (line 184)
     monkeypatch.setattr(feedback, "exemplar_match", lambda text, threshold=0.70: None)
+    monkeypatch.setattr(nlu, "semantic_classify", lambda text: None)
     monkeypatch.setattr(
         feedback,
         "_predict_intent_ml",

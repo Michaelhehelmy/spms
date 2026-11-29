@@ -677,4 +677,18 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
             core.setdefault("slots", {})["guest_id"] = core["resolved_guest_id"]
         except Exception:  # pragma: no cover
             logger.debug("assistant.chat: failed to propagate resolved_guest_id", exc_info=True)
+
+    # V2: on-demand playbooks + ranked business map (deterministic, grounded)
+    try:
+        if core.get("relevant_playbooks") is None:
+            from . import playbooks as _pbs
+            core["relevant_playbooks"] = _pbs.find_relevant(message=message, intent=str(core.get("intent") or ""), limit=3)
+    except Exception:  # pragma: no cover
+        core.setdefault("relevant_playbooks", [])
+    try:
+        if core.get("business_map") is None:
+            from . import business_map as _bmap
+            core["business_map"] = _bmap.rank(message=message, intent=str(core.get("intent") or ""), limit=5)
+    except Exception:  # pragma: no cover
+        core.setdefault("business_map", [])
     return core
