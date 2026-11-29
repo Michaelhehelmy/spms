@@ -428,6 +428,8 @@ async def assistant_ask(request: Request):
                 "user_message": message,
                 "ui_actions": result.get("ui_actions") or [],
                 "proposed_action": result.get("proposed_action") or None,
+                "relevant_playbooks": (result.get("relevant_playbooks") or [])[:3],
+                "business_map": (result.get("business_map") or [])[:5],
             }
         )
         deps.get_session(request)["assistant_history"] = hist[-40:]
@@ -468,6 +470,8 @@ async def assistant_ask(request: Request):
             "source": str(result.get("source") or ""),
             "slots": safe_slots,
             "ui_actions": safe_ui_actions,
+            "relevant_playbooks": _json_safe_value((result.get("relevant_playbooks") or [])[:3]),
+            "business_map": _json_safe_value((result.get("business_map") or [])[:5]),
         }
         pol = result.get("policy")
         if isinstance(pol, dict):

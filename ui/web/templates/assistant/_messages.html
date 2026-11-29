@@ -60,6 +60,16 @@
             </form>
           </details>
         </div>
+        {% if m.relevant_playbooks %}
+          <details style="margin-top:8px; font-size:12px;">
+            <summary style="cursor:pointer;">Relevant playbooks ({{ m.relevant_playbooks|length }})</summary>
+            <ul style="margin:6px 0 0 18px;">
+              {% for p in m.relevant_playbooks[:3] %}
+                <li><strong>{{ p.title or p.id }}</strong>{% if p.routes %} <span class="muted">({{ p.routes|join(', ') }})</span>{% endif %}{% if p.description %}<div class="muted">{{ p.description }}</div>{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </details>
+        {% endif %}
       </div>
     </div>
   {% endif %}
