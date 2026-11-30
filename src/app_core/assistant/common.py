@@ -309,21 +309,24 @@ def extract_slots(text: str, history=None) -> dict:
     m = re.search(r"\b(?:batch|lot)\s*(?:id\s*)?#?\s*(\d+)\b", tl)
     if m:
         slots["batch_id"] = int(m.group(1))
-    m = re.search(r"\b(?:barcode|bar\s*code)\s*[:=#]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,63})\b", t, re.I)
+    t_scan = t[:2000]
+    tl_scan = tl[:2000]
+    code_pat = r"([A-Za-z0-9][A-Za-z0-9._-]{0,62}[A-Za-z0-9]|[A-Za-z0-9])"
+    m = re.search(rf"\b(?:barcode|bar[ \t]*code)[ \t]*[:=#]?[ \t]*{code_pat}(?=[^A-Za-z0-9._-]|$)", t_scan, re.I)
     if m:
         slots["barcode"] = m.group(1)
         slots.setdefault("code", m.group(1))
-    m = re.search(r"\bsku\s*[:=#]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,63})\b", t, re.I)
+    m = re.search(rf"\bsku[ \t]*[:=#]?[ \t]*{code_pat}(?=[^A-Za-z0-9._-]|$)", t_scan, re.I)
     if m:
         slots["sku"] = m.group(1)
         slots.setdefault("code", m.group(1))
-    m = re.search(r"\b(?:lot(?:\s*code)?|batch(?:\s*code)?)\s*[:=#]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,63})\b", t, re.I)
+    m = re.search(rf"\b(?:lot(?:[ \t]*code)?|batch(?:[ \t]*code)?)[ \t]*[:=#]?[ \t]*{code_pat}(?=[^A-Za-z0-9._-]|$)", t_scan, re.I)
     if m:
         val = m.group(1)
         if not re.fullmatch(r"\d+", val):
             slots["lot_code"] = val
             slots.setdefault("code", val)
-    m = re.search(r"\b(?:trace|lookup|scan)\s+(?:barcode|lot|sku|code)?\s*[:=#]?\s*([A-Za-z0-9][A-Za-z0-9._-]{2,63})\b", t, re.I)
+    m = re.search(rf"\b(?:trace|lookup|scan)[ \t]+(?:barcode|lot|sku|code)?[ \t]*[:=#]?[ \t]*{code_pat}(?=[^A-Za-z0-9._-]|$)", t_scan, re.I)
     if m and not slots.get("code"):
         val = m.group(1)
         if val.lower() not in {"barcode", "lot", "sku", "code", "batch", "item"}:

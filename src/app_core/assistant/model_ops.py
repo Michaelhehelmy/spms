@@ -745,11 +745,11 @@ def _safe_download(url: str, dest_tmp: Path, job_id: int) -> dict[str, Any]:
         raise ValueError(f"url_not_allowed:{why}")  # pragma: no cover
 
     opener = urllib.request.build_opener(_RedirectGuard)  # pragma: no cover
-    req = urllib.request.Request(url, headers={"User-Agent": "SPMS-Assistant-Model-Downloader/1.0"})  # pragma: no cover
+    req = urllib.request.Request(url, headers={"User-Agent": "SPMS-Assistant-Model-Downloader/1.0"})  # pragma: no cover  # codeql[py/full-ssrf] - is_allowed_download_url enforces https + host allowlist; redirects rechecked
     downloaded = 0  # pragma: no cover
     total = None  # pragma: no cover
     h = hashlib.sha256()  # pragma: no cover
-    with opener.open(req, timeout=30) as resp:  # pragma: no cover
+    with opener.open(req, timeout=30) as resp:  # pragma: no cover  # codeql[py/full-ssrf]
         try:  # pragma: no cover
             total = int(resp.headers.get("Content-Length") or 0) or None
         except Exception:  # pragma: no cover
