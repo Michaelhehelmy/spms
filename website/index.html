@@ -3,183 +3,380 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="SPMS (Super Property Management System) — local-first Web app. Auto-detected install, download, and launch for Windows, macOS, Linux, Android (Termux), and iSH.">
-  <title>SPMS — Download & Install</title>
+  <meta name="description" content="SPMS is a local-first property management system. Install on Windows, macOS, Linux, Android, or iSH and run the web UI anywhere on your network.">
+  <title>SPMS</title>
   <link rel="icon" type="image/png" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <style>
     :root {
-      --bg:#0b1020; --panel:#121a33; --panel2:#0f1730; --text:#e8eefc; --muted:#a9b7d9;
-      --accent:#5eead4; --accent2:#60a5fa; --border:#243055; --code:#0a1226; --warn:#fbbf24; --ok:#34d399; --err:#f87171;
+      --bg: #0b0d10;
+      --bg-soft: #11151b;
+      --bg-muted: #171c24;
+      --text: #f3f5f7;
+      --muted: #a7b0bc;
+      --dim: #778190;
+      --line: #232a35;
+      --line-strong: #334055;
+      --accent: #e8edf3;
+      --ok: #8fd5a6;
+      --warn: #e4c07a;
+      --err: #ff938b;
+      --max: 1120px;
     }
-    *{box-sizing:border-box}
-    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,"Helvetica Neue",Arial,sans-serif;background:linear-gradient(180deg,#0b1020 0%,#0d1428 100%);color:var(--text);line-height:1.5}
-    a{color:var(--accent2)}
-    .wrap{max-width:1000px;margin:0 auto;padding:24px 16px 48px}
-    header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:18px}
-    .brand{font-size:1.35rem;font-weight:700;letter-spacing:.2px}.brand span{color:var(--accent)}
-    .pills{display:flex;flex-wrap:wrap;gap:8px}
-    .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--border);border-radius:999px;background:rgba(255,255,255,.03);color:var(--muted);font-size:.92rem}
-    .hero{background:linear-gradient(135deg,rgba(94,234,212,.12),rgba(96,165,250,.10));border:1px solid var(--border);border-radius:16px;padding:20px;margin-bottom:16px}
-    h1{margin:0 0 8px;font-size:clamp(1.4rem,2.5vw,2rem)}
-    p{margin:0 0 10px;color:var(--muted)}
-    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
-    .card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px}
-    .card h2{margin:0 0 8px;font-size:1.05rem}
-    .tag{display:inline-block;font-size:.78rem;padding:2px 8px;border-radius:999px;border:1px solid var(--border);color:var(--accent);margin-bottom:8px}
-    .tag.recommended{background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.35);color:var(--ok)}
-    .tag.native{background:rgba(96,165,250,.12);border-color:rgba(96,165,250,.35);color:var(--accent2)}
-    pre{margin:8px 0 0;background:var(--code);border:1px solid var(--border);border-radius:10px;padding:12px;overflow:auto;color:#dce7ff;font-size:.9rem}
-    code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace}
-    .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
-    button,.btn{cursor:pointer;border:1px solid var(--border);background:#162247;color:var(--text);padding:8px 12px;border-radius:10px;font:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
-    button:hover,.btn:hover{border-color:#35508f}
-    .btn.primary{background:linear-gradient(135deg,rgba(94,234,212,.2),rgba(96,165,250,.2));border-color:rgba(94,234,212,.45)}
-    .muted{color:var(--muted);font-size:.92rem}
-    .note{margin-top:14px;padding:12px 14px;border:1px solid rgba(251,191,36,.35);background:rgba(251,191,36,.08);border-radius:12px;color:#fde68a;font-size:.93rem}
-    .ok{color:var(--ok)} .warn{color:var(--warn)} .err{color:var(--err)}
-    ul{margin:8px 0 0 18px;color:var(--muted)} li{margin:4px 0}
-    footer{margin-top:22px;color:var(--muted);font-size:.9rem}
-    .k{color:var(--accent)}
-    .hidden{display:none !important}
-    .dl-list{margin:8px 0 0;padding:0;list-style:none}
-    .dl-list li{margin:6px 0}
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    a { color: inherit; text-decoration: none; }
+    a:hover { color: #fff; }
+    code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    .wrap { width: min(calc(100% - 48px), var(--max)); margin: 0 auto; }
+    .nav {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(12px);
+      background: rgba(11,13,16,.78);
+      border-bottom: 1px solid rgba(35,42,53,.7);
+    }
+    .nav-inner {
+      height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 24px;
+    }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.02em; }
+    .brand img { width: 28px; height: 28px; border-radius: 8px; }
+    .nav-links { display: flex; align-items: center; gap: 20px; color: var(--muted); font-size: 14px; }
+    .nav-links a { padding: 6px 0; }
+    .nav-cta {
+      color: var(--text); border: 1px solid var(--line-strong); padding: 8px 12px; border-radius: 8px;
+      background: transparent;
+    }
+    .nav-cta:hover { border-color: #55657f; background: rgba(255,255,255,.02); }
+    .hero { padding: 96px 0 56px; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px;
+      border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; margin-bottom: 24px;
+      background: rgba(255,255,255,.01);
+    }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(143,213,166,.12); }
+    h1 {
+      margin: 0;
+      font-size: clamp(40px, 8vw, 88px);
+      line-height: .95;
+      letter-spacing: -0.055em;
+      font-weight: 600;
+      max-width: 980px;
+    }
+    .hero p {
+      margin: 28px 0 0;
+      max-width: 720px;
+      font-size: clamp(17px, 2.2vw, 22px);
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 36px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 12px 16px; border-radius: 10px; font-size: 14px; font-weight: 500;
+      border: 1px solid var(--line-strong); background: transparent; color: var(--text);
+      cursor: pointer; transition: .15s ease;
+    }
+    .btn:hover { border-color: #5f718d; background: rgba(255,255,255,.03); }
+    .btn.primary { background: var(--text); color: #0b0d10; border-color: var(--text); }
+    .btn.primary:hover { background: #fff; border-color: #fff; }
+    .btn.small { padding: 9px 12px; border-radius: 8px; }
+    .meta {
+      margin-top: 20px; display: flex; flex-wrap: wrap; gap: 18px; color: var(--dim); font-size: 13px;
+    }
+    .meta strong { color: var(--muted); font-weight: 500; }
+    .section { padding: 72px 0; border-top: 1px solid var(--line); }
+    .section-head { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 24px; margin-bottom: 32px; }
+    .section h2 {
+      margin: 0; font-size: clamp(28px, 4vw, 48px); line-height: 1.05; letter-spacing: -0.04em; font-weight: 550;
+    }
+    .section-head p { margin: 8px 0 0; color: var(--muted); font-size: 17px; max-width: 560px; }
+    .panel {
+      border: 1px solid var(--line); background: linear-gradient(180deg, rgba(255,255,255,.02), rgba(255,255,255,.01));
+      border-radius: 16px; overflow: hidden;
+    }
+    .panel-grid { display: grid; grid-template-columns: 1.2fr .8fr; }
+    .panel-main { padding: 28px; border-right: 1px solid var(--line); }
+    .panel-side { padding: 28px; background: rgba(255,255,255,.01); }
+    .label { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 12px; }
+    .panel h3 { margin: 0 0 10px; font-size: 24px; letter-spacing: -0.03em; font-weight: 550; }
+    .panel p { margin: 0; color: var(--muted); }
+    .cmd {
+      margin-top: 20px; padding: 16px; border-radius: 12px; background: #090c11; border: 1px solid #1d2632;
+      overflow: auto; font-size: 13px; line-height: 1.7; color: #dce5f0;
+    }
+    .cmd pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    .subtle { color: var(--dim); font-size: 13px; margin-top: 14px; }
+    .subtle a { color: var(--muted); text-decoration: underline; text-decoration-color: #3d495a; text-underline-offset: 3px; }
+    .list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+    .list li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+    .list li:last-child { border-bottom: 0; padding-bottom: 0; }
+    .list .name { font-size: 14px; color: var(--text); margin-bottom: 4px; }
+    .list .desc { font-size: 13px; color: var(--muted); }
+    .list a.link { color: var(--muted); font-size: 13px; }
+    .list a.link:hover { color: var(--text); }
+    .features { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+    .feature { background: var(--bg); padding: 28px; min-height: 190px; }
+    .feature h3 { margin: 0 0 10px; font-size: 18px; font-weight: 550; letter-spacing: -0.02em; }
+    .feature p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
+    .install-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; }
+    .install-card { border: 1px solid var(--line); border-radius: 14px; padding: 22px; background: rgba(255,255,255,.01); }
+    .install-card h3 { margin: 0 0 6px; font-size: 16px; font-weight: 550; letter-spacing: -0.02em; }
+    .install-card p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+    .install-card pre {
+      margin: 0; padding: 14px; border-radius: 10px; background: #090c11; border: 1px solid #1d2632;
+      font-size: 12px; line-height: 1.7; color: #dce5f0; overflow: auto; white-space: pre-wrap; word-break: break-word;
+    }
+    .report {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start;
+    }
+    .field { display: grid; gap: 8px; }
+    .field label { font-size: 13px; color: var(--muted); }
+    .file {
+      width: 100%; padding: 12px; border-radius: 10px; border: 1px dashed #3a4658; background: rgba(255,255,255,.01); color: var(--muted);
+    }
+    .status { font-size: 13px; color: var(--muted); min-height: 20px; margin-top: 12px; }
+    .status.ok { color: var(--ok); }
+    .status.warn { color: var(--warn); }
+    .status.err { color: var(--err); }
+    .footer {
+      padding: 40px 0 56px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px;
+    }
+    .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 20px; align-items: flex-start; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 14px 18px; }
+    .footer-links a { color: var(--muted); }
+    .footer-links a:hover { color: var(--text); }
+    @media (max-width: 920px) {
+      .panel-grid, .report, .section-head { grid-template-columns: 1fr; }
+      .panel-main { border-right: 0; border-bottom: 1px solid var(--line); }
+      .features { grid-template-columns: 1fr; }
+      .install-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 720px) {
+      .wrap { width: min(calc(100% - 32px), var(--max)); }
+      .nav-inner { height: auto; padding: 14px 0; flex-wrap: wrap; }
+      .nav-links { width: 100%; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .hero { padding: 72px 0 48px; }
+      .section { padding: 56px 0; }
+      .panel-main, .panel-side, .feature, .install-card { padding: 22px; }
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <div class="brand" style="display:flex;align-items:center;gap:10px;"><img src="icons/icon-192.png" alt="SPMS hut logo" width="36" height="36" style="border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.25)">Property <span>Manager</span></div>
-      <div class="pills">
-        <div class="pill">Detected: <strong id="detected-os">Detecting…</strong></div>
-        <div class="pill">Latest: <strong id="latest-version">Checking…</strong></div>
+  <nav class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#">
+        <img src="icons/icon-192.png" alt="" width="28" height="28">
+        <span>SPMS</span>
+      </a>
+      <div class="nav-links">
+        <a href="#download">Download</a>
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/Michaelhehelmy/spms#readme" target="_blank" rel="noopener">Docs</a>
+        <a class="nav-cta" href="https://github.com/Michaelhehelmy/spms" target="_blank" rel="noopener">GitHub</a>
       </div>
-    </header>
+    </div>
+  </nav>
 
+  <main>
     <section class="hero">
-      <h1>Local-first SPMS (Super Property Management System)</h1>
-      <p>Install and run the <strong class="k">Web UI</strong> locally, on a server, or on your LAN and access it from any browser on desktop, tablet, or phone (or via VPN/HTTPS). This page auto-detects your device and recommends the best install/download option. Runtime data (DB/exports/invoices) is preserved.</p>
-      <div class="row">
-        <a href="https://github.com/Michaelhehelmy/spms/releases/latest" target="_blank" rel="noopener"><button type="button" class="primary">Latest Release</button></a>
-        <a href="https://github.com/Michaelhehelmy/spms" target="_blank" rel="noopener"><button type="button">View on GitHub</button></a>
-        <a href="https://github.com/Michaelhehelmy/spms#readme" target="_blank" rel="noopener"><button type="button">Documentation</button></a>
+      <div class="wrap">
+        <div class="eyebrow"><span class="dot"></span><span>Local-first property management</span></div>
+        <h1>The open property management system.</h1>
+        <p>SPMS runs on your own machine or server. Manage reservations, guests, housekeeping, POS, accounting, and reports from a fast web UI — on desktop, tablet, or phone.</p>
+        <div class="hero-actions">
+          <a id="hero-download" class="btn primary" href="https://github.com/Michaelhehelmy/spms/releases/latest" target="_blank" rel="noopener">Download latest</a>
+          <a class="btn" href="#install">Install with command</a>
+          <a class="btn" href="https://github.com/Michaelhehelmy/spms" target="_blank" rel="noopener">View source</a>
+        </div>
+        <div class="meta">
+          <span>Detected: <strong id="detected-os">Detecting…</strong></span>
+          <span>Latest release: <strong id="latest-version">Checking…</strong></span>
+          <span>Data stays local: <strong>DB / exports / invoices preserved</strong></span>
+        </div>
       </div>
     </section>
 
-    <section class="card" id="native-card" style="margin-bottom:14px;">
-      <div class="tag native">Native app download (auto-detected)</div>
-      <h2 id="native-title">Checking for native builds…</h2>
-      <p id="native-desc" class="muted">Looking up the latest release assets for your platform.</p>
-      <div id="native-actions" class="row"></div>
-      <ul id="native-assets" class="dl-list"></ul>
-      <p id="native-fallback" class="muted" style="margin-top:10px;"></p>
-    </section>
+    <section class="section" id="download">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Download for your device.</h2>
+          </div>
+          <p>We detect your platform and suggest the best native build or installer. If a native asset is unavailable, use the script installer as a reliable fallback.</p>
+        </div>
 
-    <section class="card" id="recommended-card" style="margin-bottom:14px;">
-      <div class="tag recommended">Recommended install / update / launch</div>
-      <h2 id="rec-title">Install / update / launch</h2>
-      <p id="rec-desc" class="muted"></p>
-      <pre><code id="rec-cmd"></code></pre>
-      <div class="row">
-        <button type="button" id="copy-rec">Copy command</button>
-        <span class="muted" id="copy-status" aria-live="polite"></span>
+        <div class="panel panel-grid">
+          <div class="panel-main">
+            <div class="label">Recommended</div>
+            <h3 id="rec-title">Install / update / launch</h3>
+            <p id="rec-desc" class="muted">Checking the best option for your device.</p>
+            <div class="cmd"><pre><code id="rec-cmd"></code></pre></div>
+            <div class="actions">
+              <button type="button" class="btn small primary" id="copy-rec">Copy command</button>
+              <a id="rec-release" class="btn small" href="https://github.com/Michaelhehelmy/spms/releases/latest" target="_blank" rel="noopener">Open release</a>
+              <span id="copy-status" class="subtle" aria-live="polite"></span>
+            </div>
+            <div id="rec-alt" class="subtle"></div>
+          </div>
+          <div class="panel-side">
+            <div class="label">Native assets</div>
+            <ul class="list" id="native-assets">
+              <li><div class="desc">Checking latest release assets…</div></li>
+            </ul>
+            <div id="native-fallback" class="subtle" style="margin-top:16px;"></div>
+          </div>
+        </div>
       </div>
-      <p id="rec-alt" class="muted" style="margin-top:10px;"></p>
     </section>
 
-    <section class="grid" aria-label="Install options">
-      <article class="card os-card" data-os="windows">
-        <div class="tag">Windows 10/11</div>
-        <h2>Native build or PowerShell installer</h2>
-        <p class="muted">If a native Windows build is published in Releases, download and run it. Otherwise use the one-liner installer (PowerShell 5.1+/7+, bootstraps Python/Git via winget when needed). Re-run to update.</p>
-        <pre><code>irm https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install_windows.ps1 | iex</code></pre>
-        <p class="muted" style="margin-top:8px;">Recovery: <code>$env:REPAIR='1'; irm ... | iex</code>. Web (local): set <code>$env:MODE='web'; $env:HOST='127.0.0.1'; $env:PORT='8000'; $env:PM_WEB_SECRET_KEY='&lt;strong-random&gt;'</code>.</p>
-      </article>
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Built for real operations.</h2>
+          </div>
+          <p>Everything you need to run a property, with data under your control. No cloud lock-in required.</p>
+        </div>
 
-      <article class="card os-card" data-os="linux">
-        <div class="tag">Linux / macOS / WSL</div>
-        <h2>Native build or script installer</h2>
-        <pre><code>curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh</code></pre>
-        <pre><code>wget -qO- https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh</code></pre>
-        <p class="muted" style="margin-top:8px;">Re-run to update. Recovery: <code>REPAIR=1</code>. Web (local): <code>| MODE=web HOST=127.0.0.1 PORT=8000 PM_WEB_SECRET_KEY="$(openssl rand -hex 32)" sh</code>.</p>
-      </article>
+        <div class="features">
+          <div class="feature">
+            <h3>Local-first</h3>
+            <p>Run SPMS on your own hardware. Your database, exports, invoices, and runtime data stay in your environment.</p>
+          </div>
+          <div class="feature">
+            <h3>Web UI anywhere</h3>
+            <p>Use the app from any browser on desktop, tablet, or phone. Run locally, on LAN, or behind HTTPS/VPN.</p>
+          </div>
+          <div class="feature">
+            <h3>Property operations</h3>
+            <p>Reservations, guests, housekeeping, POS, inventory, accounting, reports, and settings in one system.</p>
+          </div>
+          <div class="feature">
+            <h3>Safe updates</h3>
+            <p>Re-run installers or download newer releases. Runtime data is preserved outside the app bundle.</p>
+          </div>
+          <div class="feature">
+            <h3>Grounded assistant</h3>
+            <p>Co-Camp helps with SPMS workflows using deterministic tools, policy checks, and explicit confirmations for sensitive actions.</p>
+          </div>
+          <div class="feature">
+            <h3>Open source</h3>
+            <p>Inspect the code, track releases, report issues, and deploy the way that fits your operation.</p>
+          </div>
+        </div>
+      </div>
+    </section>
 
-      <article class="card os-card" data-os="android">
-        <div class="tag">Android (Termux)</div>
-        <h2>Script install (Termux)</h2>
-        <pre><code>pkg update -y &amp;&amp; pkg install -y curl
+    <section class="section" id="install">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Install your way.</h2>
+          </div>
+          <p>Use a native build for the simplest start, or the script installer for updates, servers, and headless environments.</p>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-card">
+            <h3>Windows</h3>
+            <p>PowerShell installer. Re-run to update. Use <code>REPAIR=1</code> for stuck git checkouts.</p>
+            <pre><code>irm https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install_windows.ps1 | iex</code></pre>
+          </div>
+          <div class="install-card">
+            <h3>Linux / macOS / WSL</h3>
+            <p>Shell installer. Re-run to update. Set <code>MODE=web</code> for server/web mode.</p>
+            <pre><code>curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh</code></pre>
+          </div>
+          <div class="install-card">
+            <h3>Android (Termux)</h3>
+            <p>Install in Termux and run the web UI locally on device.</p>
+            <pre><code>pkg update -y && pkg install -y curl
 curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh</code></pre>
-        <p class="muted" style="margin-top:8px;">Native Android APK packaging is separate from desktop release builds. If web dependencies fail to build, install required build deps/toolchain or run the Web UI on a supported host. Recovery: <code>REPAIR=1</code>.</p>
-      </article>
-
-      <article class="card os-card" data-os="ios">
-        <div class="tag">iOS (iSH / SSH / Web)</div>
-        <h2>Run on a host and access in browser</h2>
-        <pre><code>apk add --no-cache curl
+          </div>
+          <div class="install-card">
+            <h3>iOS / iSH</h3>
+            <p>No native iOS package. Run SPMS on a host or iSH and open it in Safari.</p>
+            <pre><code>apk add --no-cache curl
 curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | MODE=web sh</code></pre>
-        <p class="muted" style="margin-top:8px;">No native iOS app package is provided; run the Web UI on iSH or another host, then open it over LAN/VPN/HTTPS (or via SSH port forwarding).</p>
-      </article>
-    </section>
-
-    <section class="card" style="margin-top:14px;">
-      <h2>After install / download</h2>
-      <ul>
-        <li><strong>Native builds (latest release):</strong>
-          <div class="row" style="margin-top:8px; gap:8px; flex-wrap:wrap;">
-            <a class="btn primary" href="https://github.com/Michaelhehelmy/spms/releases/latest/download/spms-linux-x64.AppImage" target="_blank" rel="noopener">Linux AppImage</a>
-            <a class="btn secondary" href="https://github.com/Michaelhehelmy/spms/releases/latest/download/spms-linux-x64.tar.gz" target="_blank" rel="noopener">Linux tar.gz</a>
-            <a class="btn secondary" href="https://github.com/Michaelhehelmy/spms/releases/latest/download/spms-windows-x64.exe" target="_blank" rel="noopener">Windows .exe</a>
-            <a class="btn secondary" href="https://github.com/Michaelhehelmy/spms/releases/latest/download/spms-macos-arm64.dmg" target="_blank" rel="noopener">macOS arm64 .dmg</a>
-            <a class="btn secondary" href="https://github.com/Michaelhehelmy/spms/releases/latest" target="_blank" rel="noopener">All assets/checksums</a>
           </div>
-          <div class="muted" style="margin-top:8px; font-size:.92rem;">
-            <strong>Linux AppImage:</strong> <code>chmod +x spms-linux-x64.AppImage</code>, then double-click or run <code>./spms-linux-x64.AppImage</code>. If your system has no FUSE/AppImage mount support, run <code>./spms-linux-x64.AppImage --appimage-extract-and-run</code>, or use the plain <code>spms-linux-x64</code>/<code>.tar.gz</code>. <strong>Windows:</strong> run the <code>.exe</code>. <strong>macOS:</strong> open the <code>.dmg</code>. Runtime data (DB/exports/invoices/<code>PM_DATA_DIR</code>) is preserved outside the bundle.
+        </div>
+        <div class="subtle" style="margin-top:18px;">For LAN/shared access, bind <code>0.0.0.0</code>, set a strong <code>PM_WEB_SECRET_KEY</code>, run with <code>--workers 1</code> (SQLite), and use HTTPS for remote/shared networks.</div>
+      </div>
+    </section>
+
+    <section class="section" id="report">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Report an issue.</h2>
           </div>
-        </li>
-        <li><strong>Script installs:</strong> re-run the same command to update (git fast-forward + deps refresh) and launch. Recovery for stuck git state: <code>REPAIR=1</code> (Unix/Termux) or <code>$env:REPAIR='1'</code> (Windows).</li>
-        <li><strong>Run manually:</strong> <code>cd ~/spms &amp;&amp; . .venv/bin/activate &amp;&amp; python3 launcher.py --web</code> (or <code>python3 -m uvicorn ui.web.server:app --host 127.0.0.1 --port 8000 --workers 1</code>).</li>
-        <li><strong>Web on LAN/phones:</strong> bind <code>0.0.0.0</code>, set strong <code>PM_WEB_SECRET_KEY</code>, run with <code>--workers 1</code> (SQLite). Use <strong>HTTPS</strong> (reverse proxy/VPN/private network) for shared/remote access.</li>
-        <li><strong>Updates &amp; data:</strong> in-app Settings → App updates (git installs), or re-run installer, or download newer native release; runtime data (DB/exports/invoices/<code>PM_DATA_DIR</code>) is preserved.</li>
-      </ul>
-      <div class="note">Security: review installers/scripts and binaries before running. Prefer HTTPS and official GitHub Releases. Native builds are published per release when available; if no matching asset exists for your platform, use the script installer above.</div>
-    </section>
+          <p>Generate a sanitized report in the app, then upload it here or attach it to a GitHub issue.</p>
+        </div>
 
-    <section class="card" id="report-upload" style="margin-top:14px;">
-      <h2>Send an issue report from the app</h2>
-      <p class="muted">If you hit a problem, generate a report inside the app (<strong>Report issue</strong>) and download the <strong>JSON report</strong> (it includes sanitized diagnostics, device/OS info, recent steps, and your description). You can upload that file here to send it to the maintainer, or open a GitHub issue manually and attach it.</p>
-      <div class="row" style="margin-top:8px; align-items:flex-end; gap:10px;">
-        <label style="flex:1; min-width:260px;">
-          <span class="muted">Issue report file (.json)</span>
-          <input id="report-file" type="file" accept=".json,application/json" style="width:100%; margin-top:4px; color:var(--text);"/>
-        </label>
-        <button type="button" id="upload-report" class="primary">Upload &amp; send report</button>
-        <a class="btn" href="https://github.com/Michaelhehelmy/spms/issues/new/choose" target="_blank" rel="noopener">File issue (questionnaire)</a>
+        <div class="report">
+          <div class="panel" style="padding:24px;">
+            <div class="label">Upload report</div>
+            <div class="field">
+              <label for="report-file">SPMS JSON report</label>
+              <input id="report-file" class="file" type="file" accept=".json,application/json">
+            </div>
+            <div class="actions">
+              <button type="button" id="upload-report" class="btn primary small">Upload report</button>
+              <a class="btn small" href="https://github.com/Michaelhehelmy/spms/issues/new/choose" target="_blank" rel="noopener">Open GitHub issue</a>
+            </div>
+            <div id="report-upload-status" class="status" aria-live="polite"></div>
+          </div>
+          <div>
+            <div class="label">Privacy</div>
+            <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.7;">Review reports before uploading. Reports should not include passwords, secrets, tokens, session/recovery codes, or raw guest/payment records. If upload is unavailable on this deployment, attach the JSON report to a GitHub issue manually.</p>
+            <div class="subtle" style="margin-top:16px;">
+              Quick links:
+              <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=bug_report.yml" target="_blank" rel="noopener">Bug</a> ·
+              <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=install_setup.yml" target="_blank" rel="noopener">Install</a> ·
+              <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=native_package.yml" target="_blank" rel="noopener">Native build</a> ·
+              <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=feature_request.yml" target="_blank" rel="noopener">Feature</a>
+            </div>
+          </div>
+        </div>
       </div>
-      <p id="report-upload-status" class="muted" style="margin-top:10px;" aria-live="polite"></p>
-      <div class="muted" style="margin-top:8px; font-size:.92rem;">
-        <strong style="color:var(--text)">Issue questionnaires:</strong>
-        <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=bug_report.yml" target="_blank" rel="noopener">Bug</a> ·
-        <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=install_setup.yml" target="_blank" rel="noopener">Install/Setup</a> ·
-        <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=native_package.yml" target="_blank" rel="noopener">Native/AppImage</a> ·
-        <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=feature_request.yml" target="_blank" rel="noopener">Feature</a> ·
-        <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=documentation.yml" target="_blank" rel="noopener">Docs</a> ·
-        <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=performance.yml" target="_blank" rel="noopener">Performance</a> ·
-        <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=question.yml" target="_blank" rel="noopener">Question</a> ·
-        <a href="https://github.com/Michaelhehelmy/spms/issues/new?template=other.yml" target="_blank" rel="noopener">Other</a>
-      </div>
-      <p class="muted" style="margin-top:6px; font-size:.9rem;">Privacy: review the report before uploading. It should not contain passwords, secrets, tokens, session/recovery codes, or database/guest/payment records. Upload delivery depends on site configuration (Cloudflare Pages Function + GitHub token); if unavailable, download/attach the report to a GitHub issue manually.</p>
     </section>
+  </main>
 
-    <footer>
-      SPMS (Super Property Management System). Repo: <a href="https://github.com/Michaelhehelmy/spms">Michaelhehelmy/spms</a>. Latest: <a href="https://github.com/Michaelhehelmy/spms/releases/latest">GitHub Releases</a>. This page auto-detects OS/arch and checks latest release assets client-side.
-    </footer>
-  </div>
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div>
+        <div class="brand" style="margin-bottom:8px;"><img src="icons/icon-192.png" alt="" width="24" height="24"><span>SPMS</span></div>
+        <div>Local-first property management system.</div>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Michaelhehelmy/spms" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/Michaelhehelmy/spms/releases/latest" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/Michaelhehelmy/spms#readme" target="_blank" rel="noopener">Docs</a>
+        <a href="https://github.com/Michaelhehelmy/spms/issues/new/choose" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
 
   <script>
     (function () {
       var REPO = 'Michaelhehelmy/spms';
       var API_LATEST = 'https://api.github.com/repos/' + REPO + '/releases/latest';
       var RELEASES_URL = 'https://github.com/' + REPO + '/releases/latest';
+      var INSTALL_WIN = 'irm https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install_windows.ps1 | iex';
+      var INSTALL_SH = 'curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh';
+      var INSTALL_TERMUX = 'pkg update -y && pkg install -y curl\ncurl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh';
+      var INSTALL_ISH = 'apk add --no-cache curl\ncurl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | MODE=web sh';
 
       function detect() {
         var ua = navigator.userAgent || '';
@@ -192,200 +389,157 @@ curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/in
         var isMac = /mac/i.test(plat) && !isIOS;
         var isLinux = /linux/i.test(plat) && !isAndroid;
         var arch = 'x64';
-        if (/arm64|aarch64|apple/.test(uaL) || (isMac && touch > 1)) arch = 'arm64';
-        if (/armv7|armv8|arm/.test(uaL) && !/arm64|aarch64/.test(uaL)) arch = 'arm';
+        if (/arm64|aarch64/.test(uaL) || (isMac && (navigator.userAgentData && navigator.userAgentData.architecture === 'arm'))) arch = 'arm64';
+        if (/armv7|armv8/.test(uaL) && !/arm64|aarch64/.test(uaL)) arch = 'arm';
         var os = 'linux', label = 'Linux';
-        if (isWindows) { os='windows'; label='Windows'; }
-        else if (isAndroid) { os='android'; label='Android (Termux)'; }
-        else if (isIOS) { os='ios'; label='iOS'; }
-        else if (isMac) { os='macos'; label='macOS'; }
-        else if (isLinux) { os='linux'; label='Linux'; }
-        return { os: os, label: label + (os==='windows'||os==='linux'||os==='macos' ? ' ('+arch+')' : ''), arch: arch, isWindows:isWindows, isMac:isMac, isLinux:isLinux, isAndroid:isAndroid, isIOS:isIOS };
+        if (isWindows) { os = 'windows'; label = 'Windows'; }
+        else if (isAndroid) { os = 'android'; label = 'Android (Termux)'; }
+        else if (isIOS) { os = 'ios'; label = 'iOS'; }
+        else if (isMac) { os = 'macos'; label = 'macOS'; }
+        else if (isLinux) { os = 'linux'; label = 'Linux'; }
+        return { os: os, label: label, arch: arch };
       }
 
       var options = {
-        windows: {
-          title: 'Windows — install / update / launch',
-          desc: 'Use a native Windows build from Releases when available, or the PowerShell installer (5.1+/7+, bootstraps Python/Git via winget when needed). Re-run to update. Use REPAIR=1 for stuck git checkouts.',
-          cmd: 'irm https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install_windows.ps1 | iex',
-          alt: 'Native: download the Windows asset below (if published). Recovery: $env:REPAIR=\'1\'; irm ... | iex  |  Web (local): default  |  Web (LAN): $env:MODE=\'web\'; $env:HOST=\'0.0.0.0\'; $env:PORT=\'8000\'; $env:PM_WEB_SECRET_KEY=\'<strong-random>\''
-        },
-        linux: {
-          title: 'Linux / macOS / WSL — install / update / launch',
-          desc: 'Use a native build from Releases when available, or the script installer. Re-run to update. Use REPAIR=1 for stuck git checkouts.',
-          cmd: 'curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh',
-          alt: 'wget fallback available. Recovery: REPAIR=1. Web: ... | MODE=web HOST=127.0.0.1 PORT=8000 PM_WEB_SECRET_KEY="$(openssl rand -hex 32)" sh'
-        },
-        macos: {
-          title: 'macOS — install / update / launch',
-          desc: 'Use a native macOS build from Releases when available (x64/arm64), or the script installer. Re-run to update. Use REPAIR=1 for stuck git checkouts.',
-          cmd: 'curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh',
-          alt: 'Native: download the macOS asset below (if published), or use the script installer above.'
-        },
-        android: {
-          title: 'Android (Termux) — install / update / launch',
-          desc: 'Script install in Termux (native Android APK packaging is separate). Re-run to update. If web deps fail to build, install required build deps/toolchain or run the web UI on a supported host. Recovery: REPAIR=1.',
-          cmd: 'pkg update -y && pkg install -y curl\ncurl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh',
-          alt: 'Recovery: REPAIR=1 curl -fsSL .../install.sh | sh  |  Web/LAN: set MODE=web HOST=0.0.0.0 PORT=8000 PM_WEB_SECRET_KEY=<strong-random>'
-        },
-        ios: {
-          title: 'iPhone/iPad — run on a host, access in browser',
-          desc: 'No native iOS app package is provided; run the Web UI on iSH or another host, then open it in Safari over LAN/VPN/HTTPS.',
-          cmd: 'apk add --no-cache curl\ncurl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | MODE=web sh',
-          alt: 'Run the server on a reachable host and browse http://<host-ip>:8000 (use --workers 1, strong PM_WEB_SECRET_KEY, HTTPS for shared/remote access).'
-        }
+        windows: { title: 'Windows — recommended install', desc: 'Use the PowerShell installer, or download a native Windows build from Releases when available. Re-run to update.', cmd: INSTALL_WIN, alt: 'Recovery: <code>$env:REPAIR=\'1\'; irm ... | iex</code>. Web local: set <code>MODE=web HOST=127.0.0.1 PORT=8000 PM_WEB_SECRET_KEY=...</code>.' },
+        macos: { title: 'macOS — recommended install', desc: 'Use the shell installer, or download a native macOS build from Releases when available. Re-run to update.', cmd: INSTALL_SH, alt: 'Recovery: <code>REPAIR=1</code>. Native macOS assets appear in Releases when published.' },
+        linux: { title: 'Linux — recommended install', desc: 'Use the shell installer, or download a native Linux build from Releases when available. Re-run to update.', cmd: INSTALL_SH, alt: 'Recovery: <code>REPAIR=1</code>. For web mode: <code>MODE=web HOST=127.0.0.1 PORT=8000 PM_WEB_SECRET_KEY="$(openssl rand -hex 32)" sh</code>.' },
+        android: { title: 'Android (Termux) — recommended install', desc: 'Install in Termux. Re-run to update. If web dependencies fail to build, run SPMS on a supported host.', cmd: INSTALL_TERMUX, alt: 'Recovery: <code>REPAIR=1</code>. For LAN web access, bind <code>0.0.0.0</code> and set a strong <code>PM_WEB_SECRET_KEY</code>.' },
+        ios: { title: 'iPhone/iPad — run on a host', desc: 'No native iOS package is provided. Run SPMS on iSH or another host, then open it in Safari over LAN/VPN/HTTPS.', cmd: INSTALL_ISH, alt: 'Use HTTPS for shared/remote access. Keep runtime data in <code>PM_DATA_DIR</code> outside the app bundle.' }
       };
 
       function matchAssets(assets, info) {
         if (!assets || !assets.length) return [];
         var os = info.os, arch = info.arch;
         function score(name) {
-          var n = name.toLowerCase();
+          var n = (name || '').toLowerCase();
           var s = 0;
           if (os === 'windows' && (/win/.test(n) || /\.exe($|\.)/.test(n) || /\.msi($|\.)/.test(n) || /\.zip($|\.)/.test(n))) s += 5;
           if (os === 'macos' && (/mac|osx|darwin/.test(n) || /\.dmg($|\.)/.test(n) || /\.pkg($|\.)/.test(n))) s += 5;
           if (os === 'linux' && (/linux/.test(n) || /\.appimage($|\.)/.test(n) || /\.deb($|\.)/.test(n) || /\.tar/.test(n))) s += 5;
-          // Prefer modern single-file/native distribution formats
+          if (os === 'android' && (/android|\.apk($|\.)/.test(n))) s += 5;
           if (os === 'windows' && /\.exe($|\.)/.test(n)) s += 2;
           if (os === 'macos' && /\.dmg($|\.)/.test(n)) s += 2;
           if (os === 'linux' && /\.appimage($|\.)/.test(n)) s += 2;
-          if (os === 'linux' && /linux/.test(n) && !/\.(tar\.|t?gz|zip|deb|rpm|appimage)($|\.)/.test(n)) s += 1; // plain single binary
-          if (os === 'android' && (/android|\.apk($|\.)/.test(n))) s += 5;
           if (arch === 'arm64' && (/arm64|aarch64/.test(n))) s += 2;
           if (arch === 'x64' && (/x64|amd64|x86_64/.test(n))) s += 2;
-          if (/nuitka|native|standalone|\bspms\b|property-manager/.test(n)) s += 1;
-          if (/sha256|checksum|\.sig/.test(n)) s -= 10;
+          if (/sha256|checksum|\.sig|\.sbom/.test(n)) s -= 10;
           return s;
         }
-        return assets.map(function(a){ return {a:a, s:score(a.name||'')}; })
-          .filter(function(x){ return x.s > 0; })
-          .sort(function(x,y){ return y.s - x.s; })
-          .map(function(x){ return x.a; });
+        return assets.map(function (a) { return { a: a, s: score(a.name || '') }; })
+          .filter(function (x) { return x.s > 0; })
+          .sort(function (x, y) { return y.s - x.s; })
+          .map(function (x) { return x.a; });
       }
 
-      function setNative(info, release, err) {
-        var title = document.getElementById('native-title');
-        var desc = document.getElementById('native-desc');
-        var actions = document.getElementById('native-actions');
+      function esc(s) { return String(s || '').replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+      function fmtMB(bytes) { return (Math.round((bytes || 0) / 1024 / 1024 * 10) / 10) + ' MB'; }
+
+      function renderAssets(info, release, err) {
         var list = document.getElementById('native-assets');
-        var fb = document.getElementById('native-fallback');
-        actions.innerHTML = ''; list.innerHTML = '';
+        var fallback = document.getElementById('native-fallback');
         var verEl = document.getElementById('latest-version');
+        var heroDl = document.getElementById('hero-download');
+        list.innerHTML = '';
         if (err || !release) {
-          if (verEl) verEl.textContent = 'unavailable';
-          title.textContent = 'Native builds: check Releases';
-          desc.textContent = 'Could not auto-check the latest release right now. You can still download native builds (if published) or use the script installer below.';
-          actions.innerHTML = '<a class="btn primary" href="'+RELEASES_URL+'" target="_blank" rel="noopener">Open Latest Release</a>';
-          fb.innerHTML = 'No auto-detected native asset. Use the script installer for your platform below.';
+          verEl.textContent = 'Unavailable';
+          list.innerHTML = '<li><div class="desc">Could not check GitHub Releases right now. Use the install command or open Releases directly.</div></li>';
+          fallback.innerHTML = '<a class="link" href="' + RELEASES_URL + '" target="_blank" rel="noopener">Open latest release</a>';
           return;
         }
         var tag = release.tag_name || release.name || 'latest';
-        if (verEl) verEl.textContent = tag;
+        verEl.textContent = tag;
         var matches = matchAssets(release.assets || [], info);
         if (matches.length) {
-          title.textContent = 'Native build available for ' + info.label + ' (' + tag + ')';
-          desc.textContent = 'Download the matching asset for your device, then run/install it. Verify checksums/signatures if provided in the release.';
-          var best = matches[0];
-          actions.innerHTML = '<a class="btn primary" href="'+best.browser_download_url+'" rel="noopener">Download ' + (best.name||'native build') + '</a>' +
-                              '<a class="btn" href="'+(release.html_url||RELEASES_URL)+'" target="_blank" rel="noopener">View Release</a>';
-          fb.innerHTML = '<span class="ok">Auto-detected match found.</span> If this is not the right build for your CPU/OS, pick another asset below or use the script installer.';
+          heroDl.href = matches[0].browser_download_url;
+          heroDl.textContent = 'Download for ' + info.label;
+          heroDl.removeAttribute('target');
+          heroDl.removeAttribute('rel');
+          fallback.innerHTML = '<span style="color:var(--ok)">Matched for ' + esc(info.label) + '.</span> <a class="link" href="' + esc(release.html_url || RELEASES_URL) + '" target="_blank" rel="noopener">All assets</a>';
         } else {
-          title.textContent = 'No native build auto-matched for ' + info.label + ' (' + tag + ')';
-          desc.textContent = 'A release exists, but no asset clearly matches this device/OS. You can browse all release assets or use the script installer (recommended fallback).';
-          actions.innerHTML = '<a class="btn primary" href="'+(release.html_url||RELEASES_URL)+'" target="_blank" rel="noopener">Browse Release Assets</a>';
-          fb.innerHTML = 'Script installer below works across supported environments and preserves runtime data.';
+          fallback.innerHTML = 'No auto-matched native asset for this device. <a class="link" href="' + esc(release.html_url || RELEASES_URL) + '" target="_blank" rel="noopener">Browse all assets</a>';
         }
-        var all = (release.assets || []).slice(0, 12);
-        for (var i=0;i<all.length;i++) {
-          var a = all[i];
+        var assets = (release.assets || []).filter(function (a) { return !/sha256|checksum|\.sig|\.sbom/i.test(a.name || ''); }).slice(0, 8);
+        if (!assets.length) {
+          list.innerHTML = '<li><div class="desc">No downloadable assets found in this release.</div></li>';
+          return;
+        }
+        assets.forEach(function (a, idx) {
           var li = document.createElement('li');
-          li.innerHTML = '<a href="'+a.browser_download_url+'" rel="noopener">'+a.name+'</a> <span class="muted">(' + Math.round((a.size||0)/1024/1024*10)/10 + ' MB)</span>';
+          var matched = matches[0] && matches[0].name === a.name;
+          li.innerHTML = '<div class="name"><a class="link" href="' + esc(a.browser_download_url) + '" rel="noopener">' + esc(a.name) + '</a>' + (matched ? ' <span style="color:var(--ok);font-size:12px">recommended</span>' : '') + '</div><div class="desc">' + fmtMB(a.size) + '</div>';
           list.appendChild(li);
-        }
+        });
       }
 
       var info = detect();
-      document.getElementById('detected-os').textContent = info.label;
-      var key = info.os === 'macos' ? 'macos' : (info.os === 'windows' ? 'windows' : (info.os === 'android' ? 'android' : (info.os === 'ios' ? 'ios' : 'linux')));
-      var opt = options[key] || options.linux;
+      document.getElementById('detected-os').textContent = info.label + (info.arch && (info.os === 'windows' || info.os === 'linux' || info.os === 'macos') ? ' (' + info.arch + ')' : '');
+      var opt = options[info.os] || options.linux;
       document.getElementById('rec-title').textContent = opt.title;
       document.getElementById('rec-desc').textContent = opt.desc;
       document.getElementById('rec-cmd').textContent = opt.cmd;
-      document.getElementById('rec-alt').textContent = opt.alt;
+      document.getElementById('rec-alt').innerHTML = opt.alt;
 
       document.getElementById('copy-rec').addEventListener('click', function () {
         var text = opt.cmd;
         var status = document.getElementById('copy-status');
-        function done(msg) { status.textContent = msg; setTimeout(function(){ status.textContent = ''; }, 2500); }
+        function done(msg) { status.textContent = msg; setTimeout(function () { status.textContent = ''; }, 2200); }
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(function(){ done('Copied.'); }, function(){ done('Copy failed — select manually.'); });
+          navigator.clipboard.writeText(text).then(function () { done('Copied'); }, function () { done('Copy failed'); });
         } else {
-          try { var ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); done('Copied.'); }
-          catch(e){ done('Copy failed — select manually.'); }
+          try { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); done('Copied'); }
+          catch (e) { done('Copy failed'); }
         }
       });
 
-      var cards = document.querySelectorAll('.os-card');
-      for (var i=0;i<cards.length;i++) {
-        var d = cards[i].getAttribute('data-os');
-        if (d === info.os || (d === 'linux' && (info.os === 'macos' || info.os === 'linux'))) {
-          cards[i].style.borderColor = 'rgba(94,234,212,.45)';
-          cards[i].style.boxShadow = '0 0 0 1px rgba(94,234,212,.12) inset';
-        }
-      }
-
-      // Fetch latest release (client-side). May be rate-limited or blocked by CORS/network policies.
       try {
         fetch(API_LATEST, { headers: { 'Accept': 'application/vnd.github+json' } })
-          .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
-          .then(function(j){ setNative(info, j, null); })
-          .catch(function(e){ setNative(info, null, e); });
-      } catch (e) { setNative(info, null, e); }
+          .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+          .then(function (j) { renderAssets(info, j, null); })
+          .catch(function (e) { renderAssets(info, null, e); });
+      } catch (e) { renderAssets(info, null, e); }
 
-      // Upload downloaded in-app JSON report to landing page endpoint (Pages Function -> GitHub issue)
       var uploadBtn = document.getElementById('upload-report');
       var fileInput = document.getElementById('report-file');
       var uploadStatus = document.getElementById('report-upload-status');
       function setUploadStatus(msg, cls) {
-        if (!uploadStatus) return;
-        uploadStatus.className = 'muted ' + (cls || '');
+        uploadStatus.className = 'status ' + (cls || '');
         uploadStatus.textContent = msg || '';
       }
-      if (uploadBtn) {
-        uploadBtn.addEventListener('click', function () {
-          var file = fileInput && fileInput.files && fileInput.files[0];
-          if (!file) { setUploadStatus('Select the downloaded JSON report file first.', 'warn'); return; }
-          if (file.size > 600000) { setUploadStatus('Report file is too large. Please upload the JSON report generated by the app (or attach it to a GitHub issue manually).', 'warn'); return; }
-          var reader = new FileReader();
-          uploadBtn.disabled = true;
-          setUploadStatus('Uploading report…', '');
-          reader.onerror = function () { uploadBtn.disabled = false; setUploadStatus('Could not read the selected file.', 'err'); };
-          reader.onload = function () {
-            var text = reader.result;
-            try { JSON.parse(text); } catch (e) { uploadBtn.disabled = false; setUploadStatus('Selected file is not valid JSON. Please choose the downloaded .json report.', 'err'); return; }
-            fetch('/api/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })
-              .then(function (r) { return r.json().catch(function(){ return {}; }).then(function(j){ return { ok: r.ok, status: r.status, j: j }; }); })
-              .then(function (res) {
-                uploadBtn.disabled = false;
-                if (res.ok && res.j && res.j.ok) {
-                  var url = res.j.issue_url || '';
-                  setUploadStatus('Report sent successfully.' + (url ? ' Issue: ' + url : ''), 'ok');
-                  if (url) {
-                    var a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'View submitted report'; a.style.marginLeft = '8px';
-                    uploadStatus.appendChild(document.createTextNode(' '));
-                    uploadStatus.appendChild(a);
-                  }
-                } else {
-                  var msg = (res.j && (res.j.error || res.j.message)) || ('Upload failed (HTTP ' + res.status + ').');
-                  if (res.status === 404 || res.status === 405) msg = 'Report upload endpoint is not available on this deployment. Please open a GitHub issue and attach the downloaded report file.';
-                  setUploadStatus(msg, 'err');
+      uploadBtn.addEventListener('click', function () {
+        var file = fileInput && fileInput.files && fileInput.files[0];
+        if (!file) { setUploadStatus('Select the downloaded JSON report file first.', 'warn'); return; }
+        if (file.size > 600000) { setUploadStatus('Report file is too large. Use the JSON report generated by the app, or attach it to a GitHub issue.', 'warn'); return; }
+        uploadBtn.disabled = true;
+        setUploadStatus('Uploading report…', '');
+        var reader = new FileReader();
+        reader.onerror = function () { uploadBtn.disabled = false; setUploadStatus('Could not read the selected file.', 'err'); };
+        reader.onload = function () {
+          var text = reader.result;
+          try { JSON.parse(text); } catch (e) { uploadBtn.disabled = false; setUploadStatus('Selected file is not valid JSON.', 'err'); return; }
+          fetch('/api/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })
+            .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
+            .then(function (res) {
+              uploadBtn.disabled = false;
+              if (res.ok && res.j && res.j.ok) {
+                var url = res.j.issue_url || '';
+                setUploadStatus('Report sent successfully.' + (url ? ' ' : ''), 'ok');
+                if (url) {
+                  var a = document.createElement('a');
+                  a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'View issue';
+                  a.style.color = 'var(--text)'; a.style.textDecoration = 'underline';
+                  uploadStatus.appendChild(a);
                 }
-              })
-              .catch(function () { uploadBtn.disabled = false; setUploadStatus('Network error while uploading. Please open a GitHub issue and attach the downloaded report file.', 'err'); });
-          };
-          reader.readAsText(file);
-        });
-      }
+              } else {
+                var msg = (res.j && (res.j.error || res.j.message)) || ('Upload failed (HTTP ' + res.status + ').');
+                if (res.status === 404 || res.status === 405) msg = 'Upload endpoint unavailable on this deployment. Attach the report to a GitHub issue instead.';
+                setUploadStatus(msg, 'err');
+              }
+            })
+            .catch(function () { uploadBtn.disabled = false; setUploadStatus('Network error while uploading. Attach the report to a GitHub issue instead.', 'err'); });
+        };
+        reader.readAsText(file);
+      });
     })();
   </script>
 </body>
