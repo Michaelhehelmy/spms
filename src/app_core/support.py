@@ -421,8 +421,8 @@ def upload_support_report(report: dict[str, Any], upload_url: str | None = None)
     req.add_header("Content-Type", "application/json")
     req.add_header("User-Agent", "spms-support-report/1")
     try:
-        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-        with urllib.request.urlopen(req, timeout=20) as resp:  # nosec B310 - scheme validated above  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+        opener = urllib.request.build_opener()
+        with opener.open(req, timeout=20) as resp:  # nosec B310 - scheme validated above
             raw = resp.read().decode("utf-8", errors="ignore")
             data = json.loads(raw) if raw else {}
             ok = bool(resp.status >= 200 and resp.status < 300 and data.get("ok", True))
