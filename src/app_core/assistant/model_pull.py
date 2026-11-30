@@ -62,7 +62,7 @@ def _fetch(url: str) -> bytes:
     if parsed.scheme not in ("https", "http") or not parsed.netloc:
         raise ValueError(f"Unsupported model URL scheme: {parsed.scheme!r}")
     # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with urllib.request.urlopen(url, timeout=_FETCH_TIMEOUT) as resp:  # nosec B310 - scheme validated to https/http above
+    with urllib.request.urlopen(url, timeout=_FETCH_TIMEOUT) as resp:  # nosec B310 - scheme validated to https/http above  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
         return resp.read()
 
 

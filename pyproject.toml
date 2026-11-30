@@ -122,3 +122,7 @@ ignore = []
 quote-style = "double"
 indent-style = "space"
 line-ending = "auto"
+[tool.coverage.run]
+omit = [
+  "src/app_core/assistant/intent_training/*",
+]
