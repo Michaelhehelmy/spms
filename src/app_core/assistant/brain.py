@@ -125,7 +125,7 @@ def build_default_brain(tools: dict[str, dict[str, Any]] | None = None) -> dict[
                 "handler": "builtin.search_app_knowledge",
                 "enabled": True,
                 "read_only": True,
-                "description": "Search curated SPMS app knowledge entries in agent_brain.json.",
+                "description": "Search curated SPMS app knowledge entries.",
                 "args_schema": {
                     "type": "object",
                     "properties": {"query": {"type": "string"}, "top_k": {"type": "integer"}},

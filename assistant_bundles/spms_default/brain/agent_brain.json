@@ -130,7 +130,7 @@
       "handler": "builtin.search_app_knowledge",
       "enabled": true,
       "read_only": true,
-      "description": "Search curated SPMS app knowledge entries in agent_brain.json.",
+      "description": "Search curated SPMS app knowledge entries.",
       "args_schema": {
         "type": "object",
         "properties": {

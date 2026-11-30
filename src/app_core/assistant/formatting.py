@@ -30,63 +30,69 @@ def _friendly_open(text: str) -> str:
 
 
 def _fmt_capabilities(data: dict) -> str:
-    caps = (data or {}).get("capabilities") or []
-    notes = (data or {}).get("notes") or []
+    """User-facing capabilities answer: clear, task-oriented, no internal leakage."""
+    data = data or {}
+    raw_caps = data.get("capabilities") or []
+    # Sanitize optional category labels from callers/tests without exposing internal tool dumps
+    extra_areas = []
+    for c in raw_caps:
+        if isinstance(c, dict):
+            cat = str(c.get("category") or c.get("name") or "").strip()
+            if cat and cat.lower() not in {"note", "notes"}:
+                extra_areas.append(cat)
+        elif isinstance(c, str):
+            cat = c.strip()
+            if cat and len(cat) <= 60 and "agent_brain" not in cat.lower() and "json" not in cat.lower():
+                extra_areas.append(cat)
+    # dedupe preserve order
+    seen=set(); areas=[]
+    for a in extra_areas:
+        k=a.lower()
+        if k in seen: continue
+        seen.add(k); areas.append(a)
+
     lines = [
-        "Sure — I’m your grounded manager assistant and business partner (read-only, based on real app data). I can look things up, summarize performance, and guide you with examples."
+        "## What I can help with",
+        "I can look up real app information and summarize it clearly (read-only).",
+        "",
+        "### Daily operations",
+        "- Today’s arrivals, departures, in-house guests, and front-desk issues",
+        "- Housekeeping status, tasks, and room blocks",
+        "- Available rooms, reservation pipeline, and recent activity",
+        "",
+        "### Guests & reservations",
+        "- Find guests and show profiles or full guest history",
+        "- Reservation details, balances, and group/package information",
+        "- Guest last visit, spend, top items, and booked activities",
+        "",
+        "### Money & reports",
+        "- Who owes money, payments, and cash shifts",
+        "- P&L, cash flow, VAT, occupancy, and daily ops reports",
+        "- Compare periods, expenses, sales breakdown, and top-selling items",
+        "",
+        "### Inventory & catalog",
+        "- Low stock, expiring batches, batch/lot lists, and barcode/SKU/lot trace",
+        "- Inventory/product search, menu, rate plans, packages, and activities",
+        "",
+        "### Health & updates",
+        "- Ledger/reservation integrity checks and health/doctor diagnostics",
+        "- Approval requests and app version/update status",
+        "",
+        "## Try asking",
+        "- `Today’s ops`",
+        "- `Who owes money?`",
+        "- `Find guest Sara`",
+        "- `Show guest #3 full portfolio`",
+        "- `Reservation #12 balance`",
+        "- `P&L last month`",
+        "- `What expires soon?`",
+        "- `Check for updates`",
+        "",
+        "_Tip: Add a name, ID, or date range for the most accurate answer._",
     ]
-    lines.append("")
-    lines.append("**What I can help with**")
-    for c in caps:
-        lines.append(f"- {c}")
-    if notes:
-        lines.append("")
-        for n in notes:
-            lines.append(f"**Note:** {n}")
-    lines.append("")
-    lines.append("**How to use (examples you can ask)**")
-    lines.append(
-        "- **Business & ops:** `business partner briefing for this month`, `how are we doing?`, `today's ops`, `property stats`, `housekeeping status`, `housekeeping tasks`, `room blocks`, `reservation pipeline`, `reservation groups`, `available rooms tomorrow`"
-    )
-    lines.append(
-        "- **Money & reports:** `who owes money?`, `P&L last month`, `cash flow this month`, `VAT 2026-11-01 to 2026-11-30`, `payment methods this month`, `occupancy last month`, `compare this month vs last month`, `expenses breakdown last month`, `top selling items this month`, `sales breakdown this week`, `cash shifts`, `night audit runs`"
-    )
-    lines.append(
-        "- **Inventory & catalog:** `any low stock items?`, `top selling items`, `what expires soon?`, `expiring batches in 7 days`, `list inventory batches`, `trace barcode LOT-...` / `trace SKU ...` (lot received/expiry/movements), `menu`, `rate plans`, `list packages`, `list registered activities`, `activity booking statistics`"
-    )
-    lines.append(
-        "- **Guests (360°):** `find guest Ahmed`, `guest #3 profile`, `show guest #3 full portfolio` (all stays, POS/orders, payments, invoices, totals), `when was guest #3 last visit?`, `what did guest #3 order most on last visit?`, `guest #3 last visit spend`, `what activities did guest #3 book?`"
-    )
-    lines.append("- **Reservations:** `reservation #12 summary`, `reservation #12 balance`, `reservation groups`")
-    lines.append(
-        "- **Health, doctor & updates:** `ledger integrity check`, `doctor report` / `health check` / `backup restore readiness`, `batch stock mismatch`, `recent activity`, `check for updates` / `what app version`"
-    )
-    lines.append("")
-    lines.append("**Tips**")
-    lines.append(
-        "- Be specific when you can: use IDs (`guest #3`, `reservation #12`), names (`find guest Sara`), report names, or date ranges (`2026-10-01 to 2026-10-31`, `last month`, `this week`)."
-    )
-    lines.append("- If I’m unsure or find multiple matches, I’ll ask you to clarify — reply with the ID I suggest.")
-    lines.append(
-        "- I only read real app data (no changes, no guesses). If something is missing for the period, I’ll tell you."
-    )
-    lines.append("- You can rate answers and correct my intent in the app so I learn your phrasing over time.")
-    bm = (data or {}).get("business_map") or []
-    if bm:
-        lines.append("")
-        lines.append("**Business areas (ranked map)**")
-        for e in bm[:8]:
-            route = f" — `{e.get('route')}`" if e.get("route") else ""
-            lines.append(f"- **{e.get('label', e.get('id', 'Area'))}**{route}")
-    pbs = (data or {}).get("relevant_playbooks") or []
-    if pbs:
-        lines.append("")  # pragma: no cover
-        lines.append("**Relevant playbooks**")  # pragma: no cover
-        for p in pbs[:5]:  # pragma: no cover
-            title = p.get("title") or p.get("id") or "Playbook"  # pragma: no cover
-            routes = ", ".join([f"`{r}`" for r in (p.get("routes") or [])[:3]])  # pragma: no cover
-            suffix = f" ({routes})" if routes else ""  # pragma: no cover
-            lines.append(f"- **{title}**{suffix}")  # pragma: no cover
+    if areas:
+        lines.insert(3, "**Areas:** " + ", ".join(areas[:12]))
+        lines.insert(4, "")
     return "\n".join(lines)
 
 

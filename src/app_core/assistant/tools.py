@@ -40,14 +40,13 @@ def tool_list_capabilities(args=None):
             "skills": skills,
             "capabilities": [t.get("description", "") for t in b.tools(enabled_only=True) if t.get("description")],
             "notes": [
-                "Capabilities, tools, skills, and workflows are declared in agent_brain.json (single control file).",
-                "All answers grounded in real backend data (read-only) unless an explicit validated action flow is confirmed.",
+                "I use real app data and only take actions when you explicitly confirm them.",
             ],
         }
     except Exception:  # pragma: no cover
         return {
-            "capabilities": ["Manager assistant capabilities unavailable."],
-            "notes": ["Failed to load agent_brain.json; check assistant brain configuration."],
+            "capabilities": ["Assistant capabilities are temporarily unavailable."],
+            "notes": ["Please try again in a moment."],
         }
 
 

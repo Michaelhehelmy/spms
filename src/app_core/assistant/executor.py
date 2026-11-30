@@ -149,11 +149,11 @@ def execute(tool_id: str, args: dict[str, Any] | None = None, *, ctx: dict[str, 
         available = [t.get("id") for t in b.tools(enabled_only=True) if t.get("id")]
         return {
             "ok": False,
-            "error": f"Unknown tool '{tool_id}' (not declared/enabled in agent_brain.json)",
+            "error": f"Unknown tool '{tool_id}'",
             "available_tools": available,
         }
     if defn.get("enabled", True) is False:
-        return {"ok": False, "error": f"Tool '{tool_id}' is disabled in agent_brain.json", "tool": tool_id}
+        return {"ok": False, "error": f"Tool '{tool_id}' is disabled", "tool": tool_id}
 
     arg_errors = _validate_args_basic(defn.get("args_schema"), args)
     if arg_errors:
