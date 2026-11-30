@@ -78,6 +78,19 @@ def _fmt_capabilities(data: dict) -> str:
         "- Ledger/reservation integrity checks and health/doctor diagnostics",
         "- Approval requests and app version/update status",
         "",
+    ]
+    mcp = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
+    actions_lines = [
+        "## Actions & integrations",
+        "- I can prepare write actions as proposals, but I only execute them after your explicit confirmation.",
+        "- MCP tools are available for local/approved integrations; write tools are disabled by default unless explicitly enabled.",
+    ]
+    if mcp.get("available"):
+        mode = "enabled" if mcp.get("writes_enabled") else "read-only (default)"
+        actions_lines.append(f"- MCP mode: **{mode}**; read tools registered: **{mcp.get('read_tools_registered', 0)}**; write/action tools registered: **{mcp.get('write_tools_registered', 0)}**.")
+    actions_lines.append("")
+    lines.extend(actions_lines)
+    lines.extend([
         "## Try asking",
         "- `Today’s ops`",
         "- `Who owes money?`",
@@ -89,7 +102,7 @@ def _fmt_capabilities(data: dict) -> str:
         "- `Check for updates`",
         "",
         "_Tip: Add a name, ID, or date range for the most accurate answer._",
-    ]
+    ])
     if areas:
         lines.insert(3, "**Areas:** " + ", ".join(areas[:12]))
         lines.insert(4, "")

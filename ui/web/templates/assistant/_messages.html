@@ -111,10 +111,11 @@
   {% set conf_required = true if pol_denied else (pol.get('requires_confirmation', true) if pol is mapping else true) %}
   <div class="msg-row assistant" id="assistant-pending-action">
     <div class="bubble" style="border:1px solid var(--border, #ddd);">
-      <div class="msg-head"><span class="role-assistant">Proposed action</span>{% if pending_action.type %}<span class="muted" style="font-weight:500">· {{ pending_action.type }}</span>{% endif %}</div>
+      <div class="msg-head"><span class="role-assistant">Proposed action</span>{% if pending_action.type %}<span class="muted" style="font-weight:500">· {{ pending_action.type }}</span>{% endif %}{% if pending_action.tier %}<span class="muted" style="font-weight:500">· {{ pending_action.tier }}</span>{% endif %}</div>
       <div class="msg-body">
         <div><strong>{{ pending_action.summary or pending_action.title or 'Assistant wants to perform an action' }}</strong></div>
         {% if pending_action.description %}<div class="muted" style="margin-top:4px;">{{ pending_action.description }}</div>{% endif %}
+        {% if pending_action.action_id or pending_action.id %}<div class="muted" style="margin-top:4px; font-size:12px;">Action ID: {{ pending_action.action_id or pending_action.id }}</div>{% endif %}
 
         <div style="margin-top:8px; padding:8px; border-radius:6px; font-size:12px; border:1px solid {{ '#fecaca' if pol_denied else ('#fde68a' if pol_ask else '#bbf7d0') }}; background: {{ '#fef2f2' if pol_denied else ('#fffbeb' if pol_ask else '#f0fdf4') }};">
           <div><strong>Policy decision:</strong> <span style="text-transform:uppercase; font-weight:700; color: {{ '#b91c1c' if pol_denied else ('#92400e' if pol_ask else '#166534') }};">{{ pol_effect }}</span></div>

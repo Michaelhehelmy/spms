@@ -293,17 +293,52 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
         warns = (pre.get("warnings") or []) if isinstance(pre, dict) else []
         if not errs and isinstance(proposal, dict):
             errs = list(proposal.get("errors") or [])  # pragma: no cover
-        parts = [f"**I can’t propose this action yet (validation failed):** {summary}"]
-        if errs:
-            parts.append("**Issues:**\n" + "\n".join([f"- {e}" for e in errs[:8]]))
-        if warns:
-            parts.append("**Notes:**\n" + "\n".join([f"- {w}" for w in warns[:6]]))
-        if policy:
-            parts.append(f"**Policy:** {policy.get('effect','')} {( '(' + str(policy.get('matched_rule_id')) + ')' ) if policy.get('matched_rule_id') else ''} {('- ' + str(policy.get('reason'))) if policy.get('reason') else ''}".strip())  # pragma: no cover
-        parts.append(
-            "Please correct the request (ensure the item/reservation/IDs exist and are valid) and I’ll re-check."
-        )
-        ans = "\n\n".join(parts)
+        missing_slots = []
+        try:
+            from .actions import get_action_metadata as _get_action_meta
+            meta = _get_action_meta(action_type)
+            req = meta.get("required_slots") if isinstance(meta.get("required_slots"), list) else []
+            for slot in req:
+                if slot not in args or args.get(slot) in (None, "", []):
+                    missing_slots.append(str(slot))
+        except Exception:
+            missing_slots = []
+
+        if missing_slots:
+            parts = [f"I can prepare **{summary}**, but I still need a few details:"]
+            parts.append("**Missing:** " + ", ".join(missing_slots[:8]))
+            if errs:
+                parts.append("**Issues I found:**\n" + "\n".join([f"- {e}" for e in errs[:6]]))
+            parts.append("Reply with the missing details and I’ll re-check the action before taking it.")
+            ans = "\n\n".join(parts)
+            return {
+                "ok": False,
+                "intent": action_type,
+                "tools_used": ["validate_entities"],
+                "data": {
+                    "proposal": proposal, "prechecks": pre, "args": args, "policy": policy,
+                    "missing_slots": missing_slots,
+                    "write_draft": {"action_type": action_type, "args": args, "ui_context": ui_context or {}},
+                },
+                "answer": ans,
+                "proposed_action": None,
+                "source": "action_slot_fill",
+                "needs_confirmation": False,
+                "needs_clarification": True,
+                "policy": policy,
+            }
+        else:
+            parts = [f"**I can’t propose this action yet (validation failed):** {summary}"]
+            if errs:
+                parts.append("**Issues:**\n" + "\n".join([f"- {e}" for e in errs[:8]]))
+            if warns:
+                parts.append("**Notes:**\n" + "\n".join([f"- {w}" for w in warns[:6]]))
+            if policy:
+                parts.append(f"**Policy:** {policy.get('effect','')} {( '(' + str(policy.get('matched_rule_id')) + ')' ) if policy.get('matched_rule_id') else ''} {('- ' + str(policy.get('reason'))) if policy.get('reason') else ''}".strip())  # pragma: no cover
+            parts.append(
+                "Please correct the request (ensure the item/reservation/IDs exist and are valid) and I’ll re-check."
+            )
+            ans = "\n\n".join(parts)
         return {
             "ok": False,
             "intent": action_type,

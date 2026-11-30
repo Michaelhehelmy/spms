@@ -17,7 +17,7 @@ from . import paths
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 _conn = None
 _lock = threading.RLock()
@@ -861,6 +861,50 @@ CREATE TABLE assistant_model_evals (
 );
 CREATE INDEX idx_asst_evals_model ON assistant_model_evals(model_id, created_at);
 
+CREATE TABLE assistant_pending_actions (
+    action_id TEXT PRIMARY KEY,
+    action_type TEXT NOT NULL DEFAULT '',
+    execute_action_type TEXT NOT NULL DEFAULT '',
+    tier TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    actor TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    session_id TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    payload_hash TEXT NOT NULL DEFAULT '',
+    precheck_json TEXT NOT NULL DEFAULT '{}',
+    result_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT NOT NULL DEFAULT '',
+    idempotency_key TEXT NOT NULL DEFAULT '',
+    requires_confirmation INTEGER NOT NULL DEFAULT 1,
+    requires_unlock INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    executed_at TEXT
+);
+CREATE INDEX idx_asst_pending_status ON assistant_pending_actions(status, updated_at);
+CREATE INDEX idx_asst_pending_session ON assistant_pending_actions(session_id, updated_at);
+CREATE INDEX idx_asst_pending_idemp ON assistant_pending_actions(source, action_type, idempotency_key);
+
+CREATE TABLE assistant_action_executions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL DEFAULT '',
+    action_type TEXT NOT NULL DEFAULT '',
+    idempotency_key TEXT NOT NULL DEFAULT '',
+    action_id TEXT NOT NULL DEFAULT '',
+    payload_hash TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'reserved',
+    result_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE UNIQUE INDEX idx_asst_exec_idemp_uq
+    ON assistant_action_executions(source, action_type, idempotency_key)
+    WHERE idempotency_key <> '';
+CREATE INDEX idx_asst_exec_action ON assistant_action_executions(action_id, updated_at);
+
 
 CREATE TABLE approvals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1609,6 +1653,55 @@ def _migrate_to_22(conn):
     """)
 
 
+def _migrate_to_23(conn):
+    # Durable assistant pending actions + idempotency executions (additive)
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS assistant_pending_actions (
+        action_id TEXT PRIMARY KEY,
+        action_type TEXT NOT NULL DEFAULT '',
+        execute_action_type TEXT NOT NULL DEFAULT '',
+        tier TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        actor TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        session_id TEXT NOT NULL DEFAULT '',
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        payload_hash TEXT NOT NULL DEFAULT '',
+        precheck_json TEXT NOT NULL DEFAULT '{}',
+        result_json TEXT NOT NULL DEFAULT '{}',
+        error TEXT NOT NULL DEFAULT '',
+        idempotency_key TEXT NOT NULL DEFAULT '',
+        requires_confirmation INTEGER NOT NULL DEFAULT 1,
+        requires_unlock INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        executed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_asst_pending_status ON assistant_pending_actions(status, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_asst_pending_session ON assistant_pending_actions(session_id, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_asst_pending_idemp ON assistant_pending_actions(source, action_type, idempotency_key);
+
+    CREATE TABLE IF NOT EXISTS assistant_action_executions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL DEFAULT '',
+        action_type TEXT NOT NULL DEFAULT '',
+        idempotency_key TEXT NOT NULL DEFAULT '',
+        action_id TEXT NOT NULL DEFAULT '',
+        payload_hash TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'reserved',
+        result_json TEXT NOT NULL DEFAULT '{}',
+        error TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_asst_exec_idemp_uq
+        ON assistant_action_executions(source, action_type, idempotency_key)
+        WHERE idempotency_key <> '';
+    CREATE INDEX IF NOT EXISTS idx_asst_exec_action ON assistant_action_executions(action_id, updated_at);
+    """)
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -1682,6 +1775,8 @@ def migrate():
                     _migrate_to_21(conn)
                 if version < 22:
                     _migrate_to_22(conn)
+                if version < 23:
+                    _migrate_to_23(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - SCHEMA_VERSION is internal int constant
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)

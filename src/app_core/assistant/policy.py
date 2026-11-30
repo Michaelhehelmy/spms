@@ -160,15 +160,29 @@ def evaluate(
     unlocked: bool = False,
     session_id: str = "",
     context: Mapping[str, Any] | None = None,
+    tier: str = "",
+    metadata: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     ctx = dict(context or {})
     rules = load_policy_rules()
+    md = dict(metadata or {})
+    # Allow callers to pass tier/metadata through context for backward compat.
+    if not tier:
+        tier = _norm(ctx.get("tier") or md.get("tier"))
+    tier = _norm(tier).lower()
+    if tier not in {"", "read", "safe_write", "critical_write"}:
+        tier = ""
+    meta_requires_confirmation = bool(md.get("requires_confirmation", False))
+    meta_requires_unlock = bool(md.get("requires_unlock", False))
+    meta_sensitive = tier in {"safe_write", "critical_write"}
     decision = {
         "effect": "allow",
         "matched_rule_id": "",
         "reason": "No matching policy rule; default allow (subject to safety/permission checks).",
-        "sensitive": _norm(action_type) in SENSITIVE_ACTION_TYPES or bool(ctx.get("sensitive")),
-        "requires_confirmation": False,
+        "sensitive": _norm(action_type) in SENSITIVE_ACTION_TYPES or bool(ctx.get("sensitive")) or meta_sensitive,
+        "requires_confirmation": bool(meta_requires_confirmation),
+        "requires_unlock": bool(meta_requires_unlock),
+        "tier": tier,
         "rules_evaluated": len(rules),
     }
     msg = _norm(message)
@@ -233,6 +247,18 @@ def evaluate(
                 decision["reason"]
                 + " (elevated to ask: sensitive actions require explicit confirmation)."
             ).strip()
+
+    # Metadata-driven safeguards (tighten only; never weaken safety/permissions).
+    if meta_requires_confirmation:
+        decision["requires_confirmation"] = True
+        if decision["effect"] == "allow":
+            decision["effect"] = "ask"
+            decision["reason"] = (decision["reason"] + " (confirmation required by action metadata).").strip()
+    if meta_requires_unlock:
+        decision["requires_unlock"] = True
+        if not unlocked and decision["effect"] == "allow":
+            decision["effect"] = "ask"
+            decision["reason"] = (decision["reason"] + " (unlock required by action metadata).").strip()
 
     # Deny always wins over ask/allow for safety; last-match already applied, but keep deny.
     if decision["effect"] not in _EFFECTS:

@@ -13,7 +13,13 @@ from fastapi.responses import Response
 
 from app_core import assistant, services
 from app_core.assistant import training as assistant_training
-from app_core.assistant.actions import create_proposal, execute_pending_action
+from app_core.assistant.actions import (
+    cancel_pending_action_durable,
+    create_proposal,
+    execute_pending_action,
+    get_pending_action as get_durable_pending_action,
+    save_pending_action,
+)
 from ui.web import deps
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect, guarded_unlock_redirect, htmx_partial_or_redirect
@@ -59,6 +65,7 @@ def _json_safe_value(value, _depth=0):
 router = APIRouter()
 
 PENDING_ACTION_SESSION_KEY = "assistant_pending_action"
+PENDING_WRITE_DRAFT_SESSION_KEY = "assistant_pending_write_draft"
 PENDING_ACTION_TTL_SECONDS = 600
 
 
@@ -158,6 +165,30 @@ def set_pending_action(
     action = _normalize_pending_action(proposed, ui_context=ui_context)
     sess = deps.get_session(request)
     if action:
+        # Normalize id/action_id for web + durable compatibility
+        aid = str(action.get("action_id") or action.get("id") or "").strip()
+        if aid:
+            action["action_id"] = aid
+            action.setdefault("id", aid)
+        # Persist durably (best-effort) so MCP/web share action IDs.
+        try:
+            actor = ""
+            try:
+                actor = str((deps.current_actor(request) or {}).get("actor") or "")
+            except Exception:
+                actor = ""
+            action = save_pending_action(
+                action,
+                actor=actor,
+                source="web",
+                session_id=str(sess.get("assistant_session_id") or ""),
+            )
+            aid = str(action.get("action_id") or action.get("id") or "").strip()
+            if aid:
+                action["id"] = aid
+                action["action_id"] = aid
+        except Exception:
+            logger.debug("Failed to persist pending action durably; using session only", exc_info=True)
         sess[PENDING_ACTION_SESSION_KEY] = action
     else:
         sess.pop(PENDING_ACTION_SESSION_KEY, None)  # pragma: no cover
@@ -169,10 +200,39 @@ def get_pending_action(request: Request, *, clear_if_expired: bool = True) -> di
     action = sess.get(PENDING_ACTION_SESSION_KEY)
     if not isinstance(action, dict):
         return None
+
+    # Refresh from durable store when available (best-effort).
+    aid = str(action.get("action_id") or action.get("id") or "").strip()
+    if aid:
+        try:
+            durable = get_durable_pending_action(aid)
+            if isinstance(durable, dict):
+                # Keep session-compatible fields
+                durable.setdefault("id", durable.get("action_id") or aid)
+                durable.setdefault("type", durable.get("action_type"))
+                action = durable
+                sess[PENDING_ACTION_SESSION_KEY] = action
+                if str(durable.get("status") or "").lower() in {"executed", "cancelled", "expired"}:
+                    if clear_if_expired:
+                        sess.pop(PENDING_ACTION_SESSION_KEY, None)
+                    return None
+        except Exception:
+            logger.debug("Failed to refresh pending action from durable store", exc_info=True)
+
     try:
         exp = int(action.get("expires_at_ts") or 0)
     except Exception:  # pragma: no cover
         exp = 0
+    if not exp:
+        # derive from ISO expires_at if present
+        exp_iso = str(action.get("expires_at") or "").strip()
+        if exp_iso:
+            try:
+                dt = datetime.fromisoformat(exp_iso.replace("Z", "+00:00"))
+                exp = int(dt.timestamp())
+                action["expires_at_ts"] = exp
+            except Exception:
+                exp = 0
     if exp and _now_ts() > exp:
         if clear_if_expired:
             sess.pop(PENDING_ACTION_SESSION_KEY, None)
@@ -182,6 +242,24 @@ def get_pending_action(request: Request, *, clear_if_expired: bool = True) -> di
 
 def clear_pending_action(request: Request) -> None:
     deps.get_session(request).pop(PENDING_ACTION_SESSION_KEY, None)
+
+
+def get_pending_write_draft(request: Request) -> dict[str, Any] | None:
+    sess = deps.get_session(request)
+    draft = sess.get(PENDING_WRITE_DRAFT_SESSION_KEY)
+    return draft if isinstance(draft, dict) else None
+
+
+def set_pending_write_draft(request: Request, draft: dict[str, Any] | None) -> None:
+    sess = deps.get_session(request)
+    if isinstance(draft, dict) and draft.get("action_type"):
+        sess[PENDING_WRITE_DRAFT_SESSION_KEY] = draft
+    else:
+        sess.pop(PENDING_WRITE_DRAFT_SESSION_KEY, None)
+
+
+def clear_pending_write_draft(request: Request) -> None:
+    deps.get_session(request).pop(PENDING_WRITE_DRAFT_SESSION_KEY, None)
 
 
 def _assistant_history_context(hist: list[dict[str, Any]], *, limit: int = 20) -> list[dict[str, Any]]:
@@ -318,7 +396,62 @@ async def assistant_ask(request: Request):
         except Exception:  # pragma: no cover
             pass  # pragma: no cover
         try:
-            result = assistant.chat(message, history=history_for_chat, ui_context=chat_ctx)
+            # Lightweight slot-filling: merge follow-up details into pending write draft.
+            draft = get_pending_write_draft(request)
+            if draft and not pending_action:
+                msg_l = (message or "").strip().lower()
+                if msg_l in {"cancel", "never mind", "nevermind", "stop", "reset"}:
+                    clear_pending_write_draft(request)
+                    result = {"ok": True, "intent": "action_cancel", "confidence": 1.0, "tools_used": [], "source": "assistant_action", "answer": "Cancelled the pending action draft.", "ui_actions": [], "slots": {}, "data": {}}
+                else:
+                    from app_core.assistant.engine import _extract_write_args
+                    merged_args = dict(draft.get("args") or {})
+                    extracted = _extract_write_args(message, {}, ui_context=chat_ctx) or {}
+                    if isinstance(extracted, dict):
+                        for k, v in extracted.items():
+                            if v not in (None, "", [], {}):
+                                merged_args[k] = v
+                    for kv in re.finditer(r"\b([a-z_]+)\s*[:=]\s*([^\s,]+)", message or "", re.I):
+                        merged_args[kv.group(1).lower()] = kv.group(2)
+                    draft["args"] = merged_args
+                    proposal = create_proposal(draft.get("action_type"), merged_args, ui_context=chat_ctx)
+                    pre = (proposal.get("prechecks") or {}) if isinstance(proposal, dict) else {}
+                    pol = (proposal.get("policy") or {}) if isinstance(proposal, dict) else {}
+                    denied = str((proposal or {}).get("status") or "") == "denied" or str(pol.get("effect") or "") == "deny"
+                    ok_prop = bool(pre.get("ok")) and not denied if pre else (bool((proposal or {}).get("ok")) and not denied)
+                    if ok_prop:
+                        clear_pending_write_draft(request)
+                        summary = (proposal or {}).get("summary") or "Proposed action"
+                        result = {
+                            "ok": True, "intent": draft.get("action_type"), "confidence": 1.0,
+                            "tools_used": ["validate_entities"],
+                            "data": {"proposal": proposal, "prechecks": pre, "args": merged_args, "policy": pol},
+                            "answer": f"**Proposed action (requires your confirmation):** {summary}\n\nReview the details and confirm when ready.",
+                            "proposed_action": proposal, "source": "action_proposal",
+                            "needs_confirmation": True, "policy": pol, "slots": merged_args, "ui_actions": [],
+                        }
+                    else:
+                        try:
+                            from app_core.assistant.actions import get_action_metadata as _gam
+                            req = (_gam(draft.get("action_type") or "").get("required_slots") or [])
+                            missing = [s for s in req if s not in merged_args or merged_args.get(s) in (None, "", [])]
+                        except Exception:
+                            missing = []
+                        if missing:
+                            set_pending_write_draft(request, draft)
+                            result = {
+                                "ok": False, "intent": draft.get("action_type"), "confidence": 1.0,
+                                "tools_used": ["validate_entities"],
+                                "data": {"proposal": proposal, "prechecks": pre, "args": merged_args, "policy": pol, "missing_slots": missing, "write_draft": draft},
+                                "answer": "I still need: **" + ", ".join(missing[:8]) + "**. Reply with those details, or say `cancel`.",
+                                "proposed_action": None, "source": "action_slot_fill",
+                                "needs_clarification": True, "policy": pol, "slots": merged_args, "ui_actions": [],
+                            }
+                        else:
+                            clear_pending_write_draft(request)
+                            result = assistant.chat(message, history=history_for_chat, ui_context=chat_ctx)
+            else:
+                result = assistant.chat(message, history=history_for_chat, ui_context=chat_ctx)
         except TypeError:
             # backward compat if chat signature not yet updated
             try:
@@ -391,6 +524,18 @@ async def assistant_ask(request: Request):
                 "ui_actions": [],
             }
         result.setdefault("ui_actions", [])
+
+        # Slot-filling draft persistence
+        try:
+            draft_data = (result.get("data") or {}).get("write_draft") if isinstance(result.get("data"), dict) else None
+            if result.get("proposed_action"):
+                clear_pending_write_draft(request)
+            elif isinstance(draft_data, dict) and draft_data.get("action_type"):
+                set_pending_write_draft(request, draft_data)
+            elif result.get("source") not in ("action_slot_fill",):
+                clear_pending_write_draft(request)
+        except Exception:
+            pass
 
         proposed = result.get("proposed_action")
         if proposed:
@@ -655,7 +800,8 @@ async def assistant_action_confirm(request: Request):
             request, partial_template="assistant/_messages.html", partial_context=ctx, redirect_url="/assistant"
         )
 
-    if not action_id or str(pending.get("id") or "") != action_id:
+    pending_id = str(pending.get("action_id") or pending.get("id") or "")
+    if not action_id or pending_id != action_id:
         if want_json:
             return {
                 "ok": False,
@@ -738,7 +884,33 @@ async def assistant_action_confirm(request: Request):
     hist = _history(request)
     exec_result = None
     try:
-        exec_result = execute_pending_action(pending, request=request, password=proof, proof=proof)
+        sess = deps.get_session(request)
+        actor = {}
+        try:
+            actor = deps.current_actor(request) or {}
+        except Exception:
+            actor = {}
+        try:
+            exec_result = execute_pending_action(
+                pending,
+                request=request,
+                password=proof,
+                proof=proof,
+                ui_context={
+                    "session_id": str(sess.get("assistant_session_id") or ""),
+                    "actor": str(actor.get("actor") or ""),
+                    "actor_user_id": actor.get("actor_user_id"),
+                    "actor_role": str(actor.get("actor_role") or "manager"),
+                    "unlocked": bool(deps.is_unlocked(request)),
+                    "source": "web",
+                    "persist_pending_action": True,
+                },
+                persist=True,
+                source="web",
+            )
+        except TypeError:
+            # Backward compat for monkeypatches/older signature
+            exec_result = execute_pending_action(pending, request=request, password=proof, proof=proof)
         if not isinstance(exec_result, dict):
             exec_result = {"ok": True, "answer": str(exec_result), "ui_actions": []}
     except Exception:
@@ -855,7 +1027,8 @@ async def assistant_action_cancel(request: Request):
     fields = _parse_body_fields(form, payload, "action_id")
     action_id = str(fields.get("action_id") or "").strip()
     pending = get_pending_action(request)
-    if pending and action_id and str(pending.get("id") or "") != action_id:
+    pending_id = str((pending or {}).get("action_id") or (pending or {}).get("id") or "")
+    if pending and action_id and pending_id != action_id:
         # stale id: don't clear current pending, report mismatch
         if want_json:
             return {
@@ -903,6 +1076,11 @@ async def assistant_action_cancel(request: Request):
         except Exception:  # pragma: no cover
             logger.debug("assistant cancel policy log failed", exc_info=True)
         clear_pending_action(request)
+        try:
+            if pending_id:
+                cancel_pending_action_durable(pending_id, reason="cancelled_by_user_web")
+        except Exception:
+            logger.debug("durable cancel failed for web pending action", exc_info=True)
         hist = _history(request)
         hist.append(
             {

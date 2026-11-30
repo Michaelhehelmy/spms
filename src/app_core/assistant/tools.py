@@ -34,13 +34,42 @@ def tool_list_capabilities(args=None):
             {"id": s.get("id"), "name": s.get("name", s.get("id")), "description": s.get("description", "")}
             for s in b.skills(enabled_only=True)
         ]
+        mcp_status = {"available": False}
+        try:
+            import os
+            from . import tool_registry
+
+            all_tools = tool_registry.REGISTRY.list_enabled() if hasattr(tool_registry, "REGISTRY") else []
+            if not all_tools:
+                try:
+                    _tools = globals().get("TOOLS", {})
+                    if isinstance(_tools, dict) and _tools:
+                        tool_registry.register_tools_dict(_tools, replace=False)
+                    all_tools = tool_registry.REGISTRY.list_enabled()
+                except Exception:
+                    all_tools = []
+            read_count = sum(1 for t in all_tools if str((getattr(t, "meta", None) or {}).get("tier", "read")) == "read")
+            write_count = sum(1 for t in all_tools if str((getattr(t, "meta", None) or {}).get("tier", "read")) != "read")
+            writes_enabled = str(os.getenv("SPMS_MCP_ALLOW_WRITES", "false")).strip().lower() in {"1", "true", "yes", "on"}
+            mcp_status = {
+                "available": True,
+                "writes_enabled": writes_enabled,
+                "default_mode": "read_only" if not writes_enabled else "writes_enabled",
+                "read_tools_registered": read_count,
+                "write_tools_registered": write_count,
+                "action_tools": ["propose_action", "confirm_action", "cancel_action", "get_action_status"],
+            }
+        except Exception:
+            mcp_status = {"available": False}
         return {
             "agent": {"name": b.name, "boundaries": b.boundaries},
             "tools": tools,
             "skills": skills,
             "capabilities": [t.get("description", "") for t in b.tools(enabled_only=True) if t.get("description")],
+            "mcp": mcp_status,
             "notes": [
                 "I use real app data and only take actions when you explicitly confirm them.",
+                "MCP write tools are disabled by default; enable SPMS_MCP_ALLOW_WRITES=true only in trusted environments.",
             ],
         }
     except Exception:  # pragma: no cover
@@ -1948,6 +1977,26 @@ TOOLS = {
         },
     },
 }
+
+
+# B1 canonical metadata: all existing TOOLS are read-only.
+_TOOL_METADATA_DEFAULTS = {
+    "tier": "read",
+    "required_slots": [],
+    "optional_slots": [],
+    "requires_confirmation": False,
+    "requires_unlock": False,
+    "idempotency_required": False,
+    "mcp_exposed": True,
+}
+for _tool_name, _tool_spec in TOOLS.items():
+    if not isinstance(_tool_spec, dict):
+        continue
+    for _mk, _mv in _TOOL_METADATA_DEFAULTS.items():
+        _tool_spec.setdefault(_mk, _mv if not isinstance(_mv, list) else list(_mv))
+    _tool_spec.setdefault("read_only", True)
+    if not str(_tool_spec.get("audit_action") or "").strip():
+        _tool_spec["audit_action"] = f"tool.{_tool_name}"
 
 
 def execute_tool(name: str, args: dict | None = None, ctx: dict | None = None) -> dict:
