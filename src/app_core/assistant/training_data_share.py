@@ -34,7 +34,7 @@ _FETCH_TIMEOUT = 20
 _FALSE_VALUES = ("0", "false", "no", "off", "disabled")
 
 EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
-PHONE_RE = re.compile(r"\b\+?(?:\d[()\s.-]*){7,14}\d\b")
+PHONE_RE = re.compile(r"\b\+?\d(?:[()\s.-]*\d){7,14}\b")
 LONG_ID_RE = re.compile(r"\b(?:guest|reservation|booking|folio|invoice|payment|group|room|item|approval)\s*#?\s*(\d{3,})\b", re.I)
 CC_RE = re.compile(r"\b(?:\d[ -]*?){13,16}\b")
 
