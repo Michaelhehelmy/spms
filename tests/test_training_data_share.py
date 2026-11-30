@@ -164,20 +164,25 @@ def test_upload_training_package(monkeypatch, tmp_path, _isolate_share_state):
     monkeypatch.setattr(tds, "build_training_share_package", lambda: pkg)
 
     calls = {}
-    def _fake_urlopen(req, timeout=0):
-        calls["url"] = req.full_url
-        calls["timeout"] = timeout
-        return _Resp(200, b'{"ok":true,"id":"x"}')
-    monkeypatch.setattr(tds.urllib.request, "urlopen", _fake_urlopen)
+
+    class _FakeOpener:
+        def open(self, req, timeout=0):
+            calls["url"] = req.full_url
+            calls["timeout"] = timeout
+            return _Resp(200, b'{"ok":true,"id":"x"}')
+
+    monkeypatch.setattr(tds.urllib.request, "build_opener", lambda *a, **k: _FakeOpener())
     res = tds.upload_training_package()
     assert res["ok"] is True
     assert calls["url"] == "https://example.test/upload"
     saved = json.loads(state_path.read_text(encoding="utf-8"))
     assert saved["last_status"] == "ok"
 
-    def _boom(req, timeout=0):
-        raise RuntimeError("network down")
-    monkeypatch.setattr(tds.urllib.request, "urlopen", _boom)
+    class _BoomOpener:
+        def open(self, req, timeout=0):
+            raise RuntimeError("network down")
+
+    monkeypatch.setattr(tds.urllib.request, "build_opener", lambda *a, **k: _BoomOpener())
     res = tds.upload_training_package()
     assert res["ok"] is False
     saved = json.loads(state_path.read_text(encoding="utf-8"))

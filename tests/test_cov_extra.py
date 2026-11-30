@@ -133,7 +133,9 @@ def test_training_share_upload_persist_setting_exception(monkeypatch, tmp_path):
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def read(self): return b'{"ok":true}'
-    monkeypatch.setattr(tds.urllib.request, "urlopen", lambda *a, **k: R())
+    class Opener:
+        def open(self, *a, **k): return R()
+    monkeypatch.setattr(tds.urllib.request, "build_opener", lambda *a, **k: Opener())
     monkeypatch.setattr(tds.services, "set_setting", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db")))
     res = tds.upload_training_package()
     assert res["ok"] is True

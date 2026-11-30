@@ -74,7 +74,11 @@ def test_fetch_reads_url(monkeypatch):
         def read(self):
             return b"ok"
 
-    monkeypatch.setattr(model_pull.urllib.request, "urlopen", lambda url, timeout: Resp())
+    class Opener:
+        def open(self, url, timeout=None):
+            return Resp()
+
+    monkeypatch.setattr(model_pull.urllib.request, "build_opener", lambda *a, **k: Opener())
     assert model_pull._fetch("https://example.com/x") == b"ok"
 
 
