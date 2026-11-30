@@ -31,6 +31,7 @@ jobs:
           path: .
           format: spdx-json
           output-file: sbom-repository.spdx.json
+          upload-release-assets: false
 
       - name: Generate repository SBOM (CycloneDX JSON)
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
@@ -38,6 +39,7 @@ jobs:
           path: .
           format: cyclonedx-json
           output-file: sbom-repository.cdx.json
+          upload-release-assets: false
 
       - name: Build container image for SBOM
         run: docker build --tag spms-sbom:${{ github.sha }} .
@@ -48,6 +50,7 @@ jobs:
           image: spms-sbom:${{ github.sha }}
           format: spdx-json
           output-file: sbom-image.spdx.json
+          upload-release-assets: false
 
       - name: Generate image SBOM (CycloneDX JSON)
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
@@ -55,6 +58,7 @@ jobs:
           image: spms-sbom:${{ github.sha }}
           format: cyclonedx-json
           output-file: sbom-image.cdx.json
+          upload-release-assets: false
 
       - name: Upload SBOM artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
