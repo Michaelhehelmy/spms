@@ -310,7 +310,6 @@ def extract_slots(text: str, history=None) -> dict:
     if m:
         slots["batch_id"] = int(m.group(1))
     t_scan = t[:2000]
-    tl_scan = tl[:2000]
     code_pat = r"([A-Za-z0-9][A-Za-z0-9._-]{0,62}[A-Za-z0-9]|[A-Za-z0-9])"
     m = re.search(rf"\b(?:barcode|bar[ \t]*code)[ \t]*[:=#]?[ \t]*{code_pat}(?=[^A-Za-z0-9._-]|$)", t_scan, re.I)
     if m:
