@@ -145,24 +145,7 @@ def settings(request: Request, tab: str = "general"):
     training_share = {}
     try:
         from app_core.assistant import training_data_share as tds
-        pkg_size = tds.package_size_bytes()
-        enabled = (services.get_setting("app_data_contribution_enabled", "false") == "true" or services.get_setting("assistant_training_share_enabled", "false") == "true")
-        min_bytes = int(services.get_setting("assistant_training_share_min_bytes", "1048576") or "1048576")
-        ok, reason = tds.should_upload_now()
-        training_share = {
-            "enabled": enabled,
-            "package_size_bytes": pkg_size,
-            "package_size_mb": round(pkg_size / (1024 * 1024), 2),
-            "min_bytes": min_bytes,
-            "min_mb": round(min_bytes / (1024 * 1024), 2),
-            "ready": pkg_size >= min_bytes,
-            "should_upload_now": ok,
-            "reason": reason,
-            "last_upload_at": services.get_setting("assistant_training_share_last_upload_at", ""),
-            "last_status": services.get_setting("assistant_training_share_last_status", ""),
-            "upload_url": services.get_setting("assistant_training_share_upload_url", ""),
-            "repo": services.get_setting("assistant_training_share_repo", ""),
-        }
+        training_share = tds.get_share_status()
     except Exception:
         logger.debug("web.settings: failed to compute training share status", exc_info=True)
     assistant_bundles = []
@@ -375,6 +358,36 @@ async def dismiss_data_contribution_notice(request: Request):
     sess["dismissed_data_contribution_notice"] = True
     r = deps.redirect(nxt if nxt.startswith("/") else "/")
     deps.save_session(r, sess)
+    return r
+
+
+@router.post("/settings/training-share/consent")
+async def training_share_consent(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    enabled = str(form.get("enabled") or "").strip().lower() in {"1", "true", "yes", "on"}
+    consent_checked = str(form.get("consent") or "").strip().lower() in {"1", "true", "yes", "on"}
+    consent_text = str(form.get("consent_text") or "").strip()
+    try:
+        from app_core.assistant import training_data_share as tds
+        if enabled and not consent_checked:
+            raise ValueError("Please check the explicit consent box before enabling training-data sharing.")
+        if enabled and not consent_text:
+            consent_text = "I explicitly consent to share sanitized SPMS training data for model improvement."
+        actor = ""
+        try:
+            actor = str((deps.get_current_user(request) or {}).get("username") or "")
+        except Exception:
+            actor = ""
+        status = tds.set_share_consent(enabled, actor=actor, consent_text=consent_text if enabled else "")
+        if enabled:
+            deps.add_flash(request, "Training-data sharing enabled. Sanitized data only; auto-upload is monthly when online and above the size gate.", "success")
+        else:
+            deps.add_flash(request, "Training-data sharing disabled. No further uploads will be sent.", "success")
+        _ = status
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings?tab=general")
+    deps.save_session(r, deps.get_session(request))
     return r
 
 

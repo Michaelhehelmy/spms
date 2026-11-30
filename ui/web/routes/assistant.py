@@ -434,6 +434,20 @@ async def assistant_ask(request: Request):
             }
         )
         deps.get_session(request)["assistant_history"] = hist[-40:]
+        try:
+            from app_core.assistant import training_data_share as tds
+            tds.record_sanitized_interaction(
+                message=message,
+                answer=str(answer or ""),
+                intent=str(result.get("intent") or ""),
+                confidence=result.get("confidence"),
+                tools_used=list(result.get("tools_used") or []),
+                source=str(result.get("source") or ""),
+                ok=bool(result.get("ok", True)),
+                session_id=str(chat_ctx.get("session_id") or ""),
+            )
+        except Exception:
+            pass
     else:
         pending_action = get_pending_action(request)
 

@@ -472,6 +472,24 @@ def _iter_sanitized_dataset_records(pkg: dict[str, Any]) -> list[dict[str, Any]]
     for i, r in enumerate(data.get("app_operations_knowledge") or []):
         if isinstance(r, dict):  # pragma: no cover
             add("ops_knowledge", "datasets.curated.app_operations_knowledge", r, i)  # pragma: no cover
+    for i, r in enumerate(data.get("grounded_chat") or []):
+        if isinstance(r, dict):
+            add("grounded_chat", "datasets.processed.grounded_chat", r, i)
+    for i, r in enumerate(data.get("intent_examples_processed") or []):
+        if isinstance(r, dict):
+            add("intent_examples", "datasets.processed.intent_examples", r, i)
+    for i, r in enumerate(data.get("eval_rows") or []):
+        if isinstance(r, dict):
+            add("eval_case", "datasets.processed.eval", r, i)
+    for i, r in enumerate(data.get("policy_audit") or []):
+        if isinstance(r, dict):
+            add("policy_audit", "assistant.policy_audit", r, i)
+    for i, r in enumerate(data.get("assistant_interactions") or []):
+        if isinstance(r, dict):
+            add("assistant_interaction", "assistant_nlu.interactions", r, i)
+    for i, r in enumerate(data.get("training_runs") or []):
+        if isinstance(r, dict):
+            add("training_run_meta", "datasets.training_runs", r, i)
     return rows
 
 

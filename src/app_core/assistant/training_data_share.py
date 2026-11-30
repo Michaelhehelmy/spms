@@ -29,6 +29,7 @@ DEFAULT_UPLOAD_URL = "https://spms-landing.pages.dev/api/training-data"
 DEFAULT_REPO = "Michaelhehelmy/spms-training-inbox"
 DEFAULT_MIN_BYTES = 1_048_576
 SHARE_STATE_PATH = DATA_DIR / "assistant_training_share_state.json"
+INTERACTIONS_PATH = DATA_DIR / "assistant_nlu" / "interactions.jsonl"
 _FETCH_TIMEOUT = 20
 _FALSE_VALUES = ("0", "false", "no", "off", "disabled")
 
@@ -120,6 +121,67 @@ def _sanitize_feedback(rows: list[dict]) -> list[dict]:
     return out
 
 
+MAX_SHARE_ROWS = 5000
+
+
+def _cap_rows(rows: list[dict], limit: int = MAX_SHARE_ROWS) -> list[dict]:
+    if len(rows) <= limit:
+        return rows
+    return rows[-limit:]
+
+
+def _sanitize_text_rows(rows: list[dict]) -> list[dict]:
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        rr = dict(r)
+        for k in ("text", "target_answer", "question", "answer", "message", "response", "note", "user_note", "expected_answer"):
+            if k in rr and isinstance(rr.get(k), str):
+                rr[k] = _redact_text(rr.get(k) or "")
+        if isinstance(rr.get("messages"), list):
+            cleaned_msgs = []
+            for m in rr.get("messages") or []:
+                if isinstance(m, dict):
+                    mm = dict(m)
+                    if isinstance(mm.get("content"), str):
+                        mm["content"] = _redact_text(mm["content"])
+                    cleaned_msgs.append(mm)
+                else:
+                    cleaned_msgs.append(m)
+            rr["messages"] = cleaned_msgs
+        out.append(rr)
+    return out
+
+
+def _sanitize_policy_audit(rows: list[dict]) -> list[dict]:
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        out.append({
+            "created_at": r.get("created_at"),
+            "action": r.get("action") or r.get("action_type") or "",
+            "effect": r.get("effect") or r.get("decision") or "",
+            "reason": _redact_text(str(r.get("reason") or "")),
+            "actor_role": r.get("actor_role") or "",
+            "source": r.get("source") or "",
+            "tool": r.get("tool") or r.get("tool_name") or "",
+            "sanitized": True,
+        })
+    return out
+
+
+def _load_policy_audit(limit: int = 500) -> list[dict]:
+    try:
+        from .policy import list_policy_audit
+
+        rows = list_policy_audit(limit=limit)
+        return rows if isinstance(rows, list) else []
+    except Exception:
+        return []
+
+
 def build_training_share_package() -> dict[str, Any]:
     """Build a sanitized training-data package for maintainer review/retraining."""
     bundle_id = "spms_default"
@@ -137,6 +199,10 @@ def build_training_share_package() -> dict[str, Any]:
     persona = _load_jsonl(PROJECT_ROOT / "co-camp" / "co_camp" / "data" / "persona_examples.jsonl")
     curated_history = _load_jsonl(PROJECT_ROOT / "data" / "datasets" / "curated" / "business_history.jsonl")
     curated_ops = _load_jsonl(PROJECT_ROOT / "data" / "datasets" / "curated" / "app_operations_knowledge.jsonl")
+    grounded_chat = _load_jsonl(PROJECT_ROOT / "data" / "datasets" / "processed" / "grounded_chat.jsonl")
+    intent_examples = _load_jsonl(PROJECT_ROOT / "data" / "datasets" / "processed" / "intent_examples.jsonl")
+    eval_rows = _load_jsonl(PROJECT_ROOT / "data" / "datasets" / "processed" / "eval.jsonl")
+    interactions = _load_jsonl(INTERACTIONS_PATH)
     manifest = {}
     mp = PROJECT_ROOT / "data" / "datasets" / "manifest.json"
     if mp.exists():
@@ -144,26 +210,30 @@ def build_training_share_package() -> dict[str, Any]:
             manifest = json.loads(mp.read_text(encoding="utf-8"))
         except Exception:
             manifest = {}
-
-    # sanitize intent/persona text lightly
-    def _sanitize_text_rows(rows):
-        out = []
-        for r in rows:
-            rr = dict(r)
-            if "text" in rr:
-                rr["text"] = _redact_text(rr.get("text") or "")
-            if "target_answer" in rr:
-                rr["target_answer"] = _redact_text(rr.get("target_answer") or "")
-            if "question" in rr:
-                rr["question"] = _redact_text(rr.get("question") or "")
-            if "answer" in rr:
-                rr["answer"] = _redact_text(rr.get("answer") or "")
-            out.append(rr)
-        return out
+    policy_audit = _sanitize_policy_audit(_load_policy_audit(limit=500))
+    training_runs = []
+    try:
+        runs_path = PROJECT_ROOT / "data" / "datasets" / "training_runs.jsonl"
+        for r in _load_jsonl(runs_path)[-100:]:
+            if not isinstance(r, dict):
+                continue
+            training_runs.append({
+                "created_at": r.get("created_at") or r.get("started_at"),
+                "event": r.get("event"),
+                "status": r.get("status"),
+                "backend": r.get("backend"),
+                "model": r.get("model"),
+                "dataset_id": r.get("dataset_id") or r.get("dataset_ref"),
+                "fingerprint": str(r.get("fingerprint") or "")[:32],
+                "ok": r.get("ok"),
+                "sanitized": True,
+            })
+    except Exception:
+        training_runs = []
 
     package = {
         "package_type": "spms_training_data_share",
-        "version": 1,
+        "version": 2,
         "created_at": _now_iso(),
         "app": "SPMS",
         "assistant": assistant_name,
@@ -172,6 +242,7 @@ def build_training_share_package() -> dict[str, Any]:
             "opt_in": True,
             "setting": "assistant_training_share_enabled",
             "notice": "Sanitized training data only; no raw PII/secrets intended. User explicitly opted in.",
+            "consent_at": _load_state().get("consent_at", ""),
         },
         "counts": {
             "feedback": len(feedback),
@@ -179,13 +250,25 @@ def build_training_share_package() -> dict[str, Any]:
             "persona": len(persona),
             "business_history": len(curated_history),
             "ops_knowledge": len(curated_ops),
+            "grounded_chat": len(grounded_chat),
+            "intent_examples_processed": len(intent_examples),
+            "eval_rows": len(eval_rows),
+            "policy_audit": len(policy_audit),
+            "assistant_interactions": len(interactions),
+            "training_runs": len(training_runs),
         },
         "data": {
-            "feedback": feedback,
-            "intent_seed": _sanitize_text_rows(intent_seed),
-            "persona_examples": _sanitize_text_rows(persona),
-            "business_history": _sanitize_text_rows(curated_history),
-            "app_operations_knowledge": _sanitize_text_rows(curated_ops),
+            "feedback": _cap_rows(feedback),
+            "intent_seed": _cap_rows(_sanitize_text_rows(intent_seed)),
+            "persona_examples": _cap_rows(_sanitize_text_rows(persona)),
+            "business_history": _cap_rows(_sanitize_text_rows(curated_history)),
+            "app_operations_knowledge": _cap_rows(_sanitize_text_rows(curated_ops)),
+            "grounded_chat": _cap_rows(_sanitize_text_rows(grounded_chat)),
+            "intent_examples_processed": _cap_rows(_sanitize_text_rows(intent_examples)),
+            "eval_rows": _cap_rows(_sanitize_text_rows(eval_rows)),
+            "policy_audit": _cap_rows(policy_audit),
+            "assistant_interactions": _cap_rows(_sanitize_text_rows(interactions)),
+            "training_runs": _cap_rows(training_runs),
             "dataset_manifest": manifest,
         },
     }
@@ -292,6 +375,100 @@ def maybe_upload_monthly() -> dict[str, Any]:
     if not ok:
         return {"ok": False, "skipped": reason}
     return upload_training_package()
+
+
+def get_share_status() -> dict[str, Any]:
+    """Return UI-safe training-share status."""
+    state = _load_state()
+    try:
+        pkg_size = package_size_bytes()
+    except Exception:
+        pkg_size = 0
+    min_bytes = _min_bytes()
+    enabled = _enabled()
+    ok, reason = should_upload_now()
+    return {
+        "enabled": enabled,
+        "consent_at": state.get("consent_at", ""),
+        "consent_version": state.get("consent_version", 1),
+        "package_size_bytes": pkg_size,
+        "package_size_mb": round(pkg_size / (1024 * 1024), 2),
+        "min_bytes": min_bytes,
+        "min_mb": round(min_bytes / (1024 * 1024), 2),
+        "ready": pkg_size >= min_bytes,
+        "should_upload_now": ok,
+        "reason": reason,
+        "last_upload_at": state.get("last_upload_at") or _setting("assistant_training_share_last_upload_at", ""),
+        "last_status": state.get("last_status") or _setting("assistant_training_share_last_status", ""),
+        "upload_url": _setting("assistant_training_share_upload_url", DEFAULT_UPLOAD_URL) or DEFAULT_UPLOAD_URL,
+        "repo": _setting("assistant_training_share_repo", DEFAULT_REPO) or DEFAULT_REPO,
+    }
+
+
+def record_sanitized_interaction(
+    *,
+    message: str,
+    answer: str,
+    intent: str = "",
+    confidence: float | None = None,
+    tools_used: list[str] | None = None,
+    source: str = "",
+    ok: bool = True,
+    session_id: str = "",
+) -> None:
+    """Append a sanitized assistant interaction for dataset capture.
+
+    Stores only redacted text and non-sensitive metadata. No raw PII/secrets intended.
+    """
+    try:
+        INTERACTIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        row = {
+            "created_at": _now_iso(),
+            "message": _redact_text(str(message or ""))[:2000],
+            "answer": _redact_text(str(answer or ""))[:4000],
+            "intent": str(intent or "")[:120],
+            "confidence": float(confidence) if isinstance(confidence, (int, float)) else None,
+            "tools_used": [str(t)[:120] for t in (tools_used or []) if str(t).strip()][:20],
+            "source": str(source or "")[:120],
+            "ok": bool(ok),
+            "session_hash": hashlib.sha256(str(session_id or "").encode("utf-8")).hexdigest()[:16] if session_id else "",
+            "sanitized": True,
+        }
+        with INTERACTIONS_PATH.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        # Keep file bounded (best-effort): if huge, trim to last 5000 lines.
+        try:
+            if INTERACTIONS_PATH.stat().st_size > 5 * 1024 * 1024:
+                lines = INTERACTIONS_PATH.read_text(encoding="utf-8", errors="ignore").splitlines()[-5000:]
+                INTERACTIONS_PATH.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        except Exception:
+            pass
+    except Exception:
+        logger.debug("failed to record sanitized assistant interaction", exc_info=True)
+
+
+def set_share_consent(enabled: bool, *, actor: str = "", consent_text: str = "") -> dict[str, Any]:
+    """Record explicit opt-in/out consent and update settings."""
+    enabled = bool(enabled)
+    state = _load_state()
+    now = _now_iso()
+    if enabled:
+        if not str(consent_text or "").strip():
+            raise ValueError("Explicit consent is required before enabling training-data sharing.")
+        state["consent_at"] = now
+        state["consent_version"] = 1
+        state["consent_actor"] = str(actor or "")
+        state["consent_text"] = str(consent_text or "")[:500]
+    state["enabled"] = enabled
+    state["updated_at"] = now
+    _save_state(state)
+    services.set_setting("assistant_training_share_enabled", "true" if enabled else "false")
+    services.set_setting("app_data_contribution_enabled", "true" if enabled else "false")
+    if not enabled:
+        services.set_setting("assistant_training_share_last_status", "disabled_by_user")
+    else:
+        services.set_setting("assistant_training_share_last_status", "consent_recorded")
+    return get_share_status()
 
 
 def start_monthly_upload_on_startup() -> threading.Thread | None:

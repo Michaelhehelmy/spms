@@ -218,3 +218,43 @@ def test_last_upload_at_and_save_state_errors(monkeypatch, tmp_path):
     monkeypatch.setattr(tds, "SHARE_STATE_PATH", state_path)
     tds._save_state({"a": 1})
     assert state_path.exists()
+
+
+def test_share_consent_and_status(_isolate_share_state, monkeypatch, tmp_path):
+    settings, _state_path = _isolate_share_state
+    monkeypatch.setattr(tds, "package_size_bytes", lambda: 2048)
+    status = tds.get_share_status()
+    assert status["enabled"] is False
+    assert status["package_size_bytes"] == 2048
+
+    with pytest.raises(ValueError):
+        tds.set_share_consent(True, actor="tester", consent_text="")
+    status = tds.set_share_consent(True, actor="tester", consent_text="I consent")
+    assert status["enabled"] is True
+    assert settings["assistant_training_share_enabled"] == "true"
+    assert settings["app_data_contribution_enabled"] == "true"
+    status = tds.set_share_consent(False, actor="tester")
+    assert status["enabled"] is False
+    assert settings["assistant_training_share_enabled"] == "false"
+    assert settings["app_data_contribution_enabled"] == "false"
+
+
+def test_record_sanitized_interaction(tmp_path, monkeypatch):
+    p = tmp_path / "interactions.jsonl"
+    monkeypatch.setattr(tds, "INTERACTIONS_PATH", p)
+    tds.record_sanitized_interaction(
+        message="email a@b.com",
+        answer="ok guest #12345",
+        intent="capabilities_help",
+        confidence=0.9,
+        tools_used=["list_rooms"],
+        source="deterministic",
+        ok=True,
+        session_id="sess-1",
+    )
+    rows = tds._load_jsonl(p)
+    assert len(rows) == 1
+    assert "[REDACTED_EMAIL]" in rows[0]["message"]
+    assert "[REDACTED_ID]" in rows[0]["answer"]
+    assert rows[0]["sanitized"] is True
+    assert rows[0]["session_hash"] and len(rows[0]["session_hash"]) == 16
