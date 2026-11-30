@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +14,7 @@ def _load_json(path: str | Path) -> Any:
     p = Path(path)
     candidates = [p]
     p_str = str(p)
-    tmp_markers = ("/tmp/", tempfile.gettempdir() + os.sep)
+    tmp_markers = (os.sep + "tmp" + os.sep, tempfile.gettempdir() + os.sep)
     if p_str.startswith(tmp_markers):
         termux_tmp = os.environ.get("PREFIX")
         if termux_tmp:
@@ -191,7 +190,7 @@ def _write_report(path: str | Path, report: dict[str, Any]) -> str:
     candidates = [p]
     # Termux may not allow /tmp; fall back to PREFIX tmp.
     p_str = str(p)
-    tmp_markers = ("/tmp/", tempfile.gettempdir() + os.sep)
+    tmp_markers = (os.sep + "tmp" + os.sep, tempfile.gettempdir() + os.sep)
     if p_str.startswith(tmp_markers):
         termux_prefix = os.environ.get("PREFIX")
         if termux_prefix:
