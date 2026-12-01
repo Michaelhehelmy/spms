@@ -291,39 +291,21 @@ def test_full_app_walkthrough_tutorial(e2e_server_fresh, page):
     page.mouse.wheel(0, -300)
     page.wait_for_timeout(500)
 
-    # --- 10) Assistant ---
+    # --- 10) Assistant (teaser) ---
     _nav(page, "/assistant", "Assistant")
-    caption(page, "10. Co-Camp Assistant — grounded help and safe actions", duration=1.8)
-    try:
-        msg = page.locator('textarea[name="message"], input[name="message"]').first
-        if msg.count() > 0:
-            _type_loc(page, 'textarea[name="message"], input[name="message"]', "What can you help me with?", delay=45)
-            send = page.get_by_role("button", name="Send message")
-            if send.count() > 0:
-                send.first.click()
-                page.wait_for_load_state("domcontentloaded")
-                _prep(page)
-                page.wait_for_timeout(1500)
-    except Exception:
-        pass
-    caption(page, "Assistant answers from SPMS data with policy/confirmation gates", duration=1.5)
+    caption(page, "10. Co-Camp Assistant — grounded, policy-gated help", duration=1.8)
+    page.wait_for_timeout(1200)
+    caption(page, "Detailed Assistant tutorial coming in a dedicated video — stay tuned!", duration=2.4)
 
-    # --- 11) Settings ---
+    # --- 11) Settings (teaser) ---
     _nav(page, "/settings", "Settings / Branding")
-    caption(page, "11. Settings — branding, rooms, rates, users, updates, backups", duration=1.8)
-    page.mouse.wheel(0, 350)
-    page.wait_for_timeout(800)
-    page.mouse.wheel(0, -350)
-    page.wait_for_timeout(500)
+    caption(page, "11. Settings — branding, rooms, rates, users, backups, updates", duration=1.8)
+    page.wait_for_timeout(1200)
+    caption(page, "Detailed Settings & Admin tutorial coming in a dedicated video — stay tuned!", duration=2.4)
 
-    # --- 12) Support ---
-    _nav(page, "/support/report", "Report issue")
-    caption(page, "12. Support — report issues with sanitized diagnostics", duration=1.8)
-    page.wait_for_timeout(900)
-
-    # --- Wrap up ---
+    # --- 12) Wrap up ---
     _nav(page, "/", "Dashboard")
-    caption(page, "Full SPMS walkthrough complete", duration=2.0)
-    caption(page, "Local-first. Grounded assistant. Safe operations.", duration=2.0)
+    caption(page, "Full SPMS operations walkthrough complete", duration=2.0)
+    caption(page, "Assistant & Settings deep dives coming next — stay tuned!", duration=2.2)
     page.wait_for_timeout(1200)
     record_video(page, "full_app_walkthrough_tutorial", trim_start=1.5, speed=0.9)
