@@ -188,8 +188,22 @@ def set_pending_action(
             if aid:
                 action["id"] = aid
                 action["action_id"] = aid
+            # Preserve web-session TTL field for compatibility
+            if not action.get("expires_at_ts") and action.get("expires_at"):
+                try:
+                    dt = datetime.fromisoformat(str(action.get("expires_at")).replace("Z", "+00:00"))
+                    action["expires_at_ts"] = int(dt.timestamp())
+                except Exception:
+                    pass
         except Exception:
             logger.debug("Failed to persist pending action durably; using session only", exc_info=True)
+        # Ensure expires_at_ts exists even if durable save changed shape
+        if not action.get("expires_at_ts") and action.get("expires_at"):
+            try:
+                dt = datetime.fromisoformat(str(action.get("expires_at")).replace("Z", "+00:00"))
+                action["expires_at_ts"] = int(dt.timestamp())
+            except Exception:
+                pass
         sess[PENDING_ACTION_SESSION_KEY] = action
     else:
         sess.pop(PENDING_ACTION_SESSION_KEY, None)  # pragma: no cover
