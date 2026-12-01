@@ -166,6 +166,26 @@ def test_mcp_confirm_requires_unlock_proof(clean_db, monkeypatch):
     assert res["error"] == "proof_required"
 
 
+def test_mcp_fastapi_router_token_auth(clean_db, monkeypatch):
+    fastapi = __import__("pytest").importorskip("fastapi")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("SPMS_MCP_HTTP_TOKEN", "secret123")
+    monkeypatch.delenv("SPMS_MCP_ALLOW_WRITES", raising=False)
+    app = FastAPI()
+    app.include_router(mcp_server.create_fastapi_router())
+    client = TestClient(app)
+
+    r = client.get("/mcp/status")
+    assert r.status_code == 401
+    r = client.get("/mcp/status", headers={"Authorization": "Bearer secret123"})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    r = client.get("/mcp/tools", headers={"X-MCP-Token": "secret123"})
+    assert r.status_code == 200
+
+
 def test_mcp_action_lifecycle_propose_status_cancel(clean_db, monkeypatch):
     monkeypatch.setenv("SPMS_MCP_ALLOW_WRITES", "true")
     server = mcp_server.MCPServer()
