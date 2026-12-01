@@ -17,7 +17,7 @@ from . import paths
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 _conn = None
 _lock = threading.RLock()
@@ -245,7 +245,8 @@ CREATE TABLE rooms (
     room_number TEXT NOT NULL UNIQUE,
     room_type TEXT NOT NULL,
     base_price REAL NOT NULL,
-    housekeeping_status TEXT NOT NULL DEFAULT 'Clean'
+    housekeeping_status TEXT NOT NULL DEFAULT 'Clean',
+    tenant_id TEXT NOT NULL DEFAULT 'local-default'
 );
 
 CREATE TABLE rate_plans (
@@ -281,7 +282,8 @@ CREATE TABLE guests (
     email TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    tenant_id TEXT NOT NULL DEFAULT 'local-default'
 );
 CREATE INDEX idx_guests_name ON guests(canonical_name);
 CREATE INDEX idx_guests_phone ON guests(phone);
@@ -304,6 +306,7 @@ CREATE TABLE reservations (
     booking_notes TEXT NOT NULL DEFAULT '',
     pricing_snapshot_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    tenant_id TEXT NOT NULL DEFAULT 'local-default',
     FOREIGN KEY (guest_id) REFERENCES guests(id),
     FOREIGN KEY (room_id) REFERENCES rooms(id),
     FOREIGN KEY (rate_plan_id) REFERENCES rate_plans(id)
@@ -1808,6 +1811,31 @@ def _migrate_to_25(conn):
     """)
 
 
+def _migrate_to_26(conn):
+    # Additive multi-tenant scaffold: nullable tenant_id on key tables.
+    tables = [
+        "rooms", "guests", "reservations", "inventory", "inventory_batches",
+        "reservation_charges", "payments", "expenses", "users", "settings",
+    ]
+    for table in tables:
+        try:
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        except Exception:
+            continue
+        if "tenant_id" not in cols:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN tenant_id TEXT DEFAULT 'local-default'")
+            except Exception:
+                pass
+    try:
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_tenant_id ON rooms(tenant_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_guests_tenant_id ON guests(tenant_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_reservations_tenant_id ON reservations(tenant_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_inventory_tenant_id ON inventory(tenant_id)")
+    except Exception:
+        pass
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -1832,6 +1860,13 @@ def migrate():
         if version == 0:
             try:
                 conn.executescript(_SCHEMA)
+                # Ensure additive scaffold migrations are present for fresh DBs too.
+                try:
+                    _migrate_to_24(conn)
+                    _migrate_to_25(conn)
+                    _migrate_to_26(conn)
+                except Exception:
+                    pass
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - SCHEMA_VERSION is internal int constant
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)
@@ -1887,6 +1922,8 @@ def migrate():
                     _migrate_to_24(conn)
                 if version < 25:
                     _migrate_to_25(conn)
+                if version < 26:
+                    _migrate_to_26(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - SCHEMA_VERSION is internal int constant
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)
