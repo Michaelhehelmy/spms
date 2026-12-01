@@ -536,6 +536,7 @@ def collect_health(check_updates: bool = False) -> dict[str, Any]:
     report: dict[str, Any] = {
         "ok": True,
         "checked_at": now,
+        "mode": {},
         "paths": {
             "project_root": str(getattr(paths, "PROJECT_ROOT", "")),
             "data_dir": str(getattr(paths, "DATA_DIR", "")),
@@ -554,6 +555,14 @@ def collect_health(check_updates: bool = False) -> dict[str, Any]:
         "config_issues": [],
         "notes": [],
     }
+
+    try:
+        from . import mode as mode_mod
+
+        report["mode"] = mode_mod.mode_diagnostics()
+    except Exception as e:
+        report["mode"] = {"error": str(e)}
+        report["notes"].append(f"Could not collect mode diagnostics: {e}")
 
     try:
         paths.ensure_data_dirs()
@@ -667,6 +676,11 @@ def format_health_report(report: dict[str, Any]) -> str:
     lines = []
     lines.append(f"SPMS Doctor — {report.get('checked_at', '')}")
     lines.append(f"Overall: {'OK' if report.get('ok') else 'ISSUES DETECTED'}")
+    mode_info = report.get("mode") or {}
+    if mode_info:
+        lines.append(
+            f"Mode: {mode_info.get('mode', 'unknown')} (source={mode_info.get('source', 'unknown')}, default={mode_info.get('default', 'unknown')})"
+        )
     p = report.get("paths", {})
     lines.append("\nPaths:")
     for k in ("project_root", "data_dir", "db_path", "export_dir", "invoice_dir"):

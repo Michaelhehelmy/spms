@@ -17,7 +17,7 @@ from . import paths
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 _conn = None
 _lock = threading.RLock()
@@ -927,6 +927,40 @@ CREATE TABLE approvals (
 CREATE INDEX idx_approvals_status ON approvals(status, requested_at);
 CREATE INDEX idx_approvals_entity ON approvals(entity_type, entity_id);
 
+CREATE TABLE saas_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL DEFAULT '',
+    limits_json TEXT NOT NULL DEFAULT '{}',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE saas_tenants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL DEFAULT '',
+    plan_name TEXT NOT NULL DEFAULT 'local_free',
+    status TEXT NOT NULL DEFAULT 'active',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX idx_saas_tenants_status ON saas_tenants(status);
+
+CREATE TABLE saas_usage_counters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_key TEXT NOT NULL DEFAULT 'local',
+    resource TEXT NOT NULL,
+    count_value INTEGER NOT NULL DEFAULT 0,
+    period_key TEXT NOT NULL DEFAULT '',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    UNIQUE(tenant_key, resource, period_key)
+);
+CREATE INDEX idx_saas_usage_tenant_resource ON saas_usage_counters(tenant_key, resource);
+
 """
 
 
@@ -1702,6 +1736,45 @@ def _migrate_to_23(conn):
     """)
 
 
+def _migrate_to_24(conn):
+    # C2: Cloud SaaS entitlement/usage scaffold (additive, no behavior change)
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS saas_plans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL DEFAULT '',
+        limits_json TEXT NOT NULL DEFAULT '{}',
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+
+    CREATE TABLE IF NOT EXISTS saas_tenants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_key TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL DEFAULT '',
+        plan_name TEXT NOT NULL DEFAULT 'local_free',
+        status TEXT NOT NULL DEFAULT 'active',
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_saas_tenants_status ON saas_tenants(status);
+
+    CREATE TABLE IF NOT EXISTS saas_usage_counters (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_key TEXT NOT NULL DEFAULT 'local',
+        resource TEXT NOT NULL,
+        count_value INTEGER NOT NULL DEFAULT 0,
+        period_key TEXT NOT NULL DEFAULT '',
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        UNIQUE(tenant_key, resource, period_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_saas_usage_tenant_resource ON saas_usage_counters(tenant_key, resource);
+    """)
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -1777,6 +1850,8 @@ def migrate():
                     _migrate_to_22(conn)
                 if version < 23:
                     _migrate_to_23(conn)
+                if version < 24:
+                    _migrate_to_24(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - SCHEMA_VERSION is internal int constant
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)
