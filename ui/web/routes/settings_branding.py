@@ -1208,7 +1208,7 @@ async def updates_apply_now(request: Request):
         from urllib.parse import quote
 
         nxt_unlock = "/settings?tab=updates"
-        r = deps.redirect(f"/unlock?next={quote(nxt_unlock, safe='/')}", status_code=303)
+        r = deps.redirect(f"/unlock?next={quote(nxt_unlock, safe='/')}", status=303)
         deps.add_flash(request, "Unlock required to update the app.", "warning")
         deps.save_session(r, deps.get_session(request))
         return r
