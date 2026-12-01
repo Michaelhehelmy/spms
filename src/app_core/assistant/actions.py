@@ -1314,16 +1314,13 @@ def execute_pending_action(
     resolved = prechecks.get("resolved") or {}
 
     # Reserve idempotency before execution to prevent double-execution on replay/race.
-    reserved_execution = False
     if idem_key:
         try:
             resv = reserve_idempotency(
                 source, execute_type, idem_key,
                 action_id=action_id, payload_hash=payload_hash, status="reserved",
             )
-            if resv.get("reserved"):
-                reserved_execution = True
-            else:
+            if not resv.get("reserved"):
                 existing = resv.get("existing") or {}
                 ex_status = _norm_str(existing.get("status"))
                 ex_result = existing.get("result_json") if isinstance(existing.get("result_json"), dict) else {}
