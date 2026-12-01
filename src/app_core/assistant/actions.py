@@ -1364,7 +1364,6 @@ def execute_pending_action(
                             "UPDATE assistant_action_executions SET status='reserved', updated_at=?, error='', action_id=CASE WHEN ?<>'' THEN ? ELSE action_id END WHERE source=? AND action_type=? AND idempotency_key=?",
                             (_iso_now(), action_id, action_id, source, execute_type, idem_key),
                         )
-                        reserved_execution = True
                     except Exception:
                         logger.debug("Failed to reset failed idempotency record; continuing", exc_info=True)
         except Exception:

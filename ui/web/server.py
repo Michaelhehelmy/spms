@@ -301,10 +301,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
 
     @app.get("/v1/models", include_in_schema=False)
     def openai_models_probe():
-        # Explicit response for common external probes; this app is not an OpenAI-compatible API.
+        # Compatibility response for local probes; this app is not an OpenAI-compatible API.
         return JSONResponse(
-            status_code=404,
-            content={"error": {"message": "Not Found", "type": "not_found", "code": "endpoint_not_available"}},
+            status_code=200,
+            content={"object": "list", "data": []},
         )
 
     return app

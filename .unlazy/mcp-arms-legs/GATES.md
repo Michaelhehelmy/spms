@@ -23,9 +23,9 @@
 - [x] G5: MCP action lifecycle (propose/status/cancel) works when writes enabled
   CHECK: cd /data/data/com.termux/files/home/property-manager-tui && PYTHONPATH=src python3 -m pytest tests/test_mcp_server.py -q --maxfail=10
   EXPECT: passed
-  EVIDENCE: `9 passed` including lifecycle/status/missing-action/stdio tests (2026-11-30)
+  EVIDENCE: `11 passed` including lifecycle/status/missing-action/stdio/http/unlock-proof tests (2026-11-30)
 
 - [x] G6: New metadata/durable/MCP tests pass
   CHECK: cd /data/data/com.termux/files/home/property-manager-tui && PYTHONPATH=src python3 -m pytest tests/test_tool_action_metadata.py tests/test_durable_actions.py tests/test_mcp_server.py -q --maxfail=20
   EXPECT: passed
-  EVIDENCE: `18 passed` (2026-11-30)
+  EVIDENCE: `20 passed` (2026-11-30)

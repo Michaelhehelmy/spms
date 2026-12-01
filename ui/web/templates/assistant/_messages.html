@@ -35,20 +35,20 @@
             {% endif %}
           </div>
         {% endif %}
-        <div class="feedback-bar muted">
-          Was this helpful?
-          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; align-items:center;">
+        <div class="feedback-bar" style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--border,#ddd); font-size:12px;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <span class="muted">Rate this answer:</span>
             <form hx-post="/assistant/feedback" hx-target="#assistant-messages" hx-swap="innerHTML" style="display:inline; margin:0;">
               <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
               <input type="hidden" name="msg_index" value="{{ idx }}"/>
               <input type="hidden" name="rating" value="1"/>
-              <button type="submit" class="ghost" style="padding:3px 8px; font-size:12px;">👍 Helpful</button>
+              <button type="submit" class="ghost" style="padding:4px 10px; font-size:13px;" aria-label="Thumbs up">👍</button>
             </form>
             <form hx-post="/assistant/feedback" hx-target="#assistant-messages" hx-swap="innerHTML" style="display:inline; margin:0;">
               <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
               <input type="hidden" name="msg_index" value="{{ idx }}"/>
               <input type="hidden" name="rating" value="-1"/>
-              <button type="submit" class="ghost" style="padding:3px 8px; font-size:12px;">👎 Not helpful</button>
+              <button type="submit" class="ghost" style="padding:4px 10px; font-size:13px;" aria-label="Thumbs down">👎</button>
             </form>
             {% if m.feedback %}
               <span class="badge ok">Feedback saved{% if m.feedback.corrected_intent %} ({{ m.feedback.corrected_intent }}){% endif %}</span>

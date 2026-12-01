@@ -260,5 +260,7 @@ def test_server_middleware_exception_and_probe_branches(web_env, monkeypatch):
         assert r.status_code in (307, 302)
         assert "/static/icons/icon-192.png" in (r.headers.get("location") or "")
         r = c.get("/v1/models")
-        assert r.status_code == 404
-        assert "error" in r.json()
+        assert r.status_code == 200
+        body = r.json()
+        assert body.get("object") == "list"
+        assert isinstance(body.get("data"), list)
