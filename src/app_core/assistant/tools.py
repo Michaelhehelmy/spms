@@ -42,8 +42,8 @@ def tool_list_capabilities(args=None):
             all_tools = tool_registry.REGISTRY.list_enabled() if hasattr(tool_registry, "REGISTRY") else []
             if not all_tools:
                 try:
-                    _tools = globals().get("TOOLS", {})
-                    if isinstance(_tools, dict) and _tools:
+                    _tools = TOOLS if isinstance(TOOLS, dict) else {}
+                    if _tools:
                         tool_registry.register_tools_dict(_tools, replace=False)
                     all_tools = tool_registry.REGISTRY.list_enabled()
                 except Exception:

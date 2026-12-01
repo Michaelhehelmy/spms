@@ -19,21 +19,21 @@ logger = logging.getLogger(__name__)
 
 
 def _extract_write_args(text: str, slots: dict, ui_context=None):
-    t = (text or "").strip()
-    tl = _norm_text(text)
+    t = (text or "").strip()[:2000]
+    tl = _norm_text(t)[:2000]
     args = {}
     # reservation
     rid = slots.get("reservation_id") or _safe_int(slots.get("id"))
     if rid:
         args["reservation_id"] = rid
     # qty
-    m = re.search(r"\b(?:qty|quantity|x)\s*[:#-]?\s*(\d+)\b", t, re.I) or re.search(
-        r"\b(\d+)\s*(?:pcs|units?|items?|qty)\b", t, re.I
+    m = re.search(r"\b(?:qty|quantity|x)[ \t]*[:#-]?[ \t]*(\d+)\b", t, re.I) or re.search(
+        r"\b(\d+)[ \t]*(?:pcs|units?|items?|qty)\b", t, re.I
     )
     if m:
         args["qty"] = int(m.group(1))
     # amount/price
-    m = re.search(r"\b(?:amount|price|total|sum)\s*(?:of|=|:)?\s*([0-9]+(?:\.[0-9]+)?)\b", t, re.I)
+    m = re.search(r"\b(?:amount|price|total|sum)[ \t]*(?:of|=|:)?[ \t]*([0-9]+(?:\.[0-9]+)?)\b", t, re.I)
     if m:
         try:
             args["amount"] = float(m.group(1))
@@ -58,7 +58,7 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
             break
     # item id / sku / barcode hints
     m = re.search(
-        r"\b(?:item|product|inv(?:entory)?(?:\s*item)?|sku|barcode|code)\s*#?\s*([A-Za-z0-9._\-]+)\b", t, re.I
+        r"\b(?:item|product|inv(?:entory)?(?:[ \t]+item)?|sku|barcode|code)[ \t]*#?[ \t]*([A-Za-z0-9._\-]+)\b", t, re.I
     )
     if m:
         val = m.group(1)
@@ -69,7 +69,7 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
             args["sku"] = val
             args["barcode"] = val
     # lot/batch
-    m = re.search(r"\b(?:batch|lot)\s*#?\s*([A-Za-z0-9._\-]+)\b", t, re.I)
+    m = re.search(r"\b(?:batch|lot)[ \t]*#?[ \t]*([A-Za-z0-9._\-]+)\b", t, re.I)
     if m:
         val = m.group(1)
         ival = _safe_int(val)
@@ -84,11 +84,11 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
         if gn.lower() not in {"reservation", "room", "item", "product", "activity"}:
             args["guest_name"] = gn
     # room id
-    m = re.search(r"\broom\s*#?\s*(\d+)\b", t, re.I)
+    m = re.search(r"\broom[ \t]*#?[ \t]*(\d+)\b", t, re.I)
     if m:
         args["room_id"] = int(m.group(1))
     # activity id
-    m = re.search(r"\bactivity\s*#?\s*(\d+)\b", t, re.I)
+    m = re.search(r"\bactivity[ \t]*#?[ \t]*(\d+)\b", t, re.I)
     if m:
         args["activity_id"] = int(m.group(1))
     # dates
@@ -103,7 +103,9 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
     # try to extract item name for "add <name> to reservation ..."
     if "item_name" not in args and "item_id" not in args and "sku" not in args and "barcode" not in args:
         m = re.search(
-            r"\b(?:add|sell|charge)\s+(.+?)\s+\b(?:to\s+reservation|for\s+reservation|reservation\s*#)\b", t, re.I
+            r"\b(?:add|sell|charge)[ \t]+(.{1,80}?)[ \t]+\b(?:to[ \t]+reservation|for[ \t]+reservation|reservation[ \t]*#)\b",
+            t,
+            re.I,
         )
         if m:
             name = m.group(1).strip().strip(".,")
