@@ -26,7 +26,14 @@ from conftest import (
 
 
 def _prep(page):
-    page.add_style_tag(content="#update-modal-backdrop,.modal-backdrop{display:none!important}")
+    try:
+        page.wait_for_selector("body", state="attached", timeout=5000)
+    except Exception:
+        pass
+    try:
+        page.add_style_tag(content="#update-modal-backdrop,.modal-backdrop{display:none!important}")
+    except Exception:
+        pass
     hide_update_modal(page)
     demo_install_cursor(page)
     page.wait_for_timeout(800)
@@ -197,8 +204,13 @@ def test_full_app_walkthrough_tutorial(e2e_server_fresh, page):
             _type_loc(page, 'input[name="q"], input[placeholder*="Search" i]', "Acadia", delay=60)
             page.keyboard.press("Enter")
             page.wait_for_load_state("domcontentloaded")
+            page.wait_for_timeout(500)
             _prep(page)
             page.wait_for_timeout(800)
+    except Exception:
+        pass
+    try:
+        page.wait_for_selector("body", state="attached", timeout=5000)
     except Exception:
         pass
     caption(page, "Guest directory and 360° portfolio available", duration=1.5)
