@@ -296,9 +296,12 @@ def _show_assistant_debug() -> bool:
 
 
 def _messages_ctx(request: Request, **extra: Any) -> dict[str, Any]:
+    hist = _history(request)
+    shown = hist[-20:]
     ctx = {  # pragma: no cover
         "request": request,  # pragma: no cover
-        "history": _history(request)[-20:],  # pragma: no cover
+        "history": shown,  # pragma: no cover
+        "history_base": max(0, len(hist) - len(shown)),  # pragma: no cover
         "pending_action": get_pending_action(request),  # pragma: no cover
         "csrf_token": deps.csrf_token(request),  # pragma: no cover
         "intents": assistant.INTENT_LABELS,  # pragma: no cover
@@ -328,6 +331,7 @@ def assistant_page(request: Request):
     ctx = {
         "title": "Manager Assistant",
         "history": _history(request)[-20:],
+        "history_base": max(0, len(_history(request)) - 20),
         "pending_action": pending,
         "assistant_locked": not _assistant_allowed(request),
         "llm": assistant.get_llm_config(),
@@ -337,6 +341,59 @@ def assistant_page(request: Request):
         **_training_context(request),
     }
     return render(request, "assistant/index.html", ctx)
+
+
+@router.get("/assistant/state")
+def assistant_state(request: Request):
+    """JSON state for floating widget - shares same session history as assistant tab."""
+    if not _assistant_allowed(request):
+        return Response(
+            content=json.dumps({"ok": False, "error": "unlock_required", "ui_actions": [{"type": "navigate", "url": "/unlock?next=/assistant"}]}),
+            media_type="application/json",
+            status_code=403,
+        )
+    full_hist = _history(request)
+    window = full_hist[-40:]
+    base = len(full_hist) - len(window)
+    pending = get_pending_action(request)
+    # Sanitize history for widget consumption
+    safe_hist = []
+    for i, m in enumerate(window):
+        if not isinstance(m, dict):
+            continue
+        role = str(m.get("role") or "")
+        if role not in ("user", "assistant"):
+            continue
+        entry = {
+            "role": role,
+            "content": str(m.get("content") or ""),
+            "meta": str(m.get("meta") or ""),
+            "intent": str(m.get("intent") or ""),
+            "source": str(m.get("source") or ""),
+            "tools_used": [str(x) for x in (m.get("tools_used") or []) if isinstance(x, (str, int, float, bool))],
+            "ui_actions": _json_safe_value(m.get("ui_actions") if isinstance(m.get("ui_actions"), list) else []),
+            "msg_index": base + i,
+        }
+        if m.get("proposed_action") and isinstance(m.get("proposed_action"), dict):
+            entry["proposed_action"] = _json_safe_value(m.get("proposed_action"))
+        if m.get("feedback") and isinstance(m.get("feedback"), dict):
+            entry["feedback"] = _json_safe_value(m.get("feedback"))
+        pol = m.get("policy")
+        if isinstance(pol, dict):
+            entry["policy"] = _json_safe_value(pol)
+        ar = m.get("action_result")
+        if isinstance(ar, dict):
+            entry["action_result"] = _json_safe_value(ar)
+        safe_hist.append(entry)
+    payload = {
+        "ok": True,
+        "history": safe_hist,
+        "pending_action": _json_safe_value(pending) if isinstance(pending, dict) else None,
+        "csrf_token": deps.csrf_token(request),
+        "intents": list(assistant.INTENT_LABELS) if hasattr(assistant, "INTENT_LABELS") else [],
+        "show_assistant_debug": _show_assistant_debug(),
+    }
+    return Response(content=json.dumps(payload, default=str, separators=(",", ":")), media_type="application/json")
 
 
 @router.post("/assistant/ask")
@@ -698,6 +755,7 @@ async def assistant_ask(request: Request):
     ctx = {
         "request": request,
         "history": shown,
+        "history_base": max(0, len(_history(request)) - len(shown)),
         "pending_action": get_pending_action(request),
         "csrf_token": deps.csrf_token(request),
         "intents": assistant.INTENT_LABELS,
@@ -711,20 +769,33 @@ async def assistant_ask(request: Request):
 
 @router.post("/assistant/feedback")
 async def assistant_feedback(request: Request):
-    form = await deps.get_form(request)
+    form, payload = await _get_request_data(request)
+    want_json = (
+        (request.headers.get("accept", "").find("application/json") >= 0)
+        or (request.headers.get("x-requested-with") == "assistant-widget")
+        or (str((payload or {}).get("widget") or (form.get("widget") if form is not None else "") or "") == "1")
+    )
     if not _assistant_allowed(request):
+        if want_json:
+            return Response(content=json.dumps({"ok": False, "error": "unlock_required"}), media_type="application/json", status_code=403)
         return guarded_unlock_redirect(request, "/assistant", "Unlock required.")
-    idx = form.get("msg_index")
-    rating = int(form.get("rating") or 0)
-    corrected_intent = (form.get("corrected_intent") or "").strip()
-    user_note = (form.get("user_note") or "").strip()
-    corrected_slots_raw = (form.get("corrected_slots_json") or "").strip()
+    fields = _parse_body_fields(form, payload, "msg_index", "rating", "corrected_intent", "user_note", "corrected_slots_json")
+    idx = fields.get("msg_index", form.get("msg_index") if form is not None else None)
+    rating = int(fields.get("rating") or 0)
+    corrected_intent = str(fields.get("corrected_intent") or "").strip()
+    user_note = str(fields.get("user_note") or "").strip()
+    corrected_slots_raw = str(fields.get("corrected_slots_json") or "").strip()
     hist = _history(request)
     msg = None
     try:
         i = int(idx)
+        # Support absolute index (preferred) and relative-to-last-20 window (legacy template)
         if 0 <= i < len(hist):
             msg = hist[i]
+        if msg is None or msg.get("role") != "assistant":
+            shown = hist[-20:]
+            if 0 <= i < len(shown):
+                msg = shown[i]
     except Exception:
         msg = None
     # fallback: last assistant
@@ -756,17 +827,22 @@ async def assistant_feedback(request: Request):
         )
         msg["feedback"] = {"rating": rating, "corrected_intent": corrected_intent, "note": user_note}
         deps.get_session(request)["assistant_history"] = hist[-40:]
+        if want_json:
+            return Response(content=json.dumps({"ok": True, "feedback": msg["feedback"]}, separators=(",", ":")), media_type="application/json")
         deps.add_flash(
             request,
             "Feedback saved. Corrections are used to improve routing over time (instant exemplar memory + retraining dataset).",
             "success",
         )
     else:
+        if want_json:
+            return Response(content=json.dumps({"ok": False, "error": "message_not_found"}, separators=(",", ":")), media_type="application/json", status_code=404)
         deps.add_flash(request, "Could not find assistant message to rate.", "error")
 
     ctx = {
         "request": request,
         "history": _history(request)[-20:],
+        "history_base": max(0, len(_history(request)) - 20),
         "csrf_token": deps.csrf_token(request),
         "intents": assistant.INTENT_LABELS,
         "show_assistant_debug": _show_assistant_debug(),
@@ -806,6 +882,7 @@ async def assistant_action_confirm(request: Request):
         ctx = {
             "request": request,
             "history": _history(request)[-20:],
+        "history_base": max(0, len(_history(request)) - 20),
             "pending_action": None,
             "csrf_token": deps.csrf_token(request),
             "intents": assistant.INTENT_LABELS,
@@ -829,6 +906,7 @@ async def assistant_action_confirm(request: Request):
         ctx = {
             "request": request,
             "history": _history(request)[-20:],
+        "history_base": max(0, len(_history(request)) - 20),
             "pending_action": pending,
             "csrf_token": deps.csrf_token(request),
             "intents": assistant.INTENT_LABELS,
@@ -877,6 +955,7 @@ async def assistant_action_confirm(request: Request):
         ctx = {  # pragma: no cover
             "request": request,
             "history": _history(request)[-20:],
+        "history_base": max(0, len(_history(request)) - 20),
             "pending_action": pending,
             "csrf_token": deps.csrf_token(request),
             "intents": assistant.INTENT_LABELS,
@@ -1004,6 +1083,7 @@ async def assistant_action_confirm(request: Request):
     ctx = {
         "request": request,
         "history": shown,
+        "history_base": max(0, len(_history(request)) - len(shown)),
         "pending_action": pending_after,
         "csrf_token": deps.csrf_token(request),
         "intents": assistant.INTENT_LABELS,
@@ -1055,6 +1135,7 @@ async def assistant_action_cancel(request: Request):
         ctx = {
             "request": request,
             "history": _history(request)[-20:],
+        "history_base": max(0, len(_history(request)) - 20),
             "pending_action": pending,
             "csrf_token": deps.csrf_token(request),
             "intents": assistant.INTENT_LABELS,
@@ -1130,6 +1211,7 @@ async def assistant_action_cancel(request: Request):
     ctx = {
         "request": request,
         "history": shown,
+        "history_base": max(0, len(_history(request)) - len(shown)),
         "pending_action": None,
         "csrf_token": deps.csrf_token(request),
         "intents": assistant.INTENT_LABELS,
@@ -1143,7 +1225,12 @@ async def assistant_action_cancel(request: Request):
 
 @router.post("/assistant/clear")
 async def assistant_clear(request: Request):
-    await deps.get_form(request)
+    form, payload = await _get_request_data(request)
+    want_json = (
+        (request.headers.get("accept", "").find("application/json") >= 0)
+        or (request.headers.get("x-requested-with") == "assistant-widget")
+        or (str((payload or {}).get("widget") or (form.get("widget") if form is not None else "") or "") == "1")
+    )
     sess = deps.get_session(request)
     sess["assistant_history"] = []
     clear_pending_action(request)
@@ -1155,9 +1242,12 @@ async def assistant_clear(request: Request):
             assistant_memory.clear_session(sid)
     except Exception:  # pragma: no cover
         logger.debug("assistant_clear: failed to clear session memory", exc_info=True)
+    if want_json:
+        return Response(content=json.dumps({"ok": True, "history": [], "pending_action": None}, separators=(",", ":")), media_type="application/json")
     ctx = {
         "request": request,
         "history": [],
+        "history_base": 0,
         "pending_action": None,
         "csrf_token": deps.csrf_token(request),
         "intents": assistant.INTENT_LABELS,

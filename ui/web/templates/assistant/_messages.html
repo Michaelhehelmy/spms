@@ -2,7 +2,7 @@
   <div class="muted" style="padding:8px 4px;">No messages yet. Try: <code>what did guest #1 order most on their last visit?</code>, <code>P&amp;L for last month</code>, <code>who owes money?</code>, or <code>today's ops</code>.</div>
 {% endif %}
 {% for m in history %}
-  {% set idx = loop.index0 %}
+  {% set idx = (history_base|default(0)) + loop.index0 %}
   {% if m.role == 'user' %}
     <div class="msg-row user">
       <div class="bubble">

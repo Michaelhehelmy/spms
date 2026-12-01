@@ -32,12 +32,11 @@
 
   function runTypewriter(root) {
     const scope = root || document;
-    const nodes = scope.querySelectorAll ? scope.querySelectorAll('[data-animate="1"] .assistant-content[data-fulltext]') : [];
+    if (!scope.querySelectorAll) return;
+    const nodes = scope.querySelectorAll(
+      '.assistant-content[data-animate="1"][data-fulltext], [data-animate="1"] .assistant-content[data-fulltext], .assistant-content[data-animate-self="1"][data-fulltext]'
+    );
     nodes.forEach(typewrite);
-    // also handle if root itself is container
-    if (scope.querySelectorAll) {
-      scope.querySelectorAll('.assistant-content[data-animate-self="1"][data-fulltext]').forEach(typewrite);
-    }
   }
 
   function setActiveNav() {
