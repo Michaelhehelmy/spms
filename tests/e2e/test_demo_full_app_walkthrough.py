@@ -273,6 +273,7 @@ def test_full_app_walkthrough_tutorial(e2e_server_fresh, page):
         except Exception:
             pass
     caption(page, "POS supports walk-in sales, receipts, and inventory traceability", duration=1.5)
+    caption(page, "Detailed POS operations tutorial coming in a dedicated video — stay tuned!", duration=2.4)
 
     # --- 8) Accounting ---
     _nav(page, "/accounting", "Accounting")
