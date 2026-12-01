@@ -17,7 +17,7 @@ from . import paths
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 _conn = None
 _lock = threading.RLock()
@@ -961,6 +961,20 @@ CREATE TABLE saas_usage_counters (
 );
 CREATE INDEX idx_saas_usage_tenant_resource ON saas_usage_counters(tenant_key, resource);
 
+CREATE TABLE saas_billing_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE,
+    event_type TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    signature_valid INTEGER,
+    status TEXT NOT NULL DEFAULT 'received',
+    adapter TEXT NOT NULL DEFAULT '',
+    received_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    processed_at TEXT,
+    error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_saas_billing_events_type ON saas_billing_events(event_type, received_at);
+
 """
 
 
@@ -1775,6 +1789,25 @@ def _migrate_to_24(conn):
     """)
 
 
+def _migrate_to_25(conn):
+    # C1: Cloud billing webhook idempotency/event log (additive, no behavior change)
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS saas_billing_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        event_type TEXT NOT NULL DEFAULT '',
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        signature_valid INTEGER,
+        status TEXT NOT NULL DEFAULT 'received',
+        adapter TEXT NOT NULL DEFAULT '',
+        received_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        processed_at TEXT,
+        error TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_saas_billing_events_type ON saas_billing_events(event_type, received_at);
+    """)
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -1852,6 +1885,8 @@ def migrate():
                     _migrate_to_23(conn)
                 if version < 24:
                     _migrate_to_24(conn)
+                if version < 25:
+                    _migrate_to_25(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - SCHEMA_VERSION is internal int constant
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)

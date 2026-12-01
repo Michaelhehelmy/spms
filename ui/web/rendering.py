@@ -5,7 +5,7 @@ import sqlite3
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 
-from app_core import paths, services
+from app_core import mode, paths, services
 from ui.web import deps
 
 
@@ -75,6 +75,12 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
         show_data_contribution_notice = (not data_contribution_enabled) and (not bool(dismissed_contrib))
     except Exception:
         show_update_modal = bool(update_notice and update_notice.get("update_available"))
+    try:
+        spms_mode = mode.get_mode()
+        demo_mode = bool(mode.is_demo())
+    except Exception:
+        spms_mode = "local"
+        demo_mode = False
     context = {
         "request": request,
         "services": services,
@@ -91,6 +97,8 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
         "show_data_contribution_notice": show_data_contribution_notice,
         "current_user": deps.get_current_user(request) if hasattr(deps, "get_current_user") else None,
         "current_actor": deps.current_actor(request) if hasattr(deps, "current_actor") else None,
+        "spms_mode": spms_mode,
+        "demo_mode": demo_mode,
     }
     if ctx:
         context.update(ctx)

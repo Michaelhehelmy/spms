@@ -4874,6 +4874,20 @@ def add_inventory_item(
     _require_super_password(password)
     if not name or not name.strip():
         raise ValueError("Name is required.")
+    # Entitlement check (additive; local mode allows)
+    try:
+        from app_core.entitlements import check_limit
+    except Exception:
+        check_limit = None
+    if check_limit is not None:
+        try:
+            _ent = check_limit("inventory_items", requested=1)
+        except Exception:
+            _ent = {"allowed": True}
+        if not _ent.get("allowed"):
+            raise ValueError(
+                f"Inventory item limit reached (plan={_ent.get('plan')}, current={_ent.get('current')}, limit={_ent.get('limit')})."
+            )
     sku = (sku or "").strip() or None
     barcode = (barcode or "").strip() or None
     try:
@@ -8872,6 +8886,20 @@ def add_room(room_number, room_type, base_price, housekeeping_status="Clean"):
         raise ValueError("Base price must be a number.")
     if price < 0:
         raise ValueError("Base price cannot be negative.")
+    # Entitlement check (additive; local mode allows)
+    try:
+        from app_core.entitlements import check_limit
+    except Exception:
+        check_limit = None
+    if check_limit is not None:
+        try:
+            _ent = check_limit("rooms", requested=1)
+        except Exception:
+            _ent = {"allowed": True}
+        if not _ent.get("allowed"):
+            raise ValueError(
+                f"Room limit reached (plan={_ent.get('plan')}, current={_ent.get('current')}, limit={_ent.get('limit')})."
+            )
     status = str(housekeeping_status or "Clean").strip() or "Clean"
     try:
         with db.transaction() as conn:
@@ -9314,6 +9342,20 @@ def create_user(username, display_name="", role="staff", password="", active=Tru
     username = (username or "").strip()
     if not username:
         raise ValueError("Username is required.")
+    # Entitlement check (additive; local mode allows)
+    try:
+        from app_core.entitlements import check_limit
+    except Exception:
+        check_limit = None
+    if check_limit is not None:
+        try:
+            _ent = check_limit("users", requested=1)
+        except Exception:
+            _ent = {"allowed": True}
+        if not _ent.get("allowed"):
+            raise ValueError(
+                f"User limit reached (plan={_ent.get('plan')}, current={_ent.get('current')}, limit={_ent.get('limit')})."
+            )
     display_name = (display_name or "").strip() or username
     role = (role or "staff").strip() or "staff"
     salt = secrets.token_hex(16)

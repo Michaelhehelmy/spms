@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app_core import db, paths, services
+from app_core import db, demo, paths, services, tenant
 from ui.web import deps
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,77 @@ def _runtime_readiness(include_checks: bool = False) -> dict:
             "invoice_dir_writable": bool(invoice_dir.get("writable")),
         }
     return out
+
+
+_DEMO_ACTION_MESSAGES = {
+    "update_apply": "App updates are disabled in demo mode.",
+    "restore_backup": "Backup restore is disabled in demo mode.",
+    "factory_reset": "Factory reset is disabled in demo mode.",
+    "secret_rotation": "Secret rotation is disabled in demo mode.",
+}
+
+
+def _demo_blocked_action_for_request(request: Request) -> str | None:
+    method = (request.method or "GET").upper()
+    if method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return None
+    try:
+        if not demo.is_demo_mode():
+            return None
+    except Exception:
+        return None
+    path = str(getattr(request.url, "path", "") or "")
+    p = path.lower()
+
+    # Explicit known endpoints
+    if path in ("/settings/updates/apply", "/updates/apply-now"):
+        action = "update_apply"
+    elif "restore" in p and "backup" in p:
+        action = "restore_backup"
+    elif "factory" in p and "reset" in p:
+        action = "factory_reset"
+    elif "secret" in p and ("rotat" in p or "rotation" in p):
+        action = "secret_rotation"
+    elif "update" in p and ("apply" in p or "git" in p):
+        action = "update_apply"
+    else:
+        return None
+
+    try:
+        allowed, _reason = demo.demo_guard(action)
+    except Exception:
+        allowed = False
+    return None if allowed else action
+
+
+def _demo_guard_response(request: Request, action: str):
+    msg = _DEMO_ACTION_MESSAGES.get(action) or f"Action '{action}' is blocked in demo mode."
+    accept = (request.headers.get("accept") or "").lower()
+    wants_html = "text/html" in accept and "application/json" not in accept.split(",")[0]
+    if wants_html:
+        target = "/settings?tab=updates" if action == "update_apply" else "/settings"
+        ref = (request.headers.get("referer") or "").strip()
+        if ref:
+            try:
+                from urllib.parse import urlsplit
+
+                parts = urlsplit(ref)
+                if parts.scheme in ("", "http", "https") and parts.netloc in ("", str(request.url.netloc)):
+                    cand = (parts.path or "/") + (("?" + parts.query) if parts.query else "")
+                    if cand.startswith("/") and not cand.startswith("//"):
+                        target = cand
+            except Exception:
+                pass
+        resp = RedirectResponse(url=target, status_code=303)
+        deps.add_flash(request, msg, "error")
+        deps.save_session(resp, deps.get_session(request))
+        return resp
+    resp = JSONResponse({"detail": msg, "demo_mode": True, "action": action}, status_code=403)
+    try:
+        deps.save_session(resp, deps.get_session(request))
+    except Exception:
+        pass
+    return resp
 
 
 def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
@@ -113,6 +184,12 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         start = time.monotonic()
         deps.get_session(request)
         deps.csrf_token(request)
+        _tenant_token = None
+        try:
+            _tenant_token = tenant.set_current_tenant_id("local-default")
+            request.state.tenant_id = tenant.get_current_tenant_id()
+        except Exception:
+            _tenant_token = None
         # Evaluate per-browser unlock expiry and slide activity for unlocked sessions.
         if deps.is_unlocked(request):
             deps.touch_web_unlock(request)
@@ -154,7 +231,41 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     )
                     resp = JSONResponse({"detail": e.detail}, status_code=e.status_code)
                     deps.save_session(resp, deps.get_session(request))
+                    try:
+                        if _actor_token is not None and hasattr(services, "reset_current_actor"):
+                            services.reset_current_actor(_actor_token)
+                    except Exception:
+                        pass
+                    if _tenant_token is not None:
+                        try:
+                            tenant.reset_current_tenant_id(_tenant_token)
+                        except Exception:
+                            pass
                     return resp
+        # Demo-mode guard: block dangerous endpoints/actions before they execute.
+        try:
+            _blocked_action = _demo_blocked_action_for_request(request)
+        except Exception:
+            _blocked_action = None
+        if _blocked_action:
+            logger.warning(
+                "web_demo_guard_block action=%s method=%s path=%s",
+                _blocked_action,
+                request.method,
+                request.url.path,
+            )
+            resp = _demo_guard_response(request, _blocked_action)
+            try:
+                if _actor_token is not None and hasattr(services, "reset_current_actor"):
+                    services.reset_current_actor(_actor_token)
+            except Exception:
+                pass
+            if _tenant_token is not None:
+                try:
+                    tenant.reset_current_tenant_id(_tenant_token)
+                except Exception:
+                    pass
+            return resp
         try:
             try:
                 response = await call_next(request)
@@ -219,6 +330,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     services.reset_current_actor(_actor_token)
             except Exception:  # pragma: no cover
                 pass
+            try:
+                if _tenant_token is not None:
+                    tenant.reset_current_tenant_id(_tenant_token)
+            except Exception:  # pragma: no cover
+                pass
         # Avoid duplicating session cookie if endpoint/earlier handler already set it.
         has_session_cookie = any(
             k.lower() == b"set-cookie" and v.startswith((deps.SESSION_COOKIE + "=").encode())
@@ -269,6 +385,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         logger.warning("Assistant module unavailable; /assistant routes disabled", exc_info=True)
     app.include_router(settings_branding.router)
     app.include_router(files.router)
+    try:
+        from ui.web.routes import saas as saas_routes
+        app.include_router(saas_routes.router)
+    except Exception:
+        pass
     app.include_router(support.router)
 
     @app.get("/health")

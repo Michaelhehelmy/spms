@@ -63,6 +63,11 @@
     </div>
     <div class="content">
     <input type="hidden" name="csrf" value="{{ csrf_token }}" id="csrf-global"/>
+    {% if demo_mode %}
+      <div class="flash warning" role="status" aria-live="polite" style="border-left:4px solid #f59e0b; font-weight:600;">
+        Demo environment — data may reset periodically.
+      </div>
+    {% endif %}
     {% if update_notice and update_notice.update_available %}
       <div class="flash info">
         <strong>Update available:</strong> {{ update_notice.message or 'A new update is available.' }}

@@ -3,7 +3,7 @@ import logging
 import socket
 from pathlib import Path
 from fastapi import APIRouter, Request
-from app_core import services, updater
+from app_core import demo, services, updater
 from ui.web import deps
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect
@@ -858,6 +858,12 @@ async def updates_check(request: Request):
 async def updates_apply(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
+        allowed, reason = demo.demo_guard("update_apply")
+        if not allowed:
+            deps.add_flash(request, "App updates are disabled in demo mode.", "error")
+            r = deps.redirect("/settings?tab=updates")
+            deps.save_session(r, deps.get_session(request))
+            return r
         if str(form.get("confirm", "")).strip().upper() != "UPDATE APP":
             raise ValueError("Confirmation text must be exactly: UPDATE APP")
         result = updater.apply_update()
@@ -1214,6 +1220,12 @@ async def updates_apply_now(request: Request):
         return r
 
     try:
+        allowed, _reason = demo.demo_guard("update_apply")
+        if not allowed:
+            deps.add_flash(request, "App updates are disabled in demo mode.", "error")
+            r = deps.redirect("/settings?tab=updates")
+            deps.save_session(r, deps.get_session(request))
+            return r
         notice = {}
         try:
             notice = updater.get_cached_update_notice(force=False, timeout=4) or {}

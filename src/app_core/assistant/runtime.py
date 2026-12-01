@@ -692,6 +692,19 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
             "ui_actions": [],
             "answer": "Hi! How can I help? Ask me about reports, guests, reservations, operations, a business briefing — or ask me to open a page/tab and explain fields. I’ll answer from real app data.",
         }
+    # Assistant request metering (best-effort, non-blocking; never blocks in local mode)
+    try:
+        from .. import db
+        with db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO saas_usage_counters (tenant_key, resource, count_value, period_key, updated_at)
+                   VALUES ('local', 'assistant_requests', 1, '', datetime('now','localtime'))
+                   ON CONFLICT(tenant_key, resource, period_key) DO UPDATE SET
+                     count_value = count_value + 1,
+                     updated_at = datetime('now','localtime')"""
+            )
+    except Exception:
+        pass
     try:
         services.touch_session()
     except Exception:  # pragma: no cover

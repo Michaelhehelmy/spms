@@ -1,4 +1,4 @@
-"""Storage abstraction (C3).
+"""Storage abstraction (C3/C1 cloud prep).
 
 Minimal backend interface with a local-filesystem default. Additive only;
 existing code paths are not refactored to use it yet.
@@ -6,10 +6,17 @@ existing code paths are not refactored to use it yet.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from . import paths
+
+STORAGE_BACKEND_ENV = "SPMS_STORAGE_BACKEND"  # local|r2
+R2_BUCKET_ENV = "SPMS_R2_BUCKET"
+R2_ENDPOINT_ENV = "SPMS_R2_ENDPOINT_URL"
+R2_ACCESS_KEY_ENV = "SPMS_R2_ACCESS_KEY_ID"
+R2_SECRET_KEY_ENV = "SPMS_R2_SECRET_ACCESS_KEY"
 
 
 @runtime_checkable
@@ -133,17 +140,108 @@ class LocalFSStorage:
         return self.list(prefix)
 
 
+class R2StorageBackend:
+    """Cloudflare R2/S3-compatible storage stub (C1 scaffold).
+
+    Not active unless explicitly configured. No hard boto3/cloudflare dependency.
+    Methods raise clear errors until a real backend is wired in a later phase.
+    """
+
+    name = "r2"
+
+    def __init__(
+        self,
+        *,
+        bucket: str | None = None,
+        endpoint_url: str | None = None,
+        access_key_id: str | None = None,
+        secret_access_key: str | None = None,
+    ):
+        self.bucket = (bucket if bucket is not None else os.environ.get(R2_BUCKET_ENV, "")).strip()
+        self.endpoint_url = (endpoint_url if endpoint_url is not None else os.environ.get(R2_ENDPOINT_ENV, "")).strip()
+        self.access_key_id = (access_key_id if access_key_id is not None else os.environ.get(R2_ACCESS_KEY_ENV, "")).strip()
+        self.secret_access_key = (
+            secret_access_key if secret_access_key is not None else os.environ.get(R2_SECRET_KEY_ENV, "")
+        ).strip()
+        self._validate_config()
+
+    def _validate_config(self) -> None:
+        missing = []
+        if not self.bucket:
+            missing.append(R2_BUCKET_ENV)
+        if not self.endpoint_url:
+            missing.append(R2_ENDPOINT_ENV)
+        if not self.access_key_id:
+            missing.append(R2_ACCESS_KEY_ENV)
+        if not self.secret_access_key:
+            missing.append(R2_SECRET_KEY_ENV)
+        if missing:
+            raise RuntimeError(
+                "R2 storage backend selected but not configured. Missing: "
+                + ", ".join(missing)
+                + ". Set SPMS_STORAGE_BACKEND=local (default) or provide R2 config."
+            )
+
+    def _not_implemented(self, op: str) -> RuntimeError:
+        return RuntimeError(
+            f"R2StorageBackend.{op} is a C1 scaffold stub: configuration is present, "
+            "but no S3/R2 client dependency is wired in this phase. "
+            "Use SPMS_STORAGE_BACKEND=local for active storage."
+        )
+
+    def put_bytes(self, key: str, data: bytes) -> str:
+        raise self._not_implemented("put_bytes")
+
+    def get_bytes(self, key: str) -> bytes:
+        raise self._not_implemented("get_bytes")
+
+    def exists(self, key: str) -> bool:
+        raise self._not_implemented("exists")
+
+    def delete(self, key: str) -> bool:
+        raise self._not_implemented("delete")
+
+    def path(self, key: str) -> str:
+        raise self._not_implemented("path")
+
+    def url(self, key: str) -> str:
+        raise self._not_implemented("url")
+
+    def list(self, prefix: str = "") -> list[str]:
+        raise self._not_implemented("list")
+
+    def list_prefix(self, prefix: str = "") -> list[str]:
+        return self.list(prefix)
+
+
 _default_storage: StorageBackend | None = None
 
 
-def get_storage() -> StorageBackend:
-    """Return the configured storage backend (local default)."""
+def _selected_storage_backend() -> str:
+    return str(os.environ.get(STORAGE_BACKEND_ENV, "local") or "local").strip().lower()
+
+
+def get_storage(*, refresh: bool = False) -> StorageBackend:
+    """Return the configured storage backend (local default).
+
+    Config: SPMS_STORAGE_BACKEND=local|r2. Default is local.
+    """
     global _default_storage
-    if _default_storage is None:
-        # Use paths.DATA_DIR as base so exports/invoices/data are addressable.
+    if _default_storage is not None and not refresh:
+        return _default_storage
+
+    backend = _selected_storage_backend()
+    if backend in ("", "local", "fs", "filesystem", "default"):
         paths.ensure_data_dirs()
         _default_storage = LocalFSStorage(base_dir=paths.DATA_DIR)
-    return _default_storage
+        return _default_storage
+    if backend == "r2":
+        # Stub is instantiated only when explicitly selected; constructor validates config.
+        _default_storage = R2StorageBackend()
+        return _default_storage
+    raise ValueError(
+        f"Unsupported {STORAGE_BACKEND_ENV}={backend!r}; expected 'local' or 'r2'"
+    )
 
 
 def reset_storage_for_tests() -> None:
