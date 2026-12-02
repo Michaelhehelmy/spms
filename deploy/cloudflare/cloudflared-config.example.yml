@@ -1,0 +1,17 @@
+# Example Cloudflare Tunnel config for SPMS (do not commit real credentials/tunnel IDs).
+# Replace placeholders and run via cloudflared.
+#
+# tunnel: <TUNNEL_UUID>
+# credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
+#
+# ingress:
+#   - hostname: spms.example.com
+#     service: http://spms-app:8000
+#     originRequest:
+#       httpHostHeader: spms.example.com
+#   - service: http_status:404
+#
+# SPMS notes:
+# - Keep SPMS running with --workers 1 (SQLite-safe).
+# - Set SPMS_TRUST_PROXY_HEADERS=1 and SPMS_TRUSTED_PROXY_CIDRS to trusted tunnel/proxy CIDRs.
+# - Use Cloudflare Access/WAF/rate limits at edge; SPMS in-app Access guard is trusted-edge header-presence scaffold.

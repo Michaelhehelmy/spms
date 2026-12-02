@@ -9,6 +9,7 @@
     <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
     <input type="hidden" name="next" value="{{ next }}"/>
     <label>Super password<input type="password" name="password" required autofocus/></label>
+    {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>{% endif %}
     <button type="submit">Unlock</button>
   </form>
   <p style="margin-top:12px"><a href="/unlock/recovery?next={{ next }}">Forgot password? Use a recovery code</a></p>
@@ -21,6 +22,7 @@
     <input type="hidden" name="next" value="{{ next }}"/>
     <label>New super password<input type="password" name="password" required autofocus minlength="6"/></label>
     <label>Confirm super password<input type="password" name="confirm_password" required minlength="6"/></label>
+    {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>{% endif %}
     <button type="submit" class="ok">Create password &amp; unlock</button>
   </form>
   {% endif %}

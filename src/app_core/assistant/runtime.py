@@ -692,7 +692,31 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
             "ui_actions": [],
             "answer": "Hi! How can I help? Ask me about reports, guests, reservations, operations, a business briefing — or ask me to open a page/tab and explain fields. I’ll answer from real app data.",
         }
-    # Assistant request metering (best-effort, non-blocking; never blocks in local mode)
+    # Assistant request metering + entitlement check (additive; local mode allows/no-op).
+    try:
+        from .. import entitlements as _entitlements, mode as _mode
+        if not _mode.is_local():
+            _ent = _entitlements.check_limit("assistant_requests", requested=1)
+            if not _ent.get("allowed", True):
+                return {
+                    "ok": False,
+                    "intent": "assistant_limit",
+                    "confidence": 1.0,
+                    "tools_used": [],
+                    "data": {"entitlement": _ent},
+                    "answer": (
+                        f"Assistant request limit reached for the current plan "
+                        f"({_ent.get('current')}/{_ent.get('limit')}). "
+                        "Please upgrade your plan or try again later."
+                    ),
+                    "source": "entitlements",
+                    "ui_actions": [],
+                    "slots": {},
+                    "response_mode": "core",
+                    "ui_context": ui_context or {},
+                }
+    except Exception:
+        pass
     try:
         from .. import db
         with db.transaction() as conn:

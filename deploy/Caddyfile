@@ -1,0 +1,12 @@
+# Example Caddy reverse proxy for SPMS cloud/demo deployment.
+# Replace :80 with your domain for automatic HTTPS.
+:80 {
+    encode gzip zstd
+    reverse_proxy spms-app:8000
+
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options SAMEORIGIN
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}

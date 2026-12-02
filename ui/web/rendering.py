@@ -7,6 +7,10 @@ from fastapi.responses import HTMLResponse
 
 from app_core import mode, paths, services
 from ui.web import deps
+try:
+    from app_core import cloudflare as _cloudflare
+except Exception:  # pragma: no cover
+    _cloudflare = None
 
 
 def _to_template_data(obj):
@@ -81,6 +85,12 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     except Exception:
         spms_mode = "local"
         demo_mode = False
+    try:
+        turnstile_enabled = bool(_cloudflare and _cloudflare.turnstile_enabled())
+        turnstile_site_key = str(_cloudflare.turnstile_site_key()) if turnstile_enabled and _cloudflare else ""
+    except Exception:
+        turnstile_enabled = False
+        turnstile_site_key = ""
     context = {
         "request": request,
         "services": services,
@@ -99,6 +109,8 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
         "current_actor": deps.current_actor(request) if hasattr(deps, "current_actor") else None,
         "spms_mode": spms_mode,
         "demo_mode": demo_mode,
+        "turnstile_enabled": turnstile_enabled,
+        "turnstile_site_key": turnstile_site_key,
     }
     if ctx:
         context.update(ctx)

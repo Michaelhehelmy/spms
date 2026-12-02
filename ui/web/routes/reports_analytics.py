@@ -1,7 +1,7 @@
 from __future__ import annotations
 from datetime import datetime
 from fastapi import APIRouter, Request
-from app_core import paths, services
+from app_core import paths, services, storage
 from ui.web import deps
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect
@@ -14,15 +14,45 @@ def reports(request: Request, tab: str = "generate"):
     today = datetime.now().strftime("%Y-%m-%d")
     month_start = datetime.now().replace(day=1).strftime("%Y-%m-%d")
     exports = []
+    seen_exports: set[str] = set()
     paths.ensure_data_dirs()
     if paths.EXPORT_DIR.exists():
         for p in sorted(paths.EXPORT_DIR.glob("**/*"), reverse=True):
             if p.is_file():
-                exports.append({"name": p.relative_to(paths.EXPORT_DIR).as_posix(), "kind": "export"})
+                name = p.relative_to(paths.EXPORT_DIR).as_posix()
+                exports.append({"name": name, "kind": "export"})
+                seen_exports.add(name)
     invoices = []
+    seen_invoices: set[str] = set()
     if paths.INVOICE_DIR.exists():
         for p in sorted(paths.INVOICE_DIR.glob("*.txt"), reverse=True)[:100]:
             invoices.append({"name": p.name, "kind": "invoice"})
+            seen_invoices.add(p.name)
+    # Best-effort: include R2/object storage artifacts when configured.
+    try:
+        if storage._selected_storage_backend() == "r2":
+            st = storage.get_storage()
+            prefixes = ["exports/", "invoices/"]
+            try:
+                from app_core import tenant as _tenant
+                tid = storage._normalize_key(_tenant.get_current_tenant_id() or _tenant.DEFAULT_TENANT_ID)
+                prefixes = [f"tenants/{tid}/exports/", f"tenants/{tid}/invoices/", "exports/", "invoices/"]
+            except Exception:
+                pass
+            for prefix in prefixes:
+                for key in st.list(prefix):
+                    if prefix.endswith("exports/"):
+                        name = key[len(prefix):] if key.startswith(prefix) else key
+                        if name and name not in seen_exports:
+                            exports.append({"name": name, "kind": "export"})
+                            seen_exports.add(name)
+                    elif prefix.endswith("invoices/"):
+                        name = key[len(prefix):] if key.startswith(prefix) else key
+                        if name and name not in seen_invoices:
+                            invoices.append({"name": name, "kind": "invoice"})
+                            seen_invoices.add(name)
+    except Exception:
+        pass
     tab = (tab or "generate").strip().lower()
     if tab not in {"generate", "downloads"}:
         tab = "generate"  # pragma: no cover

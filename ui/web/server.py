@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 import time
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,7 +20,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app_core import db, demo, paths, services, tenant
+from app_core import cloudflare, db, demo, paths, services, tenant
 from ui.web import deps
 
 logger = logging.getLogger(__name__)
@@ -72,13 +73,13 @@ _DEMO_ACTION_MESSAGES = {
     "restore_backup": "Backup restore is disabled in demo mode.",
     "factory_reset": "Factory reset is disabled in demo mode.",
     "secret_rotation": "Secret rotation is disabled in demo mode.",
+    "export_data": "Data export/download is disabled in demo mode.",
+    "destructive_action": "Destructive actions are disabled in demo mode.",
 }
 
 
 def _demo_blocked_action_for_request(request: Request) -> str | None:
     method = (request.method or "GET").upper()
-    if method not in ("POST", "PUT", "PATCH", "DELETE"):
-        return None
     try:
         if not demo.is_demo_mode():
             return None
@@ -87,20 +88,42 @@ def _demo_blocked_action_for_request(request: Request) -> str | None:
     path = str(getattr(request.url, "path", "") or "")
     p = path.lower()
 
-    # Explicit known endpoints
-    if path in ("/settings/updates/apply", "/updates/apply-now"):
-        action = "update_apply"
-    elif "restore" in p and "backup" in p:
-        action = "restore_backup"
-    elif "factory" in p and "reset" in p:
-        action = "factory_reset"
-    elif "secret" in p and ("rotat" in p or "rotation" in p):
-        action = "secret_rotation"
-    elif "update" in p and ("apply" in p or "git" in p):
-        action = "update_apply"
-    else:
+    # Allow safe demo reset endpoint (explicitly protected by route handler).
+    if p in ("/api/demo/reset", "/settings/demo/reset"):
         return None
 
+    action = None
+    # Mutating/destructive guards
+    if method in ("POST", "PUT", "PATCH", "DELETE"):
+        # Explicit known endpoints
+        if path in ("/settings/updates/apply", "/updates/apply-now"):
+            action = "update_apply"
+        elif "restore" in p and "backup" in p:
+            action = "restore_backup"
+        elif "factory" in p and "reset" in p:
+            action = "factory_reset"
+        elif "secret" in p and ("rotat" in p or "rotation" in p):
+            action = "secret_rotation"
+        elif "update" in p and ("apply" in p or "git" in p):
+            action = "update_apply"
+        elif "/export" in p or p.endswith("/export") or "export" in p and ("/settings/" in p or "/reports/" in p or "/support/" in p):
+            action = "export_data"
+        elif any(tok in p for tok in ("/backup", "backup/restore", "backup/delete", "backup/clear")):
+            action = "restore_backup" if "restore" in p else "destructive_action"
+        elif any(tok in p for tok in ("delete-all", "clear-all", "purge", "wipe", "destroy", "drop-all")):
+            action = "destructive_action"
+        elif p.startswith("/settings/") and any(tok in p for tok in ("/delete", "/clear", "/reset")) and "demo/reset" not in p:
+            # Conservative: most settings deletes/clears/resets are destructive in demo.
+            action = "destructive_action"
+    else:
+        # Block obvious export/download endpoints in demo (GET) to prevent data exfiltration.
+        if any(tok in p for tok in ("/export/", "/download/", "/backup/download")):
+            action = "export_data"
+        elif "/files/export/" in p:
+            action = "export_data"
+
+    if action is None:
+        return None
     try:
         allowed, _reason = demo.demo_guard(action)
     except Exception:
@@ -136,6 +159,51 @@ def _demo_guard_response(request: Request, action: str):
     except Exception:
         pass
     return resp
+
+
+def _cloudflare_access_exempt(path: str) -> bool:
+    p = str(path or "")
+    if p in ("/health", "/healthz", "/readyz", "/favicon.ico"):
+        return True
+    if p.startswith("/static/"):
+        return True
+    # Stripe webhook must remain reachable by Stripe; it has its own signature verification.
+    if p == "/api/billing/webhook":
+        return True
+    return False
+
+
+def _cloudflare_access_guard(request: Request):
+    """Optional Cloudflare Access guard.
+
+    - SPMS_CF_ACCESS_ENABLED=1: require Access identity (trusted-edge header presence fallback).
+    - SPMS_CF_ACCESS_JWT_VERIFY=1 (+ team/aud/JWKS, PyJWT installed): verify JWT assertion.
+    Full verification at Cloudflare edge is still recommended.
+    """
+    path = str(getattr(request.url, "path", "") or "")
+    if _cloudflare_access_exempt(path):
+        return None
+    try:
+        ok, reason, details = cloudflare.verify_cloudflare_access_request(request.headers)
+    except Exception:
+        ok, reason, details = False, "access_check_error", {}
+    if ok:
+        # Optionally stash identity for downstream audit (no secrets).
+        try:
+            if isinstance(details, dict) and details.get("email"):
+                request.state.cloudflare_access_email = details.get("email")
+        except Exception:
+            pass
+        return None
+    logger.warning("web_cloudflare_access_block path=%s reason=%s", path, reason)
+    return JSONResponse(
+        {
+            "detail": "Cloudflare Access authentication required.",
+            "cloudflare_access": True,
+            "reason": reason,
+        },
+        status_code=403,
+    )
 
 
 def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
@@ -182,11 +250,21 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
     @app.middleware("http")
     async def session_middleware(request: Request, call_next):
         start = time.monotonic()
+        request_id = str(request.headers.get("x-request-id") or uuid.uuid4().hex[:16])
+        request.state.request_id = request_id
         deps.get_session(request)
         deps.csrf_token(request)
         _tenant_token = None
         try:
-            _tenant_token = tenant.set_current_tenant_id("local-default")
+            resolved_tenant = "local-default"
+            try:
+                if hasattr(tenant, "resolve_tenant_from_request"):
+                    resolved_tenant = tenant.resolve_tenant_from_request(request)
+                elif hasattr(tenant, "resolve_tenant_from_headers"):
+                    resolved_tenant = tenant.resolve_tenant_from_headers(request.headers)
+            except Exception:
+                resolved_tenant = "local-default"
+            _tenant_token = tenant.set_current_tenant_id(resolved_tenant)
             request.state.tenant_id = tenant.get_current_tenant_id()
         except Exception:
             _tenant_token = None
@@ -206,6 +284,31 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             request.state.current_actor = actor
         except Exception:
             _actor_token = None
+        # Optional Cloudflare Access guard (trusted-edge model; see docs).
+        try:
+            _access_resp = _cloudflare_access_guard(request)
+        except Exception:
+            _access_resp = None
+        if _access_resp is not None:
+            try:
+                _access_resp.headers["x-request-id"] = request_id
+            except Exception:
+                pass
+            try:
+                deps.save_session(_access_resp, deps.get_session(request))
+            except Exception:
+                pass
+            try:
+                if _actor_token is not None and hasattr(services, "reset_current_actor"):
+                    services.reset_current_actor(_actor_token)
+            except Exception:
+                pass
+            if _tenant_token is not None:
+                try:
+                    tenant.reset_current_tenant_id(_tenant_token)
+                except Exception:
+                    pass
+            return _access_resp
         # Enforce CSRF for state-changing requests. Form posts must include a form token
         # (or header fallback); JSON/unsafe API-style requests must include x-csrf-token.
         if request.method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
@@ -230,6 +333,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                         _safe_detail(getattr(e, "detail", "invalid")),
                     )
                     resp = JSONResponse({"detail": e.detail}, status_code=e.status_code)
+                    try:
+                        resp.headers["x-request-id"] = request_id
+                    except Exception:
+                        pass
                     deps.save_session(resp, deps.get_session(request))
                     try:
                         if _actor_token is not None and hasattr(services, "reset_current_actor"):
@@ -255,6 +362,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 request.url.path,
             )
             resp = _demo_guard_response(request, _blocked_action)
+            try:
+                resp.headers["x-request-id"] = request_id
+            except Exception:
+                pass
             try:
                 if _actor_token is not None and hasattr(services, "reset_current_actor"):
                     services.reset_current_actor(_actor_token)
@@ -322,6 +433,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                         )
                 else:
                     resp = JSONResponse({"detail": "Internal Server Error", "error_ref": error_ref}, status_code=500)
+                try:
+                    resp.headers["x-request-id"] = request_id
+                except Exception:
+                    pass
                 deps.save_session(resp, session)
                 return resp
         finally:
@@ -343,14 +458,19 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         if not has_session_cookie:
             deps.save_session(response, deps.get_session(request))
         try:
+            response.headers["x-request-id"] = request_id
+        except Exception:
+            pass
+        try:
             dur_ms = int((time.monotonic() - start) * 1000)
             if request.url.path not in ("/health", "/healthz"):
                 logger.info(
-                    "web_request method=%s path=%s status=%s dur_ms=%s unlocked=%s",
+                    "web_request method=%s path=%s status=%s dur_ms=%s request_id=%s unlocked=%s",
                     request.method,
                     request.url.path,
                     getattr(response, "status_code", 0),
                     dur_ms,
+                    request_id,
                     bool(deps.is_unlocked(request)),
                 )
         except Exception:  # pragma: no cover

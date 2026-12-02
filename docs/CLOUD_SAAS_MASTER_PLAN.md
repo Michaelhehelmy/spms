@@ -1,9 +1,9 @@
 # SPMS Cloud SaaS — Master Implementation Plan
 
-**Status:** Draft (planning artifact)  
+**Status:** Draft planning artifact + in-repo scaffolds underway (see `docs/CLOUD_IMPLEMENTATION_STATUS.md`)  
 **Date:** 2026-12-01  
 **Owner:** SPMS core team  
-**Related:** `README.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`, `docs/SECURITY.md`, `docs/PRODUCTION_ROADMAP.md`
+**Related:** `README.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`, `docs/SECURITY.md`, `docs/PRODUCTION_ROADMAP.md`, `docs/CLOUD_IMPLEMENTATION_STATUS.md`
 
 ## 1) Executive summary
 

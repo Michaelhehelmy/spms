@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app_core import services
@@ -91,6 +91,21 @@ async def support_report_send(request: Request):
         return JSONResponse({"ok": False, "error": "Invalid JSON body."}, status_code=400)
     if not isinstance(body, dict):
         return JSONResponse({"ok": False, "error": "Invalid report payload."}, status_code=400)
+    try:
+        deps.enforce_turnstile(
+            request,
+            {
+                "cf-turnstile-response": (
+                    body.get("cf_turnstile_response")
+                    or body.get("turnstile_token")
+                    or body.get("cf-turnstile-response")
+                    or ""
+                )
+            },
+            action="support_report",
+        )
+    except HTTPException as e:
+        return JSONResponse({"ok": False, "error": str(getattr(e, "detail", "Bot verification failed."))}, status_code=e.status_code)
     report = body.get("report") if isinstance(body.get("report"), dict) else body
     share = bool(body.get("share") or body.get("contribute") or body.get("upload"))
     # global opt-in allows sending; per-request share is explicit consent for this report
@@ -110,6 +125,16 @@ async def support_report_send(request: Request):
         result["record_error"] = str(e)
 
     if share:
+        try:
+            from app_core import entitlements as _entitlements
+            _ent = _entitlements.check_limit("uploads", requested=1)
+            if not _ent.get("allowed", True):
+                result["ok"] = bool(result["recorded"])
+                result["uploaded"] = False
+                result["upload"] = {"ok": False, "error": "upload_limit_reached", "entitlement": _ent}
+                return JSONResponse(result, status_code=403)
+        except Exception:
+            pass
         upload_url = str(services.get_setting("support_report_upload_url", "") or "").strip() or None
         up = upload_support_report(report, upload_url=upload_url)
         result["uploaded"] = bool(up.get("ok"))

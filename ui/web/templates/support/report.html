@@ -70,6 +70,7 @@
           <span><strong>Share this sanitized report to help improve SPMS</strong><br><span class="muted small">Records the issue locally in the app and, when checked, sends the sanitized report to the SPMS landing page report route for maintainer review. No passwords, secrets, tokens, guest/payment records, or raw DB data.</span></span>
         </label>
       </div>
+      {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" style="margin:8px 0"></div>{% endif %}
       <div class="actions" style="gap:8px; flex-wrap:wrap; margin-top:8px;">
         <button type="button" class="primary" id="btn-generate">Generate report</button>
         <button type="button" id="btn-send" disabled>Send report</button>
@@ -333,10 +334,12 @@
     btnSend.disabled = true;
     if(status) status.textContent = share ? 'Recording and sending sanitized report...' : 'Recording sanitized report locally...';
     try {
+      const turnstileEl = document.querySelector('[name="cf-turnstile-response"]');
+      const turnstileToken = turnstileEl ? (turnstileEl.value || '') : '';
       const res = await fetch('/support/report/send', {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': CSRF},
-        body: JSON.stringify({report: lastReport, share: share})
+        body: JSON.stringify({report: lastReport, share: share, cf_turnstile_response: turnstileToken})
       });
       const data = await res.json().catch(()=>({ok:false,error:'Invalid server response'}));
       if(data.ok){

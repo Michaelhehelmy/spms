@@ -10,6 +10,7 @@
   <label>Recovery code<input name="code" required autofocus autocomplete="off"/></label>
   <label>New super password<input type="password" name="new_password" required/></label>
   <label>Confirm new password<input type="password" name="confirm_password" required/></label>
+  {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>{% endif %}
   <button type="submit" class="warn">Reset password & unlock</button>
 </form>
 <p style="margin-top:12px"><a href="/unlock?next={{ next }}">Back to password unlock</a></p>

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Dry-run SQLite -> Postgres migration report for SPMS (C1 cloud prep).
+"""Dry-run SQLite -> Postgres migration report for SPMS (P3 cloud prep).
 
 SAFE BY DEFAULT:
 - Reads SQLite schema/counts/checksums and outputs a migration report.
-- Does NOT write to Postgres unless explicitly configured with BOTH
-  --postgres-url and --execute.
+- Dry-run is the default mode. No database writes are performed.
+- `--execute` is an explicit guard: it refuses destructive/real writes unless a
+  reviewed Postgres write path is implemented. Currently execute mode is a
+  safe refusal/no-op with a clear report.
 
 Examples:
   python3 scripts/migrate_sqlite_to_postgres.py
   python3 scripts/migrate_sqlite_to_postgres.py --sqlite /path/to/property_manager.db --json
-  python3 scripts/migrate_sqlite_to_postgres.py --postgres-url postgres://... --execute  # explicit opt-in
+  python3 scripts/migrate_sqlite_to_postgres.py --postgres-url postgres://... --execute  # explicit opt-in, still refused until implemented
 """
 
 from __future__ import annotations
@@ -116,6 +118,119 @@ def _table_checksum(conn: sqlite3.Connection, name: str, columns: list[dict[str,
     return {"algorithm": "sha256", "value": h.hexdigest(), "rows_hashed": rows_hashed}
 
 
+def validate_sqlite_source(path: Path) -> dict[str, Any]:
+    """Validate that the SQLite source exists, is a file, and is readable."""
+    result: dict[str, Any] = {
+        "path": str(path),
+        "exists": path.exists(),
+        "is_file": path.is_file() if path.exists() else False,
+        "readable": False,
+        "error": None,
+    }
+    if not path.exists():
+        result["error"] = f"SQLite DB not found: {path}"
+        return result
+    if not path.is_file():
+        result["error"] = f"SQLite path is not a file: {path}"
+        return result
+    try:
+        with path.open("rb"):
+            pass
+    except Exception as e:
+        result["error"] = f"SQLite DB is not readable: {e}"
+        return result
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
+        result["readable"] = True
+    except Exception as e:
+        result["error"] = f"SQLite DB could not be opened/read: {e}"
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+    return result
+
+
+def collect_tenant_readiness(conn: sqlite3.Connection, tables: list[dict[str, Any]]) -> dict[str, Any]:
+    """Report tenant_id/schema readiness for SQLite->Postgres migration planning."""
+    table_reports = []
+    tables_with_tenant_id = 0
+    tables_missing_tenant_id = 0
+    tables_with_null_tenant_id = 0
+    expected_default = "local-default"
+    for t in tables:
+        name = str(t.get("name"))
+        cols = t.get("columns") or []
+        tenant_col = next((c for c in cols if c.get("name") == "tenant_id"), None)
+        entry: dict[str, Any] = {
+            "table": name,
+            "has_tenant_id": tenant_col is not None,
+            "row_count": int(t.get("row_count") or 0),
+        }
+        if tenant_col is None:
+            tables_missing_tenant_id += 1
+            entry["status"] = "missing_tenant_id"
+            table_reports.append(entry)
+            continue
+
+        tables_with_tenant_id += 1
+        default_val = tenant_col.get("default")
+        # SQLite default may be quoted in schema metadata; normalize lightly.
+        default_norm = str(default_val).strip("'\"") if default_val is not None else None
+        null_count = 0
+        distinct_count = 0
+        top_values: list[dict[str, Any]] = []
+        try:
+            row = conn.execute(
+                f"SELECT COUNT(*) FROM {name} WHERE tenant_id IS NULL"  # nosemgrep - internal name
+            ).fetchone()
+            null_count = int(row[0] if row else 0)
+            row = conn.execute(
+                f"SELECT COUNT(DISTINCT tenant_id) FROM {name}"  # nosemgrep - internal name
+            ).fetchone()
+            distinct_count = int(row[0] if row else 0)
+            rows = conn.execute(
+                f"SELECT tenant_id, COUNT(*) AS c FROM {name} GROUP BY tenant_id ORDER BY c DESC, tenant_id LIMIT 5"  # nosemgrep
+            ).fetchall()
+            for r in rows:
+                top_values.append({"tenant_id": r[0], "count": int(r[1])})
+        except Exception as e:
+            entry["error"] = str(e)
+
+        if null_count > 0:
+            tables_with_null_tenant_id += 1
+        entry.update(
+            {
+                "status": "ready" if null_count == 0 else "has_null_tenant_id",
+                "column": {
+                    "type": tenant_col.get("type"),
+                    "notnull": bool(tenant_col.get("notnull")),
+                    "default": default_val,
+                    "default_normalized": default_norm,
+                    "default_is_local_default": default_norm == expected_default,
+                },
+                "null_tenant_id_rows": null_count,
+                "distinct_tenant_ids": distinct_count,
+                "top_tenant_ids": top_values,
+            }
+        )
+        table_reports.append(entry)
+
+    return {
+        "expected_default_tenant_id": expected_default,
+        "tables_checked": len(table_reports),
+        "tables_with_tenant_id": tables_with_tenant_id,
+        "tables_missing_tenant_id": tables_missing_tenant_id,
+        "tables_with_null_tenant_id": tables_with_null_tenant_id,
+        "ready": tables_with_null_tenant_id == 0,
+        "tables": table_reports,
+    }
+
+
 def collect_report(sqlite_path: Path, *, include_checksums: bool = True) -> dict[str, Any]:
     conn = _connect_sqlite(sqlite_path)
     try:
@@ -144,6 +259,7 @@ def collect_report(sqlite_path: Path, *, include_checksums: bool = True) -> dict
                 entry["checksum"] = _table_checksum(conn, name, cols)
             tables.append(entry)
 
+        tenant_readiness = collect_tenant_readiness(conn, tables)
         report = {
             "ok": True,
             "mode": "dry-run",
@@ -159,7 +275,11 @@ def collect_report(sqlite_path: Path, *, include_checksums: bool = True) -> dict
                 "table_count": len(tables),
                 "total_rows": total_rows,
                 "checksums_included": bool(include_checksums),
+                "tenant_readiness_ready": bool(tenant_readiness.get("ready")),
+                "tables_with_tenant_id": int(tenant_readiness.get("tables_with_tenant_id") or 0),
+                "tables_missing_tenant_id": int(tenant_readiness.get("tables_missing_tenant_id") or 0),
             },
+            "tenant_readiness": tenant_readiness,
             "tables": tables,
             "warnings": [
                 "Dry-run only. No Postgres writes performed.",
@@ -172,22 +292,17 @@ def collect_report(sqlite_path: Path, *, include_checksums: bool = True) -> dict
 
 
 def _execute_postgres(report: dict[str, Any], postgres_url: str) -> dict[str, Any]:
-    """Explicitly opt-in execution path. Not implemented in C1 scaffold."""
-    # Safety: this function is only called when --execute is passed.
-    try:
-        import psycopg  # type: ignore  # noqa: F401
-    except Exception:
-        try:
-            import psycopg2  # type: ignore  # noqa: F401
-        except Exception as e:
-            raise RuntimeError(
-                "Postgres execution requested but no Postgres driver is installed. "
-                "Install 'psycopg' (or 'psycopg2') and re-run with --execute."
-            ) from e
+    """Explicitly guarded execute path.
+
+    SAFETY: destructive/real Postgres writes are NOT implemented. This function
+    always refuses execution and performs no writes.
+    """
+    # Strong guard: never perform writes from this scaffold.
+    _ = (report, postgres_url)
     raise NotImplementedError(
-        "Postgres write execution is intentionally not implemented in C1 scaffold. "
-        "This script currently provides dry-run schema/count/checksum reporting only. "
-        "Use the report to plan a reviewed migration; do not auto-apply."
+        "REFUSED: Postgres write execution is not implemented. "
+        "This script is a dry-run/reporting scaffold only; no destructive writes were performed. "
+        "To proceed, implement a reviewed, tested migration path with explicit confirmations and backups."
     )
 
 
@@ -202,10 +317,39 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     sqlite_path = Path(args.sqlite).expanduser().resolve() if args.sqlite else _default_sqlite_path().resolve()
-    report = collect_report(sqlite_path, include_checksums=not args.no_checksums)
+    validation = validate_sqlite_source(sqlite_path)
 
-    # Hard safety gate: never write unless explicitly requested.
+    if not validation.get("readable"):
+        report = {
+            "ok": False,
+            "mode": "dry-run",
+            "error": validation.get("error") or f"SQLite source is not readable: {sqlite_path}",
+            "source": {
+                "type": "sqlite",
+                "path": str(sqlite_path),
+                "exists": bool(validation.get("exists")),
+                "is_file": bool(validation.get("is_file")),
+                "readable": bool(validation.get("readable")),
+            },
+            "summary": {},
+            "tenant_readiness": {},
+            "tables": [],
+            "warnings": ["Source validation failed; no migration actions performed."],
+            "target": {
+                "type": "postgres",
+                "configured": bool((args.postgres_url or os.environ.get("SPMS_POSTGRES_URL") or "").strip()),
+                "execute_requested": bool(args.execute),
+                "write_performed": False,
+            },
+        }
+    else:
+        report = collect_report(sqlite_path, include_checksums=not args.no_checksums)
+        report["source"]["readable"] = True
+        report["source"]["is_file"] = True
+
+    # Hard safety gate: never write unless explicitly requested and implemented.
     postgres_url = (args.postgres_url or os.environ.get("SPMS_POSTGRES_URL") or "").strip()
+    report.setdefault("target", {})
     report["target"] = {
         "type": "postgres",
         "configured": bool(postgres_url),
@@ -214,22 +358,34 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     if args.execute:
+        report["warnings"] = list(report.get("warnings") or [])
+        report["warnings"].append(
+            "EXECUTE GUARD: --execute requested; this scaffold refuses all destructive Postgres writes."
+        )
         if not postgres_url:
             report["ok"] = False
-            report["error"] = "Refusing to execute: --postgres-url (or SPMS_POSTGRES_URL) is required with --execute."
+            report["error"] = "Refusing to execute: --postgres-url (or SPMS_POSTGRES_URL) is required with --execute. No writes performed."
+            report["mode"] = "execute-blocked"
         else:
             try:
                 exec_result = _execute_postgres(report, postgres_url)
+                # Defensive: even if a future implementation returns, never mark writes without explicit flag.
                 report["execution"] = exec_result
-                report["target"]["write_performed"] = bool(exec_result.get("write_performed"))
-                report["mode"] = "execute"
+                report["target"]["write_performed"] = bool(exec_result.get("write_performed")) if isinstance(exec_result, dict) else False
+                if report["target"]["write_performed"]:
+                    report["ok"] = False
+                    report["mode"] = "execute-blocked"
+                    report["error"] = "Refusing to trust execution result: write_performed reported but execute path is not approved."
+                else:
+                    report["mode"] = "execute"
             except Exception as e:
                 report["ok"] = False
                 report["error"] = str(e)
                 report["mode"] = "execute-blocked"
+                report["target"]["write_performed"] = False
     else:
         if postgres_url:
-            report["warnings"].append("Postgres URL provided but --execute not set; no writes performed.")
+            report.setdefault("warnings", []).append("Postgres URL provided but --execute not set; no writes performed.")
 
     if args.out:
         out_path = Path(args.out).expanduser().resolve()
@@ -240,15 +396,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(report, indent=2, default=str))
     else:
-        src = report["source"]
-        summ = report["summary"]
-        tgt = report["target"]
+        src = report.get("source") or {}
+        summ = report.get("summary") or {}
+        tgt = report.get("target") or {}
+        tr = report.get("tenant_readiness") or {}
         print(f"SQLite->Postgres migration report: {'OK' if report.get('ok') else 'FAILED'}")
         print(f"  mode: {report.get('mode')}")
         print(f"  sqlite: {src.get('path')}")
+        print(f"  readable: {src.get('readable')}")
         print(f"  schema_version: {src.get('schema_version')}")
         print(f"  tables: {summ.get('table_count')}  rows: {summ.get('total_rows')}")
         print(f"  checksums: {'included' if summ.get('checksums_included') else 'skipped'}")
+        print(
+            "  tenant_readiness: "
+            f"ready={tr.get('ready')} with_tenant_id={tr.get('tables_with_tenant_id')} "
+            f"missing={tr.get('tables_missing_tenant_id')} null_rows_tables={tr.get('tables_with_null_tenant_id')}"
+        )
         print(f"  postgres_configured: {tgt.get('configured')}  execute_requested: {tgt.get('execute_requested')}  write_performed: {tgt.get('write_performed')}")
         if report.get("output_file"):
             print(f"  output_file: {report['output_file']}")

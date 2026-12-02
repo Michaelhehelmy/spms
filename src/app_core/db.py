@@ -17,7 +17,7 @@ from . import paths
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 28
 
 _conn = None
 _lock = threading.RLock()
@@ -978,6 +978,28 @@ CREATE TABLE saas_billing_events (
 );
 CREATE INDEX idx_saas_billing_events_type ON saas_billing_events(event_type, received_at);
 
+CREATE TABLE saas_jobs (
+    id TEXT PRIMARY KEY,
+    job_type TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    tenant_id TEXT NOT NULL DEFAULT 'local-default',
+    idempotency_key TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    last_error TEXT NOT NULL DEFAULT '',
+    result_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    started_at TEXT,
+    finished_at TEXT
+);
+CREATE INDEX idx_saas_jobs_status_created ON saas_jobs(status, created_at);
+CREATE INDEX idx_saas_jobs_tenant_status ON saas_jobs(tenant_id, status, created_at);
+CREATE UNIQUE INDEX idx_saas_jobs_idempotency_uq
+    ON saas_jobs(tenant_id, idempotency_key)
+    WHERE idempotency_key <> '';
+
 """
 
 
@@ -1836,6 +1858,50 @@ def _migrate_to_26(conn):
         pass
 
 
+def _migrate_to_27(conn):
+    # Additive tenant/audit scaffold: tenant_id on audit_log for tenant-scoped auditing.
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(audit_log)").fetchall()}
+    except Exception:
+        cols = set()
+    if "tenant_id" not in cols:
+        try:
+            conn.execute("ALTER TABLE audit_log ADD COLUMN tenant_id TEXT DEFAULT 'local-default'")
+        except Exception:
+            pass
+    try:
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_log_tenant_id ON audit_log(tenant_id)")
+    except Exception:
+        pass
+
+
+def _migrate_to_28(conn):
+    # P1/P3/P5: SaaS job queue scaffold (additive, no behavior change)
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS saas_jobs (
+        id TEXT PRIMARY KEY,
+        job_type TEXT NOT NULL DEFAULT '',
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        tenant_id TEXT NOT NULL DEFAULT 'local-default',
+        idempotency_key TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 3,
+        last_error TEXT NOT NULL DEFAULT '',
+        result_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        started_at TEXT,
+        finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_saas_jobs_status_created ON saas_jobs(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_saas_jobs_tenant_status ON saas_jobs(tenant_id, status, created_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_saas_jobs_idempotency_uq
+        ON saas_jobs(tenant_id, idempotency_key)
+        WHERE idempotency_key <> '';
+    """)
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -1865,6 +1931,8 @@ def migrate():
                     _migrate_to_24(conn)
                     _migrate_to_25(conn)
                     _migrate_to_26(conn)
+                    _migrate_to_27(conn)
+                    _migrate_to_28(conn)
                 except Exception:
                     pass
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - SCHEMA_VERSION is internal int constant
@@ -1924,6 +1992,10 @@ def migrate():
                     _migrate_to_25(conn)
                 if version < 26:
                     _migrate_to_26(conn)
+                if version < 27:
+                    _migrate_to_27(conn)
+                if version < 28:
+                    _migrate_to_28(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - SCHEMA_VERSION is internal int constant
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)

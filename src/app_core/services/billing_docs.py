@@ -66,7 +66,13 @@ def _write_confined_invoice_file(filename: str, text):
                 _os.close(dir_fd)
             except Exception:
                 pass
-    return str((base / safe_name).resolve())
+    out_path = str((base / safe_name).resolve())
+    try:
+        from app_core import storage as _storage
+        _storage.mirror_local_file_to_storage(out_path)
+    except Exception:
+        pass
+    return out_path
 
 
 def build_invoice_text(

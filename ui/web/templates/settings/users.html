@@ -11,6 +11,7 @@
     <p class="muted">No local user session active. System continues using existing unlock/manager context. You can optionally log in as a configured user to attribute actions.</p>
     <form method="post" action="/settings/users/login" style="max-width:520px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
       <div class="row"><label>Username<input name="username" required/></label><label>Password<input type="password" name="user_password" required/></label></div>
+      {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" style="margin:8px 0"></div>{% endif %}
       <button class="ok" type="submit">Login as user</button>
     </form>
   {% endif %}

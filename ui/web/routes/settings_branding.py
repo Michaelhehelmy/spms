@@ -39,6 +39,10 @@ async def unlock_post(request: Request):
     except Exception as e:
         logger.warning("web_auth_route_event event=unlock_rate_limited")
         return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), str(getattr(e, "detail", e)), "error")
+    try:
+        deps.enforce_turnstile(request, form, action="unlock")
+    except Exception as e:
+        return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), str(getattr(e, "detail", e)), "error")
 
     if not services.has_super_password():
         password = (form.get("password", "") or "")
@@ -74,6 +78,7 @@ async def unlock_recovery_post(request: Request):
     nxt = safe_local_path(form.get("next"), "/")
     try:
         deps.enforce_auth_rate_limit(request, "recovery", limit=5, window_sec=900)
+        deps.enforce_turnstile(request, form, action="recovery")
         services.use_recovery_code(form.get("code", ""), form.get("new_password", ""), form.get("confirm_password", ""))
         deps.clear_auth_failures(request, "recovery")
         # Use new password to establish per-browser unlock (also best-effort backend compat).
@@ -395,6 +400,17 @@ async def training_share_consent(request: Request):
 async def training_share_upload_now(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
+        from app_core import entitlements as _entitlements
+        _ent = _entitlements.check_limit("uploads", requested=1)
+        if not _ent.get("allowed", True):
+            deps.add_flash(
+                request,
+                f"Upload limit reached for current plan ({_ent.get('current')}/{_ent.get('limit')}).",
+                "error",
+            )
+            r = deps.redirect("/settings?tab=general")
+            deps.save_session(r, deps.get_session(request))
+            return r
         from app_core.assistant import training_data_share as tds
         res = tds.upload_training_package()
         if res.get("ok"):
@@ -567,6 +583,7 @@ async def rate_rule_edit(request: Request, rule_id: int):
 async def settings_users_login(request: Request):
     form = await deps.require_csrf_form(request)
     try:
+        deps.enforce_turnstile(request, form, action="login")
         user = services.verify_user_password(form.get("username", ""), form.get("user_password", ""))
         if not user:
             deps.add_flash(request, "Invalid user credentials or inactive user.", "error")
@@ -708,6 +725,12 @@ async def seed_import(request: Request):
     form = await deps.get_form(request)
     upload = form.get("seed_file")
     try:
+        from app_core import entitlements as _entitlements
+        _ent = _entitlements.check_limit("uploads", requested=1)
+        if not _ent.get("allowed", True):
+            raise ValueError(
+                f"Upload limit reached for current plan ({_ent.get('current')}/{_ent.get('limit')})."
+            )
         if upload is None or not getattr(upload, "filename", ""):
             raise ValueError("Select a seed config file to upload (.json or .csv).")
         fname = Path(str(getattr(upload, "filename", "seed.json"))).name

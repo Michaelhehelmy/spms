@@ -22,6 +22,9 @@ PLAN_DEFINITIONS: dict[str, dict[str, Any]] = {
             "pos_items": None,
             "reservations": None,
             "inventory_items": None,
+            "assistant_requests": None,
+            "storage_mb": None,
+            "uploads": None,
         },
         "unlimited": True,
     },
@@ -35,6 +38,9 @@ PLAN_DEFINITIONS: dict[str, dict[str, Any]] = {
             "pos_items": 50,
             "reservations": 200,
             "inventory_items": 100,
+            "assistant_requests": 200,
+            "storage_mb": 512,
+            "uploads": 50,
         },
         "unlimited": False,
     },
@@ -48,6 +54,9 @@ PLAN_DEFINITIONS: dict[str, dict[str, Any]] = {
             "pos_items": 200,
             "reservations": 1000,
             "inventory_items": 500,
+            "assistant_requests": 2000,
+            "storage_mb": 2048,
+            "uploads": 500,
         },
         "unlimited": False,
     },
@@ -61,6 +70,9 @@ PLAN_DEFINITIONS: dict[str, dict[str, Any]] = {
             "pos_items": 2000,
             "reservations": 10000,
             "inventory_items": 5000,
+            "assistant_requests": 20000,
+            "storage_mb": 10240,
+            "uploads": 5000,
         },
         "unlimited": False,
     },
@@ -74,6 +86,9 @@ PLAN_DEFINITIONS: dict[str, dict[str, Any]] = {
             "pos_items": None,
             "reservations": None,
             "inventory_items": None,
+            "assistant_requests": None,
+            "storage_mb": None,
+            "uploads": None,
         },
         "unlimited": True,
     },
@@ -144,6 +159,16 @@ def usage_snapshot(tenant_id: str | None = None) -> dict[str, Any]:
     }
     for resource, sql in queries.items():
         counts[resource] = _safe_count(sql)
+
+    # Assistant request usage from usage counters (best-effort, additive).
+    try:
+        counts["assistant_requests"] = _safe_count(
+            "SELECT COALESCE(SUM(count_value),0) FROM saas_usage_counters WHERE resource='assistant_requests'"
+        )
+    except Exception:
+        counts["assistant_requests"] = None
+    # Storage usage is not cheaply computed here; leave unknown (permissive in local scaffold).
+    counts.setdefault("storage_mb", None)
 
     # If users table is missing/unavailable, provide guests as proxy context.
     if counts.get("users") is None and counts.get("guests") is not None:

@@ -16,6 +16,14 @@ from fastapi.responses import RedirectResponse
 from itsdangerous import BadSignature, URLSafeSerializer
 
 from app_core import paths, services
+try:
+    from app_core import mode as _app_mode
+except Exception:  # pragma: no cover
+    _app_mode = None
+try:
+    from app_core import cloudflare as _cloudflare
+except Exception:  # pragma: no cover
+    _cloudflare = None
 
 SESSION_COOKIE = "pm_session"
 logger = logging.getLogger(__name__)
@@ -74,20 +82,28 @@ def _env_int(name: str, default: int, *, min_v: int = 1, max_v: int = 100000) ->
 def rate_limit_config(scope: str = "unlock") -> tuple[int, int]:
     """(limit, window_sec) configurable via env for in-process best-effort throttling."""
     s = (scope or "unlock").lower()
+    demo_mode = False
+    try:
+        demo_mode = bool(_app_mode and _app_mode.is_demo())
+    except Exception:
+        demo_mode = False
     if s == "recovery":
-        return (
-            _env_int("PM_WEB_RECOVERY_RATE_LIMIT", 5, min_v=1, max_v=1000),
-            _env_int("PM_WEB_RECOVERY_RATE_WINDOW_SEC", 900, min_v=10, max_v=86400),
-        )
+        lim = _env_int("PM_WEB_RECOVERY_RATE_LIMIT", 5, min_v=1, max_v=1000)
+        win = _env_int("PM_WEB_RECOVERY_RATE_WINDOW_SEC", 900, min_v=10, max_v=86400)
+        if demo_mode:
+            lim = min(lim, 3)
+        return (lim, win)
     if s == "sensitive":
-        return (
-            _env_int("PM_WEB_SENSITIVE_RATE_LIMIT", 20, min_v=1, max_v=5000),
-            _env_int("PM_WEB_SENSITIVE_RATE_WINDOW_SEC", 300, min_v=10, max_v=86400),
-        )
-    return (
-        _env_int("PM_WEB_UNLOCK_RATE_LIMIT", 8, min_v=1, max_v=1000),
-        _env_int("PM_WEB_UNLOCK_RATE_WINDOW_SEC", 300, min_v=10, max_v=86400),
-    )
+        lim = _env_int("PM_WEB_SENSITIVE_RATE_LIMIT", 20, min_v=1, max_v=5000)
+        win = _env_int("PM_WEB_SENSITIVE_RATE_WINDOW_SEC", 300, min_v=10, max_v=86400)
+        if demo_mode:
+            lim = min(lim, 10)
+        return (lim, win)
+    lim = _env_int("PM_WEB_UNLOCK_RATE_LIMIT", 8, min_v=1, max_v=1000)
+    win = _env_int("PM_WEB_UNLOCK_RATE_WINDOW_SEC", 300, min_v=10, max_v=86400)
+    if demo_mode:
+        lim = min(lim, 5)
+    return (lim, win)
 
 
 _WEB_UNLOCK_LAST = "web_unlock_last"
@@ -386,9 +402,16 @@ def require_permission(request: Request, permission: str) -> None:
 def _session_timeout_minutes() -> int:
     try:
         timeout = int(services.get_setting("session_timeout_min", "5"))
-        return max(1, timeout)
+        timeout = max(1, timeout)
     except Exception:  # pragma: no cover
-        return 5
+        timeout = 5
+    try:
+        if _app_mode and _app_mode.is_demo():
+            # Demo sessions should be short-lived.
+            timeout = min(timeout, 30)
+    except Exception:
+        pass
+    return timeout
 
 
 def touch_web_unlock(request: Request) -> None:
@@ -424,12 +447,18 @@ def is_unlocked(request: Request) -> bool:
 
 
 def _client_ip(request: Request) -> str:
+    peer = "unknown"
     try:
         if request.client and request.client.host:
-            return str(request.client.host)
+            peer = str(request.client.host)
+    except Exception:  # pragma: no cover
+        peer = "unknown"
+    try:
+        if _cloudflare is not None:
+            return str(_cloudflare.resolve_client_ip(peer, request.headers))
     except Exception:  # pragma: no cover
         pass
-    return "unknown"
+    return peer
 
 
 def _prune_attempts(bucket: dict[str, list[float]], key: str, window_sec: int) -> list[float]:
@@ -488,6 +517,45 @@ def clear_auth_failures(request: Request, scope: str = "unlock") -> None:
     key = f"{scope}:{_client_ip(request)}"
     bucket = _LOGIN_ATTEMPTS if scope in ("unlock", "recovery") else _SENSITIVE_ATTEMPTS
     clear_attempts(bucket, key)
+
+
+def turnstile_enabled() -> bool:
+    try:
+        return bool(_cloudflare and _cloudflare.turnstile_enabled())
+    except Exception:
+        return False
+
+
+def turnstile_site_key() -> str:
+    try:
+        return str(_cloudflare.turnstile_site_key()) if _cloudflare else ""
+    except Exception:
+        return ""
+
+
+def enforce_turnstile(request: Request, form: Any = None, *, action: str = "auth") -> None:
+    """Verify Cloudflare Turnstile token when configured.
+
+    No-op when Turnstile is not configured. Raises HTTPException(400) on failure.
+    """
+    if not turnstile_enabled():
+        return
+    token = ""
+    try:
+        if form is not None:
+            if isinstance(form, dict):
+                token = str(form.get("cf-turnstile-response", "") or "")
+            else:
+                token = str(form.get("cf-turnstile-response", "") or "")
+    except Exception:
+        token = ""
+    if not token:
+        token = str(request.headers.get("CF-Turnstile-Response", "") or "").strip()
+    ok, reason, _raw = _cloudflare.verify_turnstile_token(token, remote_ip=_client_ip(request))
+    if ok:
+        return
+    logger.warning("web_turnstile_failed action=%s reason=%s path=%s", action, reason, getattr(getattr(request, "url", None), "path", ""))
+    raise HTTPException(status_code=400, detail="Bot verification failed. Please try again.")
 
 
 def has_privileged_access(request: Request) -> bool:

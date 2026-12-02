@@ -153,7 +153,7 @@ def test_get_storage_selects_r2_stub_and_requires_config(monkeypatch):
     for k in (storage.R2_BUCKET_ENV, storage.R2_ENDPOINT_ENV, storage.R2_ACCESS_KEY_ENV, storage.R2_SECRET_KEY_ENV):
         assert k in msg
 
-    # With config present, stub can be instantiated but operations are scaffolded.
+    # With config present, backend instantiates; operations require optional boto3.
     monkeypatch.setenv(storage.R2_BUCKET_ENV, "bucket")
     monkeypatch.setenv(storage.R2_ENDPOINT_ENV, "https://example.r2.cloudflarestorage.com")
     monkeypatch.setenv(storage.R2_ACCESS_KEY_ENV, "ak")
@@ -163,7 +163,8 @@ def test_get_storage_selects_r2_stub_and_requires_config(monkeypatch):
     assert isinstance(st, R2StorageBackend)
     with pytest.raises(RuntimeError) as ei2:
         st.put_bytes("x.txt", b"x")
-    assert "C1 scaffold stub" in str(ei2.value)
+    msg2 = str(ei2.value)
+    assert ("boto3" in msg2.lower()) or ("optional dependency" in msg2.lower()) or ("scaffold" in msg2.lower())
     reset_storage_for_tests()
     monkeypatch.delenv(storage.STORAGE_BACKEND_ENV, raising=False)
 
@@ -278,3 +279,13 @@ def test_demo_guard_blocks_dangerous_actions(monkeypatch):
     monkeypatch.setenv("SPMS_MODE", "local")
     allowed3, _ = demo.demo_guard("update_apply")
     assert allowed3 is True
+
+def test_stripe_adapter_env_config_and_signature_fallback(monkeypatch):
+    monkeypatch.setenv(billing.STRIPE_WEBHOOK_SECRET_ENV, "whsec_test")
+    adapter = billing.StripeBillingAdapter(api_key="sk_test_dummy", webhook_secret="whsec_test")
+    payload = '{"id":"evt_1","type":"invoice.paid"}'
+    # Fallback HMAC path should work without stripe package
+    import hashlib, hmac
+    sig = hmac.new(b"whsec_test", payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    assert adapter.verify_webhook_signature(payload, sig) is True
+    assert adapter.verify_webhook_signature(payload, "bad") is False

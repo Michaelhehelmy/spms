@@ -407,6 +407,11 @@ def record_support_report(report: dict[str, Any]) -> Path:
     path = SUPPORT_REPORTS_DIR / f"report-{safe}-{os.urandom(3).hex()}.json"
     payload = sanitize_for_report(report)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        from app_core import storage as _storage
+        _storage.mirror_local_file_to_storage(path)
+    except Exception:
+        pass
     return path
 
 

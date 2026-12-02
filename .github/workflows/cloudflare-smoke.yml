@@ -1,0 +1,47 @@
+name: Cloudflare smoke check
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "Base URL to check (e.g. https://spms.example.com)"
+        required: true
+        type: string
+  schedule:
+    - cron: "17 */6 * * *" # every 6 hours; requires SMOKE_BASE_URL secret/var
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve smoke URL
+        id: cfg
+        env:
+          INPUT_URL: ${{ inputs.base_url || '' }}
+          VAR_URL: ${{ vars.SMOKE_BASE_URL || '' }}
+          SECRET_URL: ${{ secrets.SMOKE_BASE_URL || '' }}
+        run: |
+          set -euo pipefail
+          url="${INPUT_URL:-}"
+          if [ -z "$url" ]; then url="${VAR_URL:-}"; fi
+          if [ -z "$url" ]; then url="${SECRET_URL:-}"; fi
+          if [ -z "$url" ]; then
+            echo "No smoke base URL configured. Set workflow input, vars.SMOKE_BASE_URL, or secrets.SMOKE_BASE_URL." >&2
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Run smoke check
+        run: |
+          python3 scripts/cloudflare_smoke_check.py --base-url "${{ steps.cfg.outputs.url }}" --expect-cloudflare

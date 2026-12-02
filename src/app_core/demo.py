@@ -19,6 +19,8 @@ DEMO_BLOCKED_ACTIONS: set[str] = {
     "restore_backup",
     "factory_reset",
     "secret_rotation",
+    "export_data",
+    "destructive_action",
 }
 
 

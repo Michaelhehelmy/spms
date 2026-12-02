@@ -614,11 +614,23 @@ def _audit(action, target_type="", target_id="", details="", actor="manager", ac
             actor = ctx.get("actor") or actor or "manager"
             actor_user_id = ctx.get("actor_user_id") if ctx.get("actor_user_id") is not None else actor_user_id
             actor_role = ctx.get("actor_role") or actor_role or ""
+        tenant_id = "local-default"
+        try:
+            from app_core.tenant import get_current_tenant_id
+            tenant_id = get_current_tenant_id() or "local-default"
+        except Exception:
+            pass
         with db.transaction() as conn:
-            conn.execute(
-                "INSERT INTO audit_log (action, target_type, target_id, details, actor, actor_user_id, actor_role) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (action, target_type, str(target_id), details, actor or "manager", actor_user_id, actor_role or ""),
-            )
+            try:
+                conn.execute(
+                    "INSERT INTO audit_log (action, target_type, target_id, details, actor, actor_user_id, actor_role, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (action, target_type, str(target_id), details, actor or "manager", actor_user_id, actor_role or "", tenant_id),
+                )
+            except Exception:
+                conn.execute(
+                    "INSERT INTO audit_log (action, target_type, target_id, details, actor, actor_user_id, actor_role) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (action, target_type, str(target_id), details, actor or "manager", actor_user_id, actor_role or ""),
+                )
     except Exception:
         # fallback for legacy schema/edge cases
         try:
@@ -1567,20 +1579,41 @@ def get_guest_portfolio(guest_id):
     }
 
 
+def _current_tenant_id_safe() -> str:
+    try:
+        from app_core.tenant import get_current_tenant_id
+        return get_current_tenant_id() or "local-default"
+    except Exception:
+        return "local-default"
+
+
 def get_all_rooms():
-    return (
-        db.connect()
-        .execute("SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms ORDER BY room_number")
-        .fetchall()
-    )
+    tid = _current_tenant_id_safe()
+    conn = db.connect()
+    try:
+        return conn.execute(
+            "SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms WHERE tenant_id=? ORDER BY room_number",
+            (tid,),
+        ).fetchall()
+    except Exception:
+        return conn.execute(
+            "SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms ORDER BY room_number"
+        ).fetchall()
 
 
 def get_room(room_id):
-    row = (
-        db.connect()
-        .execute("SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms WHERE id=?", (room_id,))
-        .fetchone()
-    )
+    tid = _current_tenant_id_safe()
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms WHERE id=? AND tenant_id=?",
+            (room_id, tid),
+        ).fetchone()
+    except Exception:
+        row = conn.execute(
+            "SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms WHERE id=?",
+            (room_id,),
+        ).fetchone()
     if not row:
         return None
     return {
@@ -4898,30 +4931,61 @@ def add_inventory_item(
         shelf_life_days = int(shelf_life_days) if shelf_life_days not in (None, "", "None") else None
     except Exception:
         shelf_life_days = None
+    tenant_id = "local-default"
+    try:
+        from app_core.tenant import get_current_tenant_id
+        tenant_id = get_current_tenant_id() or "local-default"
+    except Exception:
+        pass
     with db.transaction() as conn:
         cur = conn.cursor()
-        cur.execute(
-            """INSERT INTO inventory
-            (item_name, category, unit, stock_qty, unit_cost, selling_price,
-             low_stock_threshold, overstock_threshold, sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                name.strip(),
-                category.strip(),
-                unit.strip(),
-                float(stock),
-                float(unit_cost),
-                float(selling_price),
-                float(low),
-                float(over),
-                sku,
-                barcode,
-                (barcode_type or "code128"),
-                track_batches,
-                shelf_life_days,
-                (default_supplier or "").strip(),
-            ),
-        )
+        try:
+            cur.execute(
+                """INSERT INTO inventory
+                (item_name, category, unit, stock_qty, unit_cost, selling_price,
+                 low_stock_threshold, overstock_threshold, sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier, tenant_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    name.strip(),
+                    category.strip(),
+                    unit.strip(),
+                    float(stock),
+                    float(unit_cost),
+                    float(selling_price),
+                    float(low),
+                    float(over),
+                    sku,
+                    barcode,
+                    (barcode_type or "code128"),
+                    track_batches,
+                    shelf_life_days,
+                    (default_supplier or "").strip(),
+                    tenant_id,
+                ),
+            )
+        except Exception:
+            cur.execute(
+                """INSERT INTO inventory
+                (item_name, category, unit, stock_qty, unit_cost, selling_price,
+                 low_stock_threshold, overstock_threshold, sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    name.strip(),
+                    category.strip(),
+                    unit.strip(),
+                    float(stock),
+                    float(unit_cost),
+                    float(selling_price),
+                    float(low),
+                    float(over),
+                    sku,
+                    barcode,
+                    (barcode_type or "code128"),
+                    track_batches,
+                    shelf_life_days,
+                    (default_supplier or "").strip(),
+                ),
+            )
         item_id = cur.lastrowid
         # if initial stock provided, create an opening batch for traceability (idempotent guard)
         try:
@@ -7326,6 +7390,11 @@ def backup_now():
     with dst:
         src.backup(dst)
     dst.close()
+    try:
+        from app_core import storage as _storage
+        _storage.mirror_local_file_to_storage(dst_path)
+    except Exception:
+        pass
     _audit("backup", "db", "", str(dst_path))
     return str(dst_path)
 
@@ -7987,6 +8056,17 @@ def export_analytics_preset(preset, start, end, formats=None):
                     csv_paths.append(cp)
         if csv_paths:
             outputs["csv"] = csv_paths
+    # Best-effort mirror to configured storage backend (e.g. R2 in cloud mode)
+    try:
+        from app_core import storage as _storage
+        for _k, _v in (outputs or {}).items():
+            if isinstance(_v, list):
+                for _p in _v:
+                    _storage.mirror_local_file_to_storage(_p)
+            elif isinstance(_v, str):
+                _storage.mirror_local_file_to_storage(_v)
+    except Exception:
+        pass
     _audit("analytics_export", "report", "", f"{preset} {start}->{end} {','.join(outputs.keys())}")
     return {"metadata": metadata, "outputs": outputs, "datasets": list(datasets.keys())}
 
@@ -8379,6 +8459,11 @@ def export_seed_config():
     if EXPORT_DIR.resolve() not in path.parents:
         raise ValueError("Refusing to write seed config outside export directory.")
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    try:
+        from app_core import storage as _storage
+        _storage.mirror_local_file_to_storage(path)
+    except Exception:
+        pass
     _audit("seed_config_export", "db", "", str(path))
     return str(path)
 
@@ -8901,12 +8986,24 @@ def add_room(room_number, room_type, base_price, housekeeping_status="Clean"):
                 f"Room limit reached (plan={_ent.get('plan')}, current={_ent.get('current')}, limit={_ent.get('limit')})."
             )
     status = str(housekeeping_status or "Clean").strip() or "Clean"
+    tenant_id = "local-default"
+    try:
+        from app_core.tenant import get_current_tenant_id
+        tenant_id = get_current_tenant_id() or "local-default"
+    except Exception:
+        pass
     try:
         with db.transaction() as conn:
-            cur = conn.execute(
-                "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
-                (rn, rt, price, status),
-            )
+            try:
+                cur = conn.execute(
+                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id) VALUES (?, ?, ?, ?, ?)",
+                    (rn, rt, price, status, tenant_id),
+                )
+            except Exception:
+                cur = conn.execute(
+                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
+                    (rn, rt, price, status),
+                )
             rid = cur.lastrowid
     except sqlite3.IntegrityError:
         raise ValueError(f"Room number already exists: {rn}")
@@ -9360,13 +9457,26 @@ def create_user(username, display_name="", role="staff", password="", active=Tru
     role = (role or "staff").strip() or "staff"
     salt = secrets.token_hex(16)
     pw_hash = _scrypt_hash(password, salt) if password else ""
+    tenant_id = "local-default"
+    try:
+        from app_core.tenant import get_current_tenant_id
+        tenant_id = get_current_tenant_id() or "local-default"
+    except Exception:
+        pass
     with db.transaction() as conn:
         try:
-            cur = conn.execute(
-                """INSERT INTO users (username, display_name, role, active, password_salt, password_hash)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (username, display_name, role, 1 if active else 0, salt, pw_hash),
-            )
+            try:
+                cur = conn.execute(
+                    """INSERT INTO users (username, display_name, role, active, password_salt, password_hash, tenant_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (username, display_name, role, 1 if active else 0, salt, pw_hash, tenant_id),
+                )
+            except Exception:
+                cur = conn.execute(
+                    """INSERT INTO users (username, display_name, role, active, password_salt, password_hash)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (username, display_name, role, 1 if active else 0, salt, pw_hash),
+                )
             uid = cur.lastrowid
         except Exception as e:
             if "UNIQUE" in str(e).upper():

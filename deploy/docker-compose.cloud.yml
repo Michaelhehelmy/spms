@@ -1,0 +1,53 @@
+# Additive cloud/demo deployment scaffold. Local self-hosted flow unchanged.
+# SQLite-safe default: workers=1 and single app container.
+services:
+  spms-app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file:
+      - ../.env.cloud.example
+    environment:
+      SPMS_MODE: ${SPMS_MODE:-local}
+      PM_DATA_DIR: /app/data
+      PM_WEB_SECRET_KEY: ${PM_WEB_SECRET_KEY:-change-me-in-production}
+      PM_WEB_COOKIE_SECURE: ${PM_WEB_COOKIE_SECURE:-1}
+      SPMS_STORAGE_BACKEND: ${SPMS_STORAGE_BACKEND:-local}
+      SPMS_BILLING_ADAPTER: ${SPMS_BILLING_ADAPTER:-mock}
+      # Cloudflare edge (optional)
+      SPMS_TRUST_PROXY_HEADERS: ${SPMS_TRUST_PROXY_HEADERS:-0}
+      SPMS_TRUSTED_PROXY_CIDRS: ${SPMS_TRUSTED_PROXY_CIDRS:-}
+      SPMS_TURNSTILE_SITE_KEY: ${SPMS_TURNSTILE_SITE_KEY:-}
+      SPMS_TURNSTILE_SECRET_KEY: ${SPMS_TURNSTILE_SECRET_KEY:-}
+      SPMS_TURNSTILE_VERIFY_URL: ${SPMS_TURNSTILE_VERIFY_URL:-https://challenges.cloudflare.com/turnstile/v0/siteverify}
+      SPMS_TURNSTILE_TIMEOUT_SEC: ${SPMS_TURNSTILE_TIMEOUT_SEC:-5}
+      SPMS_CF_ACCESS_ENABLED: ${SPMS_CF_ACCESS_ENABLED:-0}
+      SPMS_CF_ACCESS_JWT_VERIFY: ${SPMS_CF_ACCESS_JWT_VERIFY:-0}
+      SPMS_CF_ACCESS_TEAM_DOMAIN: ${SPMS_CF_ACCESS_TEAM_DOMAIN:-}
+      SPMS_CF_ACCESS_AUD: ${SPMS_CF_ACCESS_AUD:-}
+      SPMS_CF_ACCESS_JWKS_URL: ${SPMS_CF_ACCESS_JWKS_URL:-}
+    volumes:
+      - spms_data:/app/data
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  # Optional reverse proxy for TLS/domain. Configure domain before enabling.
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["edge"]
+    depends_on:
+      - spms-app
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  spms_data:
+  caddy_data:
+  caddy_config:
