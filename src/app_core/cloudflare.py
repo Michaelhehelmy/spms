@@ -99,16 +99,18 @@ def _http_request(
     body: bytes | None = None,
     headers: dict[str, str] | None = None,
     timeout: int = 5,
+    allow_http_localhost: bool = False,
 ) -> tuple[int, str]:
     """Safe stdlib HTTP request.
 
-    Caller must pre-validate `url` with `_validated_http_url` (http(s) only, no
-    credentials, no file/ftp scheme). On Python 3.12 urllib blocks `file://`
-    redirects; `_validated_http_url` blocks file scheme input. `urlopen` is
-    invoked via getattr so callers can substitute a safe test double; no
-    no suppression, no shell, no scheme rewriting.
+    `url` is re-validated with `_validated_http_url` (http(s) only, no
+    credentials, no file/ftp scheme; http only localhost when allowed). On
+    Python 3.12 urllib blocks `file://` redirects. `urlopen` is invoked via
+    getattr so callers can substitute a safe test double; no suppression, no
+    shell, no scheme rewriting.
     """
-    req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+    safe_url = _validated_http_url(url, allow_http_localhost=allow_http_localhost)
+    req = urllib.request.Request(safe_url, data=body, headers=headers or {}, method=method)
     urlopen = getattr(urllib.request, "urlopen")
     with urlopen(req, timeout=timeout) as resp:
         data = resp.read().decode("utf-8", errors="replace")
@@ -279,6 +281,7 @@ def verify_turnstile_token(token: str | None, remote_ip: str | None = None) -> t
             body=data,
             headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
             timeout=turnstile_timeout_sec(),
+            allow_http_localhost=True,
         )
     except Exception as e:
         return False, "verify_request_failed", {"error": "verify_request_failed", "detail": str(e)}
