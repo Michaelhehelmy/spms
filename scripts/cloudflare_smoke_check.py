@@ -11,13 +11,29 @@ import argparse
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
+def _validated_http_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(str(url or "").strip())
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("unsupported URL scheme")
+    if not parsed.netloc or parsed.hostname is None:
+        raise ValueError("URL must include a host")
+    if parsed.username or parsed.password:
+        raise ValueError("URL credentials are not allowed")
+    return parsed.geturl()
+
+
 def fetch_json(url: str, timeout: int = 10) -> tuple[int, dict | None, str]:
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "spms-smoke-check/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        safe_url = _validated_http_url(url)
+    except ValueError as e:
+        return 0, None, str(e)
+    req = urllib.request.Request(safe_url, headers={"Accept": "application/json", "User-Agent": "spms-smoke-check/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosemgrep - http(s) scheme/netloc validated above
             body = resp.read().decode("utf-8", errors="replace")
             status = getattr(resp, "status", 200)
     except urllib.error.HTTPError as e:

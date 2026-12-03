@@ -1833,6 +1833,14 @@ def _migrate_to_25(conn):
     """)
 
 
+def _quote_sqlite_ident(identifier: str) -> str:
+    """Quote a SQLite identifier safely (identifiers cannot be bound as parameters)."""
+    name = str(identifier)
+    if not name or "\x00" in name:
+        raise ValueError("invalid empty/NUL SQLite identifier")
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _migrate_to_26(conn):
     # Additive multi-tenant scaffold: nullable tenant_id on key tables.
     tables = [
@@ -1841,12 +1849,15 @@ def _migrate_to_26(conn):
     ]
     for table in tables:
         try:
-            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            quoted_table = _quote_sqlite_ident(table)
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({quoted_table})").fetchall()}  # nosemgrep - quoted identifier
         except Exception:
             continue
         if "tenant_id" not in cols:
             try:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN tenant_id TEXT DEFAULT 'local-default'")
+                conn.execute(
+                    f"ALTER TABLE {quoted_table} ADD COLUMN tenant_id TEXT DEFAULT 'local-default'"  # nosemgrep - quoted identifier
+                )
             except Exception:
                 pass
     try:

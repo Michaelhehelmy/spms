@@ -30,7 +30,11 @@ def test_manifest_and_icons_present(e2e_server, page, setup_app, unlock):
 
 def test_no_console_errors_on_key_pages(e2e_server, page, setup_app, unlock):
     base = e2e_server.base_url
+    setup_app()
+    unlock()
+    page._console_errors.clear()
     for path in KEY_PAGES:
+        page._console_errors.clear()
         page.goto(base + path)
         page.wait_for_load_state("networkidle", timeout=15000)
         errors = [e for e in page._console_errors if "Service Worker script" not in e]

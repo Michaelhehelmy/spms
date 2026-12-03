@@ -70,8 +70,16 @@ def _table_sql(conn: sqlite3.Connection, name: str) -> str | None:
     return str(row[0]) if row and row[0] is not None else None
 
 
+def _quote_ident(identifier: str) -> str:
+    """Quote a SQL identifier for SQLite reads; schema names cannot be bound as values."""
+    name = str(identifier)
+    if not name or "\x00" in name:
+        raise ValueError("invalid empty/NUL SQL identifier")
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _table_columns(conn: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
-    rows = conn.execute(f"PRAGMA table_info({name})").fetchall()  # nosemgrep - internal sqlite_master name
+    rows = conn.execute(f"PRAGMA table_info({_quote_ident(name)})").fetchall()  # nosemgrep - quoted identifier
     cols = []
     for r in rows:
         cols.append(
@@ -88,7 +96,7 @@ def _table_columns(conn: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
 
 
 def _row_count(conn: sqlite3.Connection, name: str) -> int:
-    row = conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()  # nosemgrep - internal sqlite_master name
+    row = conn.execute(f"SELECT COUNT(*) FROM {_quote_ident(name)}").fetchone()  # nosemgrep - quoted identifier
     return int(row[0] if row else 0)
 
 
@@ -104,9 +112,11 @@ def _table_checksum(conn: sqlite3.Connection, name: str, columns: list[dict[str,
     if not col_names:
         return {"algorithm": "sha256", "value": hashlib.sha256(b"").hexdigest(), "rows_hashed": 0}
 
-    order_sql = ", ".join(order_cols)
-    select_sql = ", ".join(col_names)
-    cur = conn.execute(f"SELECT {select_sql} FROM {name} ORDER BY {order_sql}")  # nosemgrep - internal names
+    order_sql = ", ".join(_quote_ident(c) for c in order_cols)
+    select_sql = ", ".join(_quote_ident(c) for c in col_names)
+    cur = conn.execute(  # nosemgrep - quoted schema-derived identifiers; values remain bound
+        f"SELECT {select_sql} FROM {_quote_ident(name)} ORDER BY {order_sql}"
+    )
     h = hashlib.sha256()
     rows_hashed = 0
     for row in cur:
@@ -185,16 +195,17 @@ def collect_tenant_readiness(conn: sqlite3.Connection, tables: list[dict[str, An
         distinct_count = 0
         top_values: list[dict[str, Any]] = []
         try:
-            row = conn.execute(
-                f"SELECT COUNT(*) FROM {name} WHERE tenant_id IS NULL"  # nosemgrep - internal name
+            row = conn.execute(  # nosemgrep - quoted identifier
+                f"SELECT COUNT(*) FROM {_quote_ident(name)} WHERE tenant_id IS NULL"
             ).fetchone()
             null_count = int(row[0] if row else 0)
-            row = conn.execute(
-                f"SELECT COUNT(DISTINCT tenant_id) FROM {name}"  # nosemgrep - internal name
+            row = conn.execute(  # nosemgrep - quoted identifier
+                f"SELECT COUNT(DISTINCT tenant_id) FROM {_quote_ident(name)}"
             ).fetchone()
             distinct_count = int(row[0] if row else 0)
-            rows = conn.execute(
-                f"SELECT tenant_id, COUNT(*) AS c FROM {name} GROUP BY tenant_id ORDER BY c DESC, tenant_id LIMIT 5"  # nosemgrep
+            rows = conn.execute(  # nosemgrep - quoted identifier
+                f"SELECT tenant_id, COUNT(*) AS c FROM {_quote_ident(name)} "
+                "GROUP BY tenant_id ORDER BY c DESC, tenant_id LIMIT 5"
             ).fetchall()
             for r in rows:
                 top_values.append({"tenant_id": r[0], "count": int(r[1])})

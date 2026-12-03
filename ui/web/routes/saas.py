@@ -100,11 +100,13 @@ async def saas_tenants_provision(request: Request):
                 import json as _json
 
                 parsed = _json.loads(metadata)
-                metadata = parsed if isinstance(parsed, dict) else None
+                if not isinstance(parsed, dict):
+                    raise HTTPException(status_code=400, detail="metadata must be an object/JSON object")
+                metadata = parsed
             except Exception:
                 raise HTTPException(status_code=400, detail="metadata must be an object/JSON object")
         else:
-            metadata = None
+            raise HTTPException(status_code=400, detail="metadata must be an object/JSON object")
 
     try:
         row = tenant.provision_tenant(

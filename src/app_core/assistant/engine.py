@@ -27,13 +27,16 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
     if rid:
         args["reservation_id"] = rid
     # qty
-    m = re.search(r"\b(?:qty|quantity|x)[ \t]*[:#-]?[ \t]*(\d+)\b", t, re.I) or re.search(
-        r"\b(\d+)[ \t]*(?:pcs|units?|items?|qty)\b", t, re.I
+    # Bounded whitespace + bounded digits avoid polynomial ReDoS on user-provided text.
+    m = re.search(r"\b(?:qty|quantity|x)[ \t]{0,8}[:#-]?[ \t]{0,8}(\d{1,9})\b", t, re.I) or re.search(
+        r"\b(\d{1,9})[ \t]{0,8}(?:pcs|units?|items?|qty)\b", t, re.I
     )
     if m:
         args["qty"] = int(m.group(1))
     # amount/price
-    m = re.search(r"\b(?:amount|price|total|sum)[ \t]*(?:of|=|:)?[ \t]*([0-9]+(?:\.[0-9]+)?)\b", t, re.I)
+    m = re.search(
+        r"\b(?:amount|price|total|sum)[ \t]{0,8}(?:of|=|:)?[ \t]{0,8}([0-9]{1,15}(?:\.[0-9]{1,6})?)\b", t, re.I
+    )
     if m:
         try:
             args["amount"] = float(m.group(1))
@@ -58,7 +61,9 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
             break
     # item id / sku / barcode hints
     m = re.search(
-        r"\b(?:item|product|inv(?:entory)?(?:[ \t]+item)?|sku|barcode|code)[ \t]*#?[ \t]*([A-Za-z0-9._\-]+)\b", t, re.I
+        r"\b(?:item|product|inv(?:entory)?(?:[ \t]{1,8}item)?|sku|barcode|code)[ \t]{0,8}#?[ \t]{0,8}([A-Za-z0-9._\-]{1,128})\b",
+        t,
+        re.I,
     )
     if m:
         val = m.group(1)
@@ -69,7 +74,7 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
             args["sku"] = val
             args["barcode"] = val
     # lot/batch
-    m = re.search(r"\b(?:batch|lot)[ \t]*#?[ \t]*([A-Za-z0-9._\-]+)\b", t, re.I)
+    m = re.search(r"\b(?:batch|lot)[ \t]{0,8}#?[ \t]{0,8}([A-Za-z0-9._\-]{1,128})\b", t, re.I)
     if m:
         val = m.group(1)
         ival = _safe_int(val)
@@ -78,17 +83,17 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
         else:
             args["lot_code"] = val
     # guest name
-    m = re.search(r"\b(?:for|guest)\s+([A-Za-z][A-Za-z .'-]{1,60})\b", t, re.I)
+    m = re.search(r"\b(?:for|guest)\s{1,8}([A-Za-z][A-Za-z .'-]{1,60})\b", t, re.I)
     if m and not args.get("guest_name"):
         gn = m.group(1).strip().strip(".,")
         if gn.lower() not in {"reservation", "room", "item", "product", "activity"}:
             args["guest_name"] = gn
     # room id
-    m = re.search(r"\broom[ \t]*#?[ \t]*(\d+)\b", t, re.I)
+    m = re.search(r"\broom[ \t]{0,8}#?[ \t]{0,8}(\d{1,9})\b", t, re.I)
     if m:
         args["room_id"] = int(m.group(1))
     # activity id
-    m = re.search(r"\bactivity[ \t]*#?[ \t]*(\d+)\b", t, re.I)
+    m = re.search(r"\bactivity[ \t]{0,8}#?[ \t]{0,8}(\d{1,9})\b", t, re.I)
     if m:
         args["activity_id"] = int(m.group(1))
     # dates
@@ -103,7 +108,7 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
     # try to extract item name for "add <name> to reservation ..."
     if "item_name" not in args and "item_id" not in args and "sku" not in args and "barcode" not in args:
         m = re.search(
-            r"\b(?:add|sell|charge)[ \t]+(.{1,80}?)[ \t]+\b(?:to[ \t]+reservation|for[ \t]+reservation|reservation[ \t]*#)\b",
+            r"\b(?:add|sell|charge)[ \t]{1,8}(.{1,80}?)[ \t]{1,8}\b(?:to[ \t]{1,8}reservation|for[ \t]{1,8}reservation|reservation[ \t]{0,8}#)\b",
             t,
             re.I,
         )
@@ -455,7 +460,7 @@ def _execute_single(intent: str, text: str, slots: dict, ui_context=None):
         days = None
         import re as _re
 
-        m = _re.search(r"(\d+)\s*day", tl)
+        m = _re.search(r"(\d{1,4})\s{0,8}day", tl)
         if m:
             try:
                 days = int(m.group(1))
@@ -632,7 +637,7 @@ def _execute_single(intent: str, text: str, slots: dict, ui_context=None):
     if intent == "reservation_financial_integrity":
         ridq = slots.get("reservation_id") or slots.get("context", {}).get("reservation_id")
         if not ridq:
-            m = re.search(r"(?:reservation|res|booking)[ \t]{0,20}#?[ \t]{0,20}(\d+)", (text or "")[:500], re.I)
+            m = re.search(r"(?:reservation|res|booking)[ \t]{0,20}#?[ \t]{0,20}(\d{1,9})", (text or "")[:500], re.I)
             if m:
                 try:
                     ridq = int(m.group(1))
@@ -667,7 +672,7 @@ def _execute_single(intent: str, text: str, slots: dict, ui_context=None):
     if intent == "approval_detail":
         aid = _safe_int(slots.get("approval_id") or slots.get("id") or slots.get("context", {}).get("approval_id"))
         if not aid:
-            m = re.search(r"approval[ \t]{0,20}#?[ \t]{0,20}(\d+)", (text or "")[:500], re.I)
+            m = re.search(r"approval[ \t]{0,20}#?[ \t]{0,20}(\d{1,9})", (text or "")[:500], re.I)
             if m:
                 try:
                     aid = int(m.group(1))

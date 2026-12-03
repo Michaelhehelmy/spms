@@ -166,10 +166,13 @@ jobs:
             echo "Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ZONE_ID; skipping purge." >&2
             exit 1
           fi
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
           curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/purge_cache" \
             -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             -H "Content-Type: application/json" \
-            --data '{"purge_everything":true}' | python3 -c 'import json,sys; r=json.load(sys.stdin); print("success=",r.get("success")); sys.exit(0 if r.get("success") else 1)'
+            --data '{"purge_everything":true}' -o "$response_file"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print("success=",r.get("success")); sys.exit(0 if r.get("success") else 1)' "$response_file"
 
   smoke:
     needs: [build-push, deploy-ssh, purge-cloudflare-cache]
@@ -183,5 +186,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Smoke check
+        env:
+          SMOKE_BASE_URL: ${{ inputs.smoke_base_url }}
         run: |
-          python3 scripts/cloudflare_smoke_check.py --base-url "${{ inputs.smoke_base_url }}" --expect-cloudflare
+          python3 scripts/cloudflare_smoke_check.py --base-url "$SMOKE_BASE_URL" --expect-cloudflare

@@ -75,6 +75,23 @@ def turnstile_timeout_sec() -> int:
     return _env_int(TURNSTILE_TIMEOUT_ENV, 5, min_v=1, max_v=30)
 
 
+def _validated_http_url(url: str, *, allow_http_localhost: bool = False) -> str:
+    """Validate a URL before urllib use: require http(s), no credentials, no file/other schemes."""
+    raw = str(url or "").strip()
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("unsupported URL scheme")
+    if not parsed.netloc or parsed.hostname is None:
+        raise ValueError("URL must include a host")
+    if parsed.username or parsed.password:
+        raise ValueError("URL credentials are not allowed")
+    if parsed.scheme == "http" and not (
+        allow_http_localhost and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    ):
+        raise ValueError("https is required")
+    return parsed.geturl()
+
+
 def cloudflare_access_enabled() -> bool:
     return _env_bool(CF_ACCESS_ENABLED_ENV, False)
 
@@ -225,14 +242,20 @@ def verify_turnstile_token(token: str | None, remote_ip: str | None = None) -> t
         payload["remoteip"] = rip
 
     data = urllib.parse.urlencode(payload).encode("utf-8")
+    try:
+        verify_url = _validated_http_url(turnstile_verify_url(), allow_http_localhost=True)
+    except ValueError:
+        return False, "invalid_verify_url", {"error": "invalid_verify_url"}
     req = urllib.request.Request(
-        turnstile_verify_url(),
+        verify_url,
         data=data,
         headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=turnstile_timeout_sec()) as resp:
+        with urllib.request.urlopen(  # nosemgrep - http(s) scheme/netloc validated above
+            req, timeout=turnstile_timeout_sec()
+        ) as resp:
             body = resp.read().decode("utf-8", errors="replace")
     except Exception as e:
         return False, "verify_request_failed", {"error": "verify_request_failed", "detail": str(e)}
