@@ -79,7 +79,7 @@ def _quote_ident(identifier: str) -> str:
 
 
 def _table_columns(conn: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
-    rows = conn.execute(f"PRAGMA table_info({_quote_ident(name)})").fetchall()  # nosemgrep - quoted identifier
+    rows = conn.execute(f"PRAGMA table_info({_quote_ident(name)})").fetchall()  # nosemgrep
     cols = []
     for r in rows:
         cols.append(
@@ -96,7 +96,7 @@ def _table_columns(conn: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
 
 
 def _row_count(conn: sqlite3.Connection, name: str) -> int:
-    row = conn.execute(f"SELECT COUNT(*) FROM {_quote_ident(name)}").fetchone()  # nosemgrep - quoted identifier
+    row = conn.execute(f"SELECT COUNT(*) FROM {_quote_ident(name)}").fetchone()  # nosemgrep
     return int(row[0] if row else 0)
 
 
@@ -114,7 +114,7 @@ def _table_checksum(conn: sqlite3.Connection, name: str, columns: list[dict[str,
 
     order_sql = ", ".join(_quote_ident(c) for c in order_cols)
     select_sql = ", ".join(_quote_ident(c) for c in col_names)
-    cur = conn.execute(  # nosemgrep - quoted schema-derived identifiers; values remain bound
+    cur = conn.execute(  # nosemgrep
         f"SELECT {select_sql} FROM {_quote_ident(name)} ORDER BY {order_sql}"
     )
     h = hashlib.sha256()
@@ -195,15 +195,15 @@ def collect_tenant_readiness(conn: sqlite3.Connection, tables: list[dict[str, An
         distinct_count = 0
         top_values: list[dict[str, Any]] = []
         try:
-            row = conn.execute(  # nosemgrep - quoted identifier
+            row = conn.execute(  # nosemgrep
                 f"SELECT COUNT(*) FROM {_quote_ident(name)} WHERE tenant_id IS NULL"
             ).fetchone()
             null_count = int(row[0] if row else 0)
-            row = conn.execute(  # nosemgrep - quoted identifier
+            row = conn.execute(  # nosemgrep
                 f"SELECT COUNT(DISTINCT tenant_id) FROM {_quote_ident(name)}"
             ).fetchone()
             distinct_count = int(row[0] if row else 0)
-            rows = conn.execute(  # nosemgrep - quoted identifier
+            rows = conn.execute(  # nosemgrep
                 f"SELECT tenant_id, COUNT(*) AS c FROM {_quote_ident(name)} "
                 "GROUP BY tenant_id ORDER BY c DESC, tenant_id LIMIT 5"
             ).fetchall()

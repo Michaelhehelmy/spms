@@ -253,7 +253,7 @@ def verify_turnstile_token(token: str | None, remote_ip: str | None = None) -> t
         method="POST",
     )
     try:
-        with urllib.request.urlopen(  # nosemgrep - http(s) scheme/netloc validated above
+        with urllib.request.urlopen(  # nosemgrep
             req, timeout=turnstile_timeout_sec()
         ) as resp:
             body = resp.read().decode("utf-8", errors="replace")

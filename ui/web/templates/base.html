@@ -148,6 +148,8 @@
   </main>
 </div>
 {% if turnstile_enabled and turnstile_site_key %}
+<!-- nosemgrep -->
+<!-- Cloudflare-hosted Turnstile script is mutable; SRI cannot be safely pinned. -->
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 {% endif %}
 </body>

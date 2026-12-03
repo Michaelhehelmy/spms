@@ -33,7 +33,7 @@ def fetch_json(url: str, timeout: int = 10) -> tuple[int, dict | None, str]:
         return 0, None, str(e)
     req = urllib.request.Request(safe_url, headers={"Accept": "application/json", "User-Agent": "spms-smoke-check/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosemgrep - http(s) scheme/netloc validated above
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosemgrep
             body = resp.read().decode("utf-8", errors="replace")
             status = getattr(resp, "status", 200)
     except urllib.error.HTTPError as e:

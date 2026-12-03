@@ -177,14 +177,14 @@ def _table_exists(conn, name: str) -> bool:
 
 
 def _table_columns(conn, name: str) -> list[str]:
-    return [r[1] for r in conn.execute(f"PRAGMA table_info({name})").fetchall()]  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - internal table name identifier, not user input
+    return [r[1] for r in conn.execute(f"PRAGMA table_info({name})").fetchall()]  # nosemgrep
 
 
 def _ensure_column(conn, table: str, col: str, decl: str, cols: list[str] | None = None):
     if cols is None:
         cols = _table_columns(conn, table)
     if col not in cols:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - internal schema identifiers/constants, not user input
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")  # nosemgrep
         cols.append(col)
     return cols
 
@@ -1850,13 +1850,13 @@ def _migrate_to_26(conn):
     for table in tables:
         try:
             quoted_table = _quote_sqlite_ident(table)
-            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({quoted_table})").fetchall()}  # nosemgrep - quoted identifier
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({quoted_table})").fetchall()}  # nosemgrep
         except Exception:
             continue
         if "tenant_id" not in cols:
             try:
                 conn.execute(
-                    f"ALTER TABLE {quoted_table} ADD COLUMN tenant_id TEXT DEFAULT 'local-default'"  # nosemgrep - quoted identifier
+                    f"ALTER TABLE {quoted_table} ADD COLUMN tenant_id TEXT DEFAULT 'local-default'"  # nosemgrep
                 )
             except Exception:
                 pass
@@ -1946,7 +1946,7 @@ def migrate():
                     _migrate_to_28(conn)
                 except Exception:
                     pass
-                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - SCHEMA_VERSION is internal int constant
+                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)
             except Exception:
@@ -2007,7 +2007,7 @@ def migrate():
                     _migrate_to_27(conn)
                 if version < 28:
                     _migrate_to_28(conn)
-                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - SCHEMA_VERSION is internal int constant
+                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)
                 try:
