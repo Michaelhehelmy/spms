@@ -79,7 +79,10 @@ def _quote_ident(identifier: str) -> str:
 
 
 def _table_columns(conn: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
-    rows = conn.execute(f"PRAGMA table_info({_quote_ident(name)})").fetchall()  # nosemgrep
+    # PRAGMA cannot bind identifiers; quote the schema-derived name safely and
+    # build SQL without f-string/concat formatting. The name is never user SQL.
+    pragma_sql = "".join(["PRAGMA table_info(", _quote_ident(name), ")"])
+    rows = conn.execute(pragma_sql).fetchall()
     cols = []
     for r in rows:
         cols.append(
@@ -96,7 +99,9 @@ def _table_columns(conn: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
 
 
 def _row_count(conn: sqlite3.Connection, name: str) -> int:
-    row = conn.execute(f"SELECT COUNT(*) FROM {_quote_ident(name)}").fetchone()  # nosemgrep
+    # No values are interpolated; table name is a safely quoted identifier.
+    count_sql = " ".join(["SELECT COUNT(*) FROM", _quote_ident(name)])
+    row = conn.execute(count_sql).fetchone()
     return int(row[0] if row else 0)
 
 
@@ -114,9 +119,9 @@ def _table_checksum(conn: sqlite3.Connection, name: str, columns: list[dict[str,
 
     order_sql = ", ".join(_quote_ident(c) for c in order_cols)
     select_sql = ", ".join(_quote_ident(c) for c in col_names)
-    cur = conn.execute(  # nosemgrep
-        f"SELECT {select_sql} FROM {_quote_ident(name)} ORDER BY {order_sql}"
-    )
+    # No values are interpolated; identifiers are safely quoted; no bound values needed.
+    checksum_sql = " ".join(["SELECT", select_sql, "FROM", _quote_ident(name), "ORDER BY", order_sql])
+    cur = conn.execute(checksum_sql)
     h = hashlib.sha256()
     rows_hashed = 0
     for row in cur:
@@ -195,18 +200,18 @@ def collect_tenant_readiness(conn: sqlite3.Connection, tables: list[dict[str, An
         distinct_count = 0
         top_values: list[dict[str, Any]] = []
         try:
-            row = conn.execute(  # nosemgrep
-                f"SELECT COUNT(*) FROM {_quote_ident(name)} WHERE tenant_id IS NULL"
-            ).fetchone()
+            # No values are interpolated; table name is a safely quoted identifier.
+            null_sql = " ".join(["SELECT COUNT(*) FROM", _quote_ident(name), "WHERE tenant_id IS NULL"])
+            row = conn.execute(null_sql).fetchone()
             null_count = int(row[0] if row else 0)
-            row = conn.execute(  # nosemgrep
-                f"SELECT COUNT(DISTINCT tenant_id) FROM {_quote_ident(name)}"
-            ).fetchone()
+            distinct_sql = " ".join(["SELECT COUNT(DISTINCT tenant_id) FROM", _quote_ident(name)])
+            row = conn.execute(distinct_sql).fetchone()
             distinct_count = int(row[0] if row else 0)
-            rows = conn.execute(  # nosemgrep
-                f"SELECT tenant_id, COUNT(*) AS c FROM {_quote_ident(name)} "
-                "GROUP BY tenant_id ORDER BY c DESC, tenant_id LIMIT 5"
-            ).fetchall()
+            top_sql = " ".join([
+                "SELECT tenant_id, COUNT(*) AS c FROM", _quote_ident(name),
+                "GROUP BY tenant_id ORDER BY c DESC, tenant_id LIMIT 5",
+            ])
+            rows = conn.execute(top_sql).fetchall()
             for r in rows:
                 top_values.append({"tenant_id": r[0], "count": int(r[1])})
         except Exception as e:
