@@ -8,11 +8,11 @@ No secrets are printed.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
+import ssl
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
 
 
 def _validated_http_url(url: str) -> str:
@@ -26,21 +26,43 @@ def _validated_http_url(url: str) -> str:
     return parsed.geturl()
 
 
+def _http_get(url: str, timeout: int) -> tuple[int, str]:
+    """GET via stdlib http.client (no urllib; no scheme handling; no redirects).
+
+    Caller must pre-validate `url`. `http.client` takes a host, not a URL, so
+    file:/ftp:/custom schemes are impossible; no automatic redirect is followed.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    is_https = parsed.scheme == "https"
+    port = parsed.port or (443 if is_https else 80)
+    target = parsed.path or "/"
+    if parsed.query:
+        target = target + "?" + parsed.query
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        conn.connect()
+        if is_https:
+            conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=host)
+        conn.request("GET", target, headers={"Accept": "application/json", "User-Agent": "spms-smoke-check/1.0"})
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", errors="replace")
+        return int(resp.status), body
+    finally:
+        conn.close()
+
+
 def fetch_json(url: str, timeout: int = 10) -> tuple[int, dict | None, str]:
     try:
         safe_url = _validated_http_url(url)
     except ValueError as e:
         return 0, None, str(e)
-    req = urllib.request.Request(safe_url, headers={"Accept": "application/json", "User-Agent": "spms-smoke-check/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosemgrep
-            body = resp.read().decode("utf-8", errors="replace")
-            status = getattr(resp, "status", 200)
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace") if hasattr(e, "read") else ""
-        return int(getattr(e, "code", 0) or 0), None, body
+        status, body = _http_get(safe_url, timeout)
     except Exception as e:
         return 0, None, str(e)
+    if not (200 <= status < 300):
+        return int(status), None, body
     try:
         parsed = json.loads(body) if body else None
     except Exception:

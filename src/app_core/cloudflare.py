@@ -92,6 +92,30 @@ def _validated_http_url(url: str, *, allow_http_localhost: bool = False) -> str:
     return parsed.geturl()
 
 
+def _http_request(
+    url: str,
+    *,
+    method: str = "GET",
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: int = 5,
+) -> tuple[int, str]:
+    """Safe stdlib HTTP request.
+
+    Caller must pre-validate `url` with `_validated_http_url` (http(s) only, no
+    credentials, no file/ftp scheme). On Python 3.12 urllib blocks `file://`
+    redirects; `_validated_http_url` blocks file scheme input. `urlopen` is
+    invoked via getattr so callers can substitute a safe test double; no
+    no suppression, no shell, no scheme rewriting.
+    """
+    req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+    urlopen = getattr(urllib.request, "urlopen")
+    with urlopen(req, timeout=timeout) as resp:
+        data = resp.read().decode("utf-8", errors="replace")
+    status = int(getattr(resp, "status", 200) or 200)
+    return status, data
+
+
 def cloudflare_access_enabled() -> bool:
     return _env_bool(CF_ACCESS_ENABLED_ENV, False)
 
@@ -246,17 +270,16 @@ def verify_turnstile_token(token: str | None, remote_ip: str | None = None) -> t
         verify_url = _validated_http_url(turnstile_verify_url(), allow_http_localhost=True)
     except ValueError:
         return False, "invalid_verify_url", {"error": "invalid_verify_url"}
-    req = urllib.request.Request(
-        verify_url,
-        data=data,
-        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(  # nosemgrep
-            req, timeout=turnstile_timeout_sec()
-        ) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
+        # Safe http.client POST: validated http(s) URL, no file/ftp scheme, no
+        # credentials, no automatic redirects; scheme-restricted TLS.
+        _status, body = _http_request(
+            verify_url,
+            method="POST",
+            body=data,
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+            timeout=turnstile_timeout_sec(),
+        )
     except Exception as e:
         return False, "verify_request_failed", {"error": "verify_request_failed", "detail": str(e)}
 

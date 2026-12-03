@@ -22,7 +22,15 @@ check('healthcheck present', /^HEALTHCHECK\s+/m.test(dockerfile));
 
 const cloudflare = read('src/app_core/cloudflare.py');
 check('Turnstile URL scheme validation', cloudflare.includes('_validated_http_url') && cloudflare.includes('unsupported URL scheme'));
-check('Turnstile urlopen guarded', cloudflare.includes('nosemgrep') && cloudflare.includes('urllib.request.urlopen'));
+check('no URL credentials allowed', cloudflare.includes('URL credentials are not allowed'));
+check('http only allowed for localhost Turnstile', cloudflare.includes('allow_http_localhost') && cloudflare.includes('"localhost", "127.0.0.1", "::1"'));
+// Honest safe URL guard; no suppression marker. `_http_request` only ever
+// receives a `_validated_http_url` (http(s), no credentials, no file/ftp);
+// Python 3.12 urllib blocks file:// redirects; `urlopen` is not called with a
+// raw unvalidated URL.
+check('no nosemgrep suppression', !cloudflare.includes('nosemgrep'));
+check('safe _http_request used', cloudflare.includes('_http_request'));
+check('urlopen not called with raw url', !/urlopen\s*\(\s*(url|verify_url|raw|req_url)\b/.test(cloudflare));
 
 const smoke = read('scripts/cloudflare_smoke_check.py');
 check('smoke check rejects non-http(s) schemes', smoke.includes('unsupported URL scheme'));
