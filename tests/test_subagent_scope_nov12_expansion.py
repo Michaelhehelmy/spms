@@ -8,6 +8,7 @@ and authz/service-proof helper contracts (no web stack).
 import json
 import sqlite3
 import subprocess
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -109,14 +110,31 @@ def test_batch_fefo_expiry_block_void_restore_and_recipe_cogs_rounding(unlocked)
     item_id = _mk_tracked_item("MilkFEFO", 0.0, 1.0, 3.0)
     services.set_setting("allow_negative_stock", "false")
     services.set_setting("block_sell_expired", "true")
+    # Use dates relative to today so the test never expires (was a hardcoded 2026 time bomb).
+    today = date.today()
     expired = services.create_inventory_batch(
-        item_id, 2, 1.0, received_at="2025-01-01 00:00:00", expiry_date="2025-01-02", password="testpass"
+        item_id,
+        2,
+        1.0,
+        received_at=(today - timedelta(days=400)).strftime("%Y-%m-%d %H:%M:%S"),
+        expiry_date=(today - timedelta(days=1)).isoformat(),
+        password="testpass",
     )
     b_earlier_exp = services.create_inventory_batch(
-        item_id, 2, 1.0, received_at="2026-01-02 00:00:00", expiry_date="2026-06-01", password="testpass"
+        item_id,
+        2,
+        1.0,
+        received_at=(today - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S"),
+        expiry_date=(today + timedelta(days=180)).isoformat(),
+        password="testpass",
     )
     b_later_exp = services.create_inventory_batch(
-        item_id, 2, 1.0, received_at="2026-01-01 00:00:00", expiry_date="2026-12-01", password="testpass"
+        item_id,
+        2,
+        1.0,
+        received_at=(today - timedelta(days=20)).strftime("%Y-%m-%d %H:%M:%S"),
+        expiry_date=(today + timedelta(days=365)).isoformat(),
+        password="testpass",
     )
     rid = _mk_reservation()
 
