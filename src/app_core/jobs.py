@@ -367,15 +367,16 @@ class SQLiteJobQueue:
         conn = self._connect()
         lock = self._lock()
         with lock:
-            params: list[Any] = [JobStatus.PENDING]
-            where = "status=?"
-            if tenant_id is not None:
-                where += " AND tenant_id=?"
-                params.append(str(tenant_id))
-            row = conn.execute(
-                f"SELECT * FROM saas_jobs WHERE {where} ORDER BY created_at ASC, rowid ASC LIMIT 1",
-                tuple(params),
-            ).fetchone()
+            if tenant_id is None:
+                row = conn.execute(
+                    "SELECT * FROM saas_jobs WHERE status=? ORDER BY created_at ASC, rowid ASC LIMIT 1",
+                    (JobStatus.PENDING,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM saas_jobs WHERE status=? AND tenant_id=? ORDER BY created_at ASC, rowid ASC LIMIT 1",
+                    (JobStatus.PENDING, str(tenant_id)),
+                ).fetchone()
             if not row:
                 return None
             job = self._row_to_job(row)
