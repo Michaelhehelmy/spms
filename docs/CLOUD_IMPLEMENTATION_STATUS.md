@@ -4,12 +4,12 @@
 **Scope:** Status of `docs/CLOUD_SAAS_MASTER_PLAN.md` implementation in this repository.  
 **Legend:** ✅ Implemented | 🟡 Partial/scaffold | ❌ Missing | 🔒 External/ops/manual
 
-> This is a code/docs/config status report. It does **not** mean Cloudflare/Stripe/Postgres are provisioned in production.
+> This is a code/docs/config status report. It does **not** mean Cloudflare/Postgres are provisioned in production.
 
 ## Executive status
 
 - **Cloudflare baseline (app-level):** 🟡 Partial. Trusted proxy/CF-Connecting-IP, Turnstile server-side verification, Access guard scaffold, R2 storage backend, deploy docs/scaffolds added. Edge provisioning/WAF/Access JWT verification/IaC remain external or follow-up.
-- **SaaS foundations:** 🟡 Partial. Mode/tenant/entitlements/demo/billing scaffolds, saas tables, webhook endpoint, demo guards, some entitlement checks exist. Full tenant isolation, billing lifecycle, storage wiring, migration execution, and ops are incomplete.
+- **SaaS foundations:** 🟡 Partial. Mode/tenant/entitlements/demo scaffolds, saas tables, demo guards, some entitlement checks exist. Full tenant isolation, storage wiring, migration execution, and ops are incomplete; no external payment/billing webhook.
 - **Local/self-hosted mode:** ✅ Preserved as default (`SPMS_MODE=local`, SQLite, `--workers 1`).
 
 ## Phase/status map
@@ -23,15 +23,13 @@
 | **P1 R2/object storage abstraction** | 🟡 | `src/app_core/storage.py` (`LocalFSStorage`, `R2StorageBackend`, tenant-aware keys, mirror helper), files route R2 read/stream, reports R2 listing, export/backup mirroring | Full write-path coverage for all artifacts, tenant-scoped lifecycle/presigned URLs, and service-layer storage abstraction adoption still incomplete. |
 | **P1 Cloudflare edge baseline in app** | 🟡 | `cloudflare.py`, trusted proxy handling, Turnstile, Access guard (header + optional JWT/JWKS), request-id header, `/api/saas/status` diagnostics, deploy/smoke workflows | Edge provisioning/WAF/Access policies/Tunnel/R2 are external; full JWT verification depends on PyJWT/config; edge rules not IaC-managed. |
 | **P1 Job queue abstraction** | 🟡 | `src/app_core/jobs.py` (in-memory + SQLite-backed scaffold, idempotent enqueue, Cloudflare Queues/Workflows stubs), `saas_jobs` table, tests | No worker runtime/scheduler, retries/backoff/leases, no Cloudflare Queues/Workflows integration, no app wiring. |
-| **P2 Stripe plans/prices/subscriptions** | 🟡 | `src/app_core/billing.py` mock adapter + Stripe SDK-capable adapter (optional), normalized webhook mapping, webhook endpoint | Full Stripe catalog/checkout/portal/subscription lifecycle, entitlement sync, reconciliation, and production raw-body webhook handling still needed. |
-| **P2 Webhook signature + idempotency** | 🟡 | `billing.process_webhook`, `saas_billing_events` table, idempotent by event id, Stripe signature verification path | Route should verify raw request body for Stripe signatures; add replay/dead-letter/audit integration. |
 | **P2 Entitlement service/enforcement** | 🟡 | `src/app_core/entitlements.py`; checks in selected services/routes (rooms, users, inventory/POS items, assistant requests, uploads) | Not enforced everywhere (reservations/guests/storage bytes/features/all create paths). UI feedback/upgrade UX incomplete. |
-| **P2 Usage counters/reconciliation** | 🟡 | `saas_usage_counters`, assistant request counter increment, entitlement diagnostics | No nightly reconciliation job, no authoritative storage metering, no billing-grade audit/export. |
+| **P2 Usage counters/reconciliation** | 🟡 | `saas_usage_counters`, assistant request counter increment, entitlement diagnostics | No nightly reconciliation job, no authoritative storage metering, no payment-gateway-grade audit/export. |
 | **P3 SQLite->Postgres migration tooling** | 🟡 | `scripts/migrate_sqlite_to_postgres.py` dry-run report with checksums/counts/tenant readiness; execute is explicitly guarded/refused (safe no-op) | Real execute path, type mapping, transactional import, rollback/restore drill, and verification remain. |
 | **P3 Tenant provisioning workflow** | ❌ | Not implemented | Add signup/provisioning/onboarding workflow, tenant creation, default settings, admin audit. |
 | **P3 Backup/restore per tenant to R2** | ❌ | Local backup helpers exist; R2 backend exists | Per-tenant backup keying, encryption, retention, restore drills, and RBAC/unlock/ops workflows missing. |
 | **P3 Observability dashboards/alerts/runbooks** | 🟡 | Basic logging, `/health`, `/healthz`, `/readyz`, cloudflare diagnostics | No centralized metrics/traces/alerts/SLO dashboards; no incident/runbook pack for SaaS ops. |
-| **P4 Public SaaS beta** | ❌ | Not implemented | Signup, email verification, password reset, support/billing flows, legal/compliance, abuse controls, beta ops. |
+| **P4 Public SaaS beta** | ❌ | Not implemented | Signup, email verification, password reset, support flows + manual payment records, legal/compliance, abuse controls, beta ops. |
 | **P5 Scale/optimization** | ❌ | Not started (ongoing) | Read replicas/caching/edge extraction/SSO/custom domains/dedicated tenants/cost optimization. |
 
 ## Cloudflare capability checklist
@@ -56,7 +54,6 @@
 |---|---:|---|
 | New tenant can sign up, subscribe, access only their tenant data | ❌ | No signup/provisioning; tenant isolation incomplete. |
 | Rooms/POS/users/storage/assistant limits enforced in backend and tested | 🟡 | Some checks exist; storage/feature coverage incomplete. |
-| Stripe upgrades/downgrades/webhook retries idempotent and audited | 🟡 | Webhook idempotency scaffold exists; full Stripe lifecycle missing. |
 | Files/exports/backups in R2/object storage with tenant scoping | 🟡 | R2 backend exists; app-flow wiring/tenant scoping incomplete. |
 | Backup and restore drill passes for a test tenant | ❌ | Not performed; per-tenant backup/restore missing. |
 | Observability, rate limiting, Turnstile, Access controls active | 🟡 | App rate limiting/Turnstile/Access scaffold present; edge observability/WAF/Access hardening external. |
@@ -65,10 +62,10 @@
 ## Validation performed in this workspace
 
 ```bash
-PYTHONPATH=src python3 -m pytest tests/test_cloudflare.py tests/test_cloud_foundations.py tests/test_saas_phase2_scaffolds.py tests/web/test_saas_phase2_web.py tests/test_jobs.py tests/test_billing.py tests/test_tenant_scaffold.py tests/test_migrate_sqlite_to_postgres.py -q
+PYTHONPATH=src python3 -m pytest tests/test_cloudflare.py tests/test_cloud_foundations.py tests/test_saas_phase2_scaffolds.py tests/web/test_saas_phase2_web.py tests/test_jobs.py tests/test_tenant_scaffold.py tests/test_migrate_sqlite_to_postgres.py -q
 # 56 passed, 1 warning
 
-python3 -m py_compile ui/web/routes/files.py ui/web/routes/support.py ui/web/server.py src/app_core/cloudflare.py src/app_core/storage.py src/app_core/jobs.py src/app_core/billing.py src/app_core/tenant.py scripts/migrate_sqlite_to_postgres.py
+python3 -m py_compile ui/web/routes/files.py ui/web/routes/support.py ui/web/server.py src/app_core/cloudflare.py src/app_core/storage.py src/app_core/jobs.py src/app_core/tenant.py scripts/migrate_sqlite_to_postgres.py
 # OK
 ```
 
@@ -77,6 +74,6 @@ python3 -m py_compile ui/web/routes/files.py ui/web/routes/support.py ui/web/ser
 1. **Storage wiring end-to-end**: exports/invoices/backups/support artifacts through `storage.get_storage()`, tenant-prefixed keys, R2 presigned/streaming downloads, migration compatibility.
 2. **Tenant isolation pass**: tenant context resolution, service-layer guards, query scoping, cross-tenant tests, audit coverage.
 3. **Cloudflare Access hardening**: full JWT/JWKS verification (optional dependency) or strict trusted-edge deployment contract; explicit exempt paths/config.
-4. **Billing lifecycle**: Stripe SDK/API integration, plans/prices, checkout/portal, webhook event mapping, entitlement sync/reconciliation.
+4. **Subscription entitlements (no payment gateway)**: plan/usage model, backend-authoritative rooms/POS/users/storage/assistant limits, manual backend payment records only; no Stripe or external payment processing.
 5. **Migration/ops**: SQLite->Postgres execute path with checksums/rollback drill, per-tenant backup/restore to R2, observability/runbooks.
 6. **Beta readiness**: signup/auth/email/reset/legal/abuse controls, SLOs, incident process, DR drill.

@@ -148,8 +148,9 @@
   </main>
 </div>
 {% if turnstile_enabled and turnstile_site_key %}
-<!-- nosemgrep -->
-<!-- Cloudflare-hosted Turnstile script is mutable; SRI cannot be safely pinned. -->
+<!-- Cloudflare-hosted Turnstile script is mutable and no SRI hash is published;
+     self-hosting/pinning is not supported by Cloudflare. missing-integrity #557
+     is handed off (ABANDON); no invented SRI hash is added. -->
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 {% endif %}
 </body>

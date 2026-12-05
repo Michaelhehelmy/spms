@@ -21,7 +21,7 @@ The plan is intentionally pragmatic:
 1. **No-install SaaS:** users access SPMS via browser; Cloudflare handles edge, TLS, DNS, CDN, baseline protection.
 2. **Multi-tenancy:** strict tenant isolation for data, files, exports, backups, audit logs, settings, and assistant context.
 3. **Subscription & entitlements:** plans enforce limits (rooms, POS items/SKUs, users, storage, assistant usage, retention, features).
-4. **Operational SaaS readiness:** backups/restore, observability, support, migrations, billing webhooks, abuse protection, incident/runbook discipline.
+4. **Operational SaaS readiness:** backups/restore, observability, support, migrations, manual payment audit, abuse protection, incident/runbook discipline.
 5. **Safe migration path:** incremental rollout from current local-first product without breaking existing self-hosted users.
 
 ## 3) Non-goals (initial phases)
@@ -38,7 +38,7 @@ The plan is intentionally pragmatic:
 | FastAPI + HTMX/Jinja web UI, shared backend in `src/app_core/` | `README.md`, `docs/ARCHITECTURE.md` | Reuse backend possible in containerized SaaS; Workers-native rewrite is major. |
 | SQLite local file, single writer, web must run `--workers 1` | `README.md`, `docs/DEPLOYMENT.md` | Must move to multi-tenant DB strategy (managed Postgres/MySQL or carefully designed D1/DO). |
 | Runtime data in local `PM_DATA_DIR` (DB/exports/invoices/backups) | `README.md`, `docs/DEPLOYMENT.md` | Move objects to R2/object storage; DB backups/export jobs become managed. |
-| CSRF, unlock/super-password, sensitive-action gates, safe downloads | `docs/ARCHITECTURE.md`, `docs/web_authz_matrix.md` | Preserve and extend for tenant users/RBAC/billing/admin actions. |
+| CSRF, unlock/super-password, sensitive-action gates, safe downloads | `docs/ARCHITECTURE.md`, `docs/web_authz_matrix.md` | Preserve and extend for tenant users/RBAC/manual-payment/admin actions. |
 | Assistant grounded/read-only, training-data sharing opt-in | `assistant.md`, settings/routes | Keep grounding; add tenant-aware context boundaries and usage metering. |
 | Git FF-only in-app updates | `README.md`, `docs/UPDATES.md` | SaaS uses central CI/CD deploys and feature flags; self-hosted keeps git update path. |
 
@@ -100,7 +100,7 @@ The plan is intentionally pragmatic:
 ### Recommendation
 
 **Adopt Option A for MVP, design for Option C evolution.**  
-Rationale: SPMS already has substantial Python business logic, SQLite assumptions, and tests. A containerized SaaS preserves value while adding tenant/billing/entitlement layers. Cloudflare should be used aggressively for free/low-cost edge capabilities (DNS/CDN/SSL/WAF/Turnstile/R2/Queues/Pages), while compute/DB are chosen for correctness.
+Rationale: SPMS already has substantial Python business logic, SQLite assumptions, and tests. A containerized SaaS preserves value while adding tenant/subscription-entitlement layers. Cloudflare should be used aggressively for free/low-cost edge capabilities (DNS/CDN/SSL/WAF/Turnstile/R2/Queues/Pages), while compute/DB are chosen for correctness.
 
 ## 7) Cloudflare capability plan (free-first, paid-aware)
 
@@ -142,7 +142,7 @@ Users/Browsers
       -> Queue/Workflow (async jobs)
       -> Email provider/Cloudflare Email Service
       -> Observability (logs/metrics/traces/alerts)
-  -> Billing Provider (Stripe) webhooks -> Queue/Workflow -> entitlement updates
+  -> No external payment gateway; guests pay manager; manual payment records; backend entitlement updates
   -> Admin/Support protected by Cloudflare Access
 ```
 
@@ -150,7 +150,7 @@ Users/Browsers
 
 - **Tenant ID everywhere:** every table, object key, cache key, job payload, log/audit record.
 - **Entitlement checks in service layer:** before create/import/upload/assistant usage; UI mirrors but does not enforce alone.
-- **Idempotent jobs/webhooks:** Stripe/webhook/job retries must not duplicate state.
+- **Idempotent jobs:** retry-safe jobs must not duplicate state.
 - **No silent destructive actions:** backups/restores/migrations/deletes require explicit operator flows.
 - **Preserve self-hosted mode:** do not break local SQLite/`--workers 1` path.
 
@@ -183,13 +183,13 @@ Users/Browsers
 4. **Validate with integrity/doctor checks** before cutover.
 5. **Run dual-write/read verification** only where safe; prefer staged migration with checksums/counts.
 
-## 10) Subscription, billing, and entitlement enforcement
+## 10) Subscription and entitlement enforcement (no payment gateway)
 
 ### 10.1 Billing components
 
-- **Billing provider:** Stripe (initial recommendation). Cloudflare is not the billing system of record.
-- **Plans/prices:** Stripe products/prices mapped to SPMS plan IDs.
-- **Webhook processing:** Stripe webhook -> signature verify -> Queue/Workflow -> idempotent entitlement update.
+- **No external payment gateway / no Stripe:** backend management is not a payment processor; guests pay the manager; payment entries are manual; no payment webhook. Cloudflare is not the billing system of record.
+- **Plans/prices:** backend subscription plan/entitlement definitions only; no external payment provider price IDs.
+- **No payment webhook:** no Stripe or similar payment gateway; entitlement changes are administered/backend-authoritative.
 - **Customer portal:** upgrade/downgrade/cancel/payment method.
 
 ### 10.2 Entitlement enforcement points
@@ -205,7 +205,7 @@ Users/Browsers
 
 ### 10.3 Metering rules
 
-- **Authoritative counters in DB** (or transactional counters) for billing-critical limits.
+- **Authoritative counters in DB** (or transactional counters) for entitlement-critical limits.
 - **Analytics Engine/events optional** for observability, not source of truth.
 - **Idempotent increments/decrements** for create/delete/void flows.
 - **Reconciliation job** nightly to recompute counters from source tables.
@@ -217,7 +217,7 @@ Users/Browsers
 - Encrypt secrets at rest; TLS everywhere; HSTS at edge.
 - Turnstile on public abuse-prone forms.
 - Rate limit login/reset/API/assistant endpoints (edge + app).
-- Audit log for auth, entitlement changes, billing events, admin actions, exports, restores, permission changes.
+- Audit log for auth, entitlement changes, manual payment corrections, admin actions, exports, restores, permission changes.
 - PII/data retention policies per tenant/plan; explicit deletion/export flows.
 - Backups encrypted; restore drills; no destructive one-click restore.
 - Support diagnostics remain sanitized; no secrets/DB dumps by default.
@@ -236,7 +236,7 @@ Users/Browsers
 
 ### P0 — Foundations & decisions (1–2 weeks)
 - [ ] Approve Option A MVP + Option C evolution.
-- [ ] Choose DB (managed Postgres recommended), object storage (R2), billing (Stripe), hosting.
+- [ ] Choose DB (managed Postgres recommended), object storage (R2), subscription entitlements (no payment gateway), hosting.
 - [ ] Create RFC/issues for tenancy, entitlements, auth, migration.
 - [ ] Define plan tiers and entitlement matrix.
 - **Exit gate:** architecture decision record approved.
@@ -250,7 +250,7 @@ Users/Browsers
 - **Exit gate:** app boots in SaaS mode with tenant context; self-hosted tests still pass.
 
 ### P2 — Billing & entitlements (2–4 weeks)
-- [ ] Stripe plans/prices/customers/subscriptions.
+- [ ] Backend plan/subscription entitlement model (no payment gateway); manual payment recording only.
 - [ ] Webhook ingestion with signature verification + idempotency.
 - [ ] Entitlement service and enforcement in rooms/POS/users/storage/assistant.
 - [ ] Usage counters + reconciliation job.
@@ -282,7 +282,7 @@ Users/Browsers
 ### A. Product/Architecture
 - [ ] ADR: SaaS deployment mode (Option A).
 - [ ] ADR: tenancy model (shared schema + tenant_id).
-- [ ] ADR: billing provider and entitlement source of truth.
+- [ ] ADR: no external payment gateway; backend entitlement source of truth; manual-only guest payments.
 - [ ] ADR: file/object storage abstraction.
 
 ### B. Backend/core
@@ -303,7 +303,7 @@ Users/Browsers
 - [ ] Security headers/CSP review for cloud mode.
 
 ### E. Billing/ops
-- [ ] Stripe integration and webhook processor.
+- [ ] No external payment integration; verify manual-only payment recording + backend entitlement audit.
 - [ ] Usage metering/reconciliation jobs.
 - [ ] Observability dashboards and alerts.
 - [ ] Support/incident runbooks.
@@ -317,7 +317,7 @@ Users/Browsers
 | Multi-tenant data leak | Critical security incident | tenant_id everywhere, RLS/guards, tests, scoped object keys, access reviews. |
 | Free-tier overcommit | Outages/throttling | Design with paid thresholds; monitor usage; fail gracefully. |
 | Rewrite too large | Delivery stall | Option A MVP; incremental extraction. |
-| Billing webhook duplication/out-of-order | Wrong entitlements | Signature verify, idempotency keys, event log, replay-safe handlers. |
+| Manual payment correction/out-of-order entries | Wrong balances/entitlements | Audited manual payment records, corrections/voids, reconciliation; no external payment webhook. |
 | Backup/restore untested | Data loss | Scheduled backups, restore drills, checksums, runbooks. |
 
 ## 16) Acceptance criteria (program-level)
@@ -326,7 +326,7 @@ The cloud SaaS MVP is ready for limited beta when:
 
 1. A new tenant can sign up, subscribe, and access only their tenant data.
 2. Rooms/POS/users/storage/assistant limits are enforced in backend services and tested.
-3. Stripe upgrades/downgrades/webhook retries are idempotent and audited.
+3. Subscription plan changes are backend-authoritative/audited; no payment-gateway webhook; guest payments are manual.
 4. Files/exports/backups are stored in R2/object storage with tenant scoping.
 5. Backup and restore drill passes for a test tenant.
 6. Observability, rate limiting, Turnstile, and admin access controls are active.
@@ -335,8 +335,8 @@ The cloud SaaS MVP is ready for limited beta when:
 ## 17) Immediate next actions
 
 1. Create GitHub tracking issue/epic for this plan.
-2. Add ADRs for deployment mode, tenancy, billing, and storage.
-3. Implement entitlement model scaffold in `app_core` (no billing integration yet).
+2. Add ADRs for deployment mode, tenancy, entitlements, and storage.
+3. Implement entitlement model scaffold in `app_core` (no payment integration).
 4. Prototype R2 storage adapter behind an interface.
 5. Draft migration CLI contract for SQLite -> managed Postgres.
 

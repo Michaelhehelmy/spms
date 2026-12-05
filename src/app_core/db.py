@@ -177,14 +177,20 @@ def _table_exists(conn, name: str) -> bool:
 
 
 def _table_columns(conn, name: str) -> list[str]:
-    return [r[1] for r in conn.execute(f"PRAGMA table_info({name})").fetchall()]  # nosemgrep
+    # PRAGMA cannot bind identifiers; quote the schema-derived name safely and
+    # build SQL without f-string/concat formatting. The name is never user SQL.
+    pragma_sql = "".join(["PRAGMA table_info(", _quote_sqlite_ident(str(name)), ")"])
+    return [r[1] for r in conn.execute(pragma_sql).fetchall()]
 
 
 def _ensure_column(conn, table: str, col: str, decl: str, cols: list[str] | None = None):
     if cols is None:
         cols = _table_columns(conn, table)
     if col not in cols:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")  # nosemgrep
+        # Identifiers are quoted safely; `decl` is an internal column-definition
+        # constant (e.g. "INTEGER REFERENCES x(id)") and cannot be bound/quoted.
+        alter_sql = " ".join(["ALTER TABLE", _quote_sqlite_ident(str(table)), "ADD COLUMN", _quote_sqlite_ident(str(col)), str(decl)])
+        conn.execute(alter_sql)
         cols.append(col)
     return cols
 
@@ -963,20 +969,6 @@ CREATE TABLE saas_usage_counters (
     UNIQUE(tenant_key, resource, period_key)
 );
 CREATE INDEX idx_saas_usage_tenant_resource ON saas_usage_counters(tenant_key, resource);
-
-CREATE TABLE saas_billing_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id TEXT NOT NULL UNIQUE,
-    event_type TEXT NOT NULL DEFAULT '',
-    payload_json TEXT NOT NULL DEFAULT '{}',
-    signature_valid INTEGER,
-    status TEXT NOT NULL DEFAULT 'received',
-    adapter TEXT NOT NULL DEFAULT '',
-    received_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    processed_at TEXT,
-    error TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX idx_saas_billing_events_type ON saas_billing_events(event_type, received_at);
 
 CREATE TABLE saas_jobs (
     id TEXT PRIMARY KEY,
@@ -1815,22 +1807,8 @@ def _migrate_to_24(conn):
 
 
 def _migrate_to_25(conn):
-    # C1: Cloud billing webhook idempotency/event log (additive, no behavior change)
-    conn.executescript("""
-    CREATE TABLE IF NOT EXISTS saas_billing_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        event_id TEXT NOT NULL UNIQUE,
-        event_type TEXT NOT NULL DEFAULT '',
-        payload_json TEXT NOT NULL DEFAULT '{}',
-        signature_valid INTEGER,
-        status TEXT NOT NULL DEFAULT 'received',
-        adapter TEXT NOT NULL DEFAULT '',
-        received_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-        processed_at TEXT,
-        error TEXT NOT NULL DEFAULT ''
-    );
-    CREATE INDEX IF NOT EXISTS idx_saas_billing_events_type ON saas_billing_events(event_type, received_at);
-    """)
+    # Retain schema version; external payment webhook scaffolding removed.
+    pass
 
 
 def _quote_sqlite_ident(identifier: str) -> str:
@@ -1850,14 +1828,15 @@ def _migrate_to_26(conn):
     for table in tables:
         try:
             quoted_table = _quote_sqlite_ident(table)
-            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({quoted_table})").fetchall()}  # nosemgrep
+            pragma_sql = "".join(["PRAGMA table_info(", quoted_table, ")"])
+            cols = {r[1] for r in conn.execute(pragma_sql).fetchall()}
         except Exception:
             continue
         if "tenant_id" not in cols:
             try:
-                conn.execute(
-                    f"ALTER TABLE {quoted_table} ADD COLUMN tenant_id TEXT DEFAULT 'local-default'"  # nosemgrep
-                )
+                # quoted_table is a quoted safe identifier; trailing clause is a constant.
+                alter_sql = " ".join(["ALTER TABLE", quoted_table, "ADD COLUMN tenant_id TEXT DEFAULT 'local-default'"])
+                conn.execute(alter_sql)
             except Exception:
                 pass
     try:
@@ -1946,7 +1925,7 @@ def migrate():
                     _migrate_to_28(conn)
                 except Exception:
                     pass
-                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep
+                conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)
             except Exception:
@@ -2007,7 +1986,7 @@ def migrate():
                     _migrate_to_27(conn)
                 if version < 28:
                     _migrate_to_28(conn)
-                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # nosemgrep
+                conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)
                 try:

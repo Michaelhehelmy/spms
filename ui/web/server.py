@@ -167,9 +167,6 @@ def _cloudflare_access_exempt(path: str) -> bool:
         return True
     if p.startswith("/static/"):
         return True
-    # Stripe webhook must remain reachable by Stripe; it has its own signature verification.
-    if p == "/api/billing/webhook":
-        return True
     return False
 
 
