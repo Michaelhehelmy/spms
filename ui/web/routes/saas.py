@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 
-from app_core import billing, cloudflare, demo, entitlements, mode, storage, tenant
+from app_core import cloudflare, demo, entitlements, mode, storage, tenant
 
 router = APIRouter(tags=["saas"])
 
@@ -122,21 +122,6 @@ async def saas_tenants_provision(request: Request):
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, "tenant": row}
-
-
-@router.post("/api/billing/webhook")
-async def billing_webhook(request: Request, stripe_signature: str | None = Header(default=None, alias="Stripe-Signature")):
-    # Idempotent webhook processing; signature verified by adapter when configured.
-    try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
-    adapter = billing.get_billing_adapter()
-    try:
-        result = adapter.process_webhook(payload, signature=stripe_signature)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    return {"ok": True, "result": result}
 
 
 @router.post("/api/demo/reset")

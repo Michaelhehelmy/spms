@@ -970,20 +970,6 @@ CREATE TABLE saas_usage_counters (
 );
 CREATE INDEX idx_saas_usage_tenant_resource ON saas_usage_counters(tenant_key, resource);
 
-CREATE TABLE saas_billing_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id TEXT NOT NULL UNIQUE,
-    event_type TEXT NOT NULL DEFAULT '',
-    payload_json TEXT NOT NULL DEFAULT '{}',
-    signature_valid INTEGER,
-    status TEXT NOT NULL DEFAULT 'received',
-    adapter TEXT NOT NULL DEFAULT '',
-    received_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    processed_at TEXT,
-    error TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX idx_saas_billing_events_type ON saas_billing_events(event_type, received_at);
-
 CREATE TABLE saas_jobs (
     id TEXT PRIMARY KEY,
     job_type TEXT NOT NULL DEFAULT '',
@@ -1821,22 +1807,8 @@ def _migrate_to_24(conn):
 
 
 def _migrate_to_25(conn):
-    # C1: Cloud billing webhook idempotency/event log (additive, no behavior change)
-    conn.executescript("""
-    CREATE TABLE IF NOT EXISTS saas_billing_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        event_id TEXT NOT NULL UNIQUE,
-        event_type TEXT NOT NULL DEFAULT '',
-        payload_json TEXT NOT NULL DEFAULT '{}',
-        signature_valid INTEGER,
-        status TEXT NOT NULL DEFAULT 'received',
-        adapter TEXT NOT NULL DEFAULT '',
-        received_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-        processed_at TEXT,
-        error TEXT NOT NULL DEFAULT ''
-    );
-    CREATE INDEX IF NOT EXISTS idx_saas_billing_events_type ON saas_billing_events(event_type, received_at);
-    """)
+    # Retain schema version; external payment webhook scaffolding removed.
+    pass
 
 
 def _quote_sqlite_ident(identifier: str) -> str:

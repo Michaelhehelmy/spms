@@ -4,9 +4,9 @@ This is an **additive scaffold**. Default local self-hosted behavior is unchange
 
 ## Modes
 
-- `local` (default): no entitlement enforcement, local filesystem storage, mock/local billing behavior.
+- `local` (default): no entitlement enforcement, local filesystem storage, manual payment recording only; no external payment gateway.
 - `demo`: demo guards enabled, tighter session/rate limits, seeded/resettable demo DB, entitlement scaffold active.
-- `cloud`: cloud entitlements/billing/storage scaffolds active; real provider credentials required for real integrations.
+- `cloud`: cloud entitlements/storage scaffolds active; real R2 provider credentials required for real R2 integration; no payment provider credentials.
 
 ## Quick scaffold (Docker Compose)
 
@@ -24,17 +24,8 @@ See `.env.cloud.example`. Key vars:
 
 - `SPMS_MODE=local|demo|cloud`
 - `SPMS_STORAGE_BACKEND=local|r2`
-- `SPMS_BILLING_ADAPTER=mock|stripe`
-- `SPMS_STRIPE_API_KEY`, `SPMS_STRIPE_WEBHOOK_SECRET`
 - `SPMS_R2_*` for R2/S3-compatible storage (requires optional `boto3`)
 - `SPMS_POSTGRES_URL` for migration CLI (dry-run default; execute guarded)
-
-## Stripe (real env scaffold)
-
-- Set `SPMS_BILLING_ADAPTER=stripe`.
-- Provide `SPMS_STRIPE_API_KEY` and `SPMS_STRIPE_WEBHOOK_SECRET`.
-- Webhook endpoint: `POST /api/billing/webhook` (idempotent by event id).
-- Real Stripe API calls are scaffolded; verify before production enablement.
 
 ## R2 storage (optional)
 

@@ -32,8 +32,7 @@
   behind HTTPS, `HOST`, `PORT=8000`, `TZ`, `PM_WEB_UNLOCK_RATE_LIMIT`, …
 - **Cloud/SaaS env (additive, `.env.cloud.example` / `docs/CLOUD_DEPLOYMENT_SCAFFOLD.md`):**
   `SPMS_MODE=local|demo|cloud` (`cloud` needs real provider creds for real
-  integrations), `SPMS_STORAGE_BACKEND=local|r2`, `SPMS_BILLING_ADAPTER=mock|stripe`
-  (+ `SPMS_STRIPE_API_KEY`, `SPMS_STRIPE_WEBHOOK_SECRET`), `SPMS_POSTGRES_URL`,
+  integrations), `SPMS_STORAGE_BACKEND=local|r2`, `SPMS_POSTGRES_URL`,
   `SPMS_R2_*`, **Cloudflare:** `SPMS_TRUST_PROXY_HEADERS`,
   `SPMS_TRUSTED_PROXY_CIDRS`, `SPMS_TURNSTILE_*`, `SPMS_CF_ACCESS_*`, `SPMS_R2_*`.
 - **Health:** `GET /health`, `/healthz`, `/readyz`, `/api/saas/status`;
@@ -245,7 +244,7 @@ cache purge, smoke `scripts/cloudflare_smoke_check.py --expect-cloudflare`) and
 
 ## Secrets hygiene (hard rule)
 
-`PM_WEB_SECRET_KEY` (`openssl rand -hex 32`; don't print), `SPMS_STRIPE_*`,
+`PM_WEB_SECRET_KEY` (`openssl rand -hex 32`; don't print),
 `SPMS_R2_*`, `SPMS_TURNSTILE_SECRET_KEY`, `SPMS_CF_*`, SSH `oracle.key`, OCI API
 keys, Cloudflare `CLOUDFLARE_API_TOKEN`, GitHub tokens, GHCR creds, tunnel
 credentials JSON → env file `chmod 600` / OCI Vault / Cloudflare secrets / GitHub

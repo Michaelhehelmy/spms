@@ -1,7 +1,7 @@
-"""Coverage for read-only SaaS diagnostics, protected tenant scaffold, billing webhook, demo reset guards."""
+"""Coverage for read-only SaaS diagnostics, protected tenant scaffold and demo reset guards."""
 from __future__ import annotations
 
-from app_core import billing, mode, tenant
+from app_core import mode, tenant
 from tests.web.conftest import set_session
 
 
@@ -76,21 +76,6 @@ def test_saas_tenant_provision_form_metadata(client, monkeypatch):
     assert r.json()["tenant"]["tenant_key"] == "formco"
 
 
-def test_billing_webhook_route_uses_adapter_and_csrf(client, monkeypatch):
-    csrf = set_session(client, unlocked=True)
-
-    class FakeAdapter:
-        def process_webhook(self, payload, signature=None):
-            return {"ok": True, "payload": payload, "signature": signature, "event_id": "evt_1"}
-
-    monkeypatch.setattr(billing, "get_billing_adapter", lambda: FakeAdapter())
-    r = client.post("/api/billing/webhook", json={"id": "evt_1", "type": "invoice.paid"}, headers={"X-CSRF-Token": csrf, "Stripe-Signature": "sig"})
-    assert r.status_code == 200
-    body = r.json()
-    assert body["ok"] is True
-    assert body["result"]["signature"] == "sig"
-
-
 def test_saas_admin_requires_unlock_and_tenant_errors(client, monkeypatch):
     monkeypatch.setenv(mode.SPMS_MODE_ENV, "demo")
     csrf = set_session(client, unlocked=False)
@@ -121,17 +106,3 @@ def test_saas_tenant_form_metadata_invalid(client, monkeypatch):
             headers={"X-CSRF-Token": csrf},
         )
         assert r.status_code == 400
-
-
-def test_billing_webhook_invalid_json_and_adapter_error(client, monkeypatch):
-    csrf = set_session(client, unlocked=True)
-
-    class BadAdapter:
-        def process_webhook(self, payload, signature=None):
-            raise ValueError("bad webhook")
-
-    monkeypatch.setattr(billing, "get_billing_adapter", lambda: BadAdapter())
-    r = client.post("/api/billing/webhook", json={"id": "evt_1"}, headers={"X-CSRF-Token": csrf})
-    assert r.status_code == 400
-    r = client.post("/api/billing/webhook", data="not-json", headers={"Content-Type": "application/json", "X-CSRF-Token": csrf})
-    assert r.status_code == 400

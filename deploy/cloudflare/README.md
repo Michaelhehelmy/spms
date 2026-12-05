@@ -60,7 +60,7 @@ If keys are unset, Turnstile enforcement is disabled (local/self-hosted default 
 Recommended for `/settings`, staging, and internal ops endpoints.
 
 - Create Access application/policy in Cloudflare Zero Trust.
-- Set `SPMS_CF_ACCESS_ENABLED=1` to enable the in-app guard: SPMS requires `Cf-Access-Authenticated-User-Email` or `Cf-Access-Jwt-Assertion` on non-exempt paths (health/static/billing webhook exempt).
+- Set `SPMS_CF_ACCESS_ENABLED=1` to enable the in-app guard: SPMS requires `Cf-Access-Authenticated-User-Email` or `Cf-Access-Jwt-Assertion` on non-exempt paths (health/static exempt).
 - Optional in-app JWT verification: set `SPMS_CF_ACCESS_JWT_VERIFY=1`, `SPMS_CF_ACCESS_TEAM_DOMAIN` (or `SPMS_CF_ACCESS_JWKS_URL`), and `SPMS_CF_ACCESS_AUD`; install `PyJWT` in runtime. If not configured/available, SPMS falls back to trusted-edge header-presence.
 - **Important:** edge enforcement is still recommended. Ensure Cloudflare Access/Tunnel strips spoofed headers.
 - Example tunnel config: `deploy/cloudflare/cloudflared-config.example.yml`.
