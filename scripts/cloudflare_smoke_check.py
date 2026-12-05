@@ -43,7 +43,9 @@ def _http_get(url: str, timeout: int) -> tuple[int, str]:
     try:
         conn.connect()
         if is_https:
-            conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=host)
+            tls_context = ssl.create_default_context()
+            tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            conn.sock = tls_context.wrap_socket(conn.sock, server_hostname=host)
         conn.request("GET", target, headers={"Accept": "application/json", "User-Agent": "spms-smoke-check/1.0"})
         resp = conn.getresponse()
         body = resp.read().decode("utf-8", errors="replace")
