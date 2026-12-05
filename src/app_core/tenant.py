@@ -263,6 +263,6 @@ def provision_tenant(
     if len(params) > 0:
         params.append(key)
         set_sql = ", ".join(sets)
-        db.execute("UPDATE saas_tenants SET " + set_sql + " WHERE tenant_key=?", tuple(params))
+        db.execute("UPDATE saas_tenants SET " + set_sql + " WHERE tenant_key=?", tuple(params))  # nosec B608 - fixed column names; values bound
     updated = get_tenant(key)
     return updated or existing
