@@ -34,7 +34,7 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements/ci-bootstrap-tools.txt
           case "${{ matrix.python-version }}" in
-            3.12) python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt -r requirements/dev-linux-cp312.txt -r requirements/e2e-linux-cp312.txt ;;
+            3.12) python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt -r requirements/dev-linux-cp312.txt -r requirements/e2e-linux-cp312.txt -r requirements/ci-numpy.txt ;;
             *) echo "Unsupported Python version for hash-pinned CI deps: ${{ matrix.python-version }}" >&2; exit 1 ;;
           esac
           python -m playwright install --with-deps chromium firefox webkit
@@ -64,7 +64,7 @@ jobs:
           PYTHONPATH: src
         run: |
           echo "::group::AuthZ and invariant checks"
-          python -m pytest tests -q --maxfail=20 --randomly-seed=1337 -m "authz or invariant"
+          python -m pytest tests -q --maxfail=20 --randomly-seed=1337 --import-mode=importlib -m "authz or invariant"
           echo "::endgroup::"
 
       - name: Run full test suite
@@ -172,7 +172,7 @@ jobs:
             echo "Updated existing issue #${existing}"
           else
             if ! gh label list --repo "$REPO" --json name --jq '.[].name' | grep -qx "$label"; then
-              gh label create "$label" --repo "$REPO" --color "B60205" --description "Automated CI failure reports" >/dev/null 2>&1
+              gh label create "$label" --repo "$REPO" --color "B60205" --description "Automated CI failure reports"
             fi
             gh issue create --repo "$REPO" --title "$title" --label "$label" --body-file "$body_file"
           fi
