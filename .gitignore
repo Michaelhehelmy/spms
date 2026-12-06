@@ -80,3 +80,5 @@ safety-report*
 pip-audit*.json
 syft*.json
 grype*.json
+.unlazy/
+oracle.key
