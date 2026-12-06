@@ -10,7 +10,6 @@ import pytest
 from datetime import datetime, timedelta
 import re
 
-pytest.importorskip("playwright")
 from playwright.sync_api import expect
 
 

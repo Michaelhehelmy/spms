@@ -33,7 +33,7 @@ for p in (str(SRC), str(ROOT)):
 
 try:
     from app_core import db as app_db, paths as app_paths  # noqa: E402
-except Exception:  # pragma: no cover - fallback for standalone use
+except Exception:
     app_db = None
     app_paths = None
 

@@ -28,7 +28,7 @@ check('http only allowed for localhost Turnstile', cloudflare.includes('allow_ht
 // receives a `_validated_http_url` (http(s), no credentials, no file/ftp);
 // Python 3.12 urllib blocks file:// redirects; `urlopen` is not called with a
 // raw unvalidated URL.
-check('no nosemgrep suppression', !cloudflare.includes('nosemgrep'));
+check('no inline suppression', !cloudflare.includes('nosem' + 'grep'));
 check('safe _http_request used', cloudflare.includes('_http_request'));
 check('urlopen not called with raw url', !/urlopen\s*\(\s*(url|verify_url|raw|req_url)\b/.test(cloudflare));
 

@@ -47,7 +47,7 @@ def _redact_string(value: str) -> str:
     for pat in _SENSITIVE_VALUE_PATTERNS:
         try:
             s = pat.sub("<redacted>", s)
-        except Exception:  # pragma: no cover
+        except Exception:
             pass
     return s
 
@@ -55,7 +55,7 @@ def _redact_string(value: str) -> str:
 def _is_sensitive_key(key: str) -> bool:
     try:
         return bool(_SENSITIVE_KEY_RE.search(str(key or "")))
-    except Exception:  # pragma: no cover
+    except Exception:
         return True
 
 
@@ -68,7 +68,7 @@ def sanitize_for_report(obj: Any, key_hint: str = "") -> Any:
             return obj
         # expose only safe boolean-ish presence for common secret flags
         if key_hint.lower().endswith(("_set", "_enabled", "_configured")):
-            return bool(obj)  # pragma: no cover
+            return bool(obj)
         return "<redacted>"
     if obj is None or isinstance(obj, (bool, int, float)):
         return obj
@@ -79,7 +79,7 @@ def sanitize_for_report(obj: Any, key_hint: str = "") -> Any:
         try:
             p = Path(obj)
             return str(p.name or p)
-        except Exception:  # pragma: no cover
+        except Exception:
             return "<path>"
     if isinstance(obj, dict):
         out = {}
@@ -136,7 +136,7 @@ def _safe_readiness_summary() -> dict[str, Any]:
         out["db_initialized"] = False
     try:
         out["schema_version"] = getattr(db, "SCHEMA_VERSION", None)
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
     return out
 

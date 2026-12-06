@@ -18,11 +18,11 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from app_core import paths, services
 try:
     from app_core import mode as _app_mode
-except Exception:  # pragma: no cover
+except Exception:
     _app_mode = None
 try:
     from app_core import cloudflare as _cloudflare
-except Exception:  # pragma: no cover
+except Exception:
     _cloudflare = None
 
 SESSION_COOKIE = "pm_session"
@@ -75,7 +75,7 @@ def _env_int(name: str, default: int, *, min_v: int = 1, max_v: int = 100000) ->
     try:
         v = int(os.environ.get(name, str(default)))
         return max(min_v, min(max_v, v))
-    except Exception:  # pragma: no cover
+    except Exception:
         return default
 
 
@@ -264,7 +264,7 @@ def get_current_user(request: Request) -> dict[str, Any] | None:
                 "display_name": u.get("display_name") or u.get("username"),
                 "role": u.get("role") or "staff",
             }
-    except Exception:  # pragma: no cover
+    except Exception:
         return None
     return None
 
@@ -283,7 +283,7 @@ def clear_current_user(request: Request) -> None:
     try:
         sess = get_session(request)
         sess.pop(_WEB_USER_KEY, None)
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
 
 
@@ -389,7 +389,7 @@ def has_permission(request: Request, permission: str) -> bool:
             return True
         # unknown/unsupported permission in strict mode for non-privileged role: deny
         return False
-    except Exception:  # pragma: no cover
+    except Exception:
         return True
 
 
@@ -403,7 +403,7 @@ def _session_timeout_minutes() -> int:
     try:
         timeout = int(services.get_setting("session_timeout_min", "5"))
         timeout = max(1, timeout)
-    except Exception:  # pragma: no cover
+    except Exception:
         timeout = 5
     try:
         if _app_mode and _app_mode.is_demo():
@@ -451,12 +451,12 @@ def _client_ip(request: Request) -> str:
     try:
         if request.client and request.client.host:
             peer = str(request.client.host)
-    except Exception:  # pragma: no cover
+    except Exception:
         peer = "unknown"
     try:
         if _cloudflare is not None:
             return str(_cloudflare.resolve_client_ip(peer, request.headers))
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
     return peer
 
@@ -608,7 +608,7 @@ def sync_backend_session_if_possible() -> None:
     session state internally. Web authorization decisions MUST NOT rely on this."""
     try:
         services.touch_session()
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
 
 
@@ -622,7 +622,7 @@ def unlock(request: Request, password: str) -> bool:
         try:
             if not services.unlock_session(password):
                 services.touch_session()
-        except Exception:  # pragma: no cover
+        except Exception:
             pass
         logger.info("web_auth_event event=unlock_success scope=unlock")
         return True
@@ -637,7 +637,7 @@ def lock(request: Request) -> None:
     sess.pop("unlocked", None)
     try:
         services.lock_session()
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
     logger.info("web_auth_event event=lock")
 
@@ -651,7 +651,7 @@ def safe_download_path(kind: str, name: str) -> Path:
         raise HTTPException(status_code=400, detail="Invalid file")
     safe_name = Path(raw_name).name
     if safe_name != raw_name or not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", safe_name):
-        raise HTTPException(status_code=400, detail="Invalid file")  # pragma: no cover
+        raise HTTPException(status_code=400, detail="Invalid file")
     if kind not in ("export", "invoice"):
         raise HTTPException(status_code=400, detail="Invalid file")
     base = paths.EXPORT_DIR if kind == "export" else paths.INVOICE_DIR
@@ -659,8 +659,8 @@ def safe_download_path(kind: str, name: str) -> Path:
     # Resolve against trusted base directory only after strict name validation.
     try:
         entries = {p.name: p for p in base_r.iterdir() if p.is_file()}
-    except Exception:  # pragma: no cover
-        raise HTTPException(status_code=404, detail="File not found")  # pragma: no cover
+    except Exception:
+        raise HTTPException(status_code=404, detail="File not found")
     selected = entries.get(safe_name)
     if selected is None:
         raise HTTPException(status_code=404, detail="File not found")
@@ -693,7 +693,7 @@ def redirect(url: str, status: int = 303) -> RedirectResponse:
     ):
         path = parts.path or "/"
         if not path.startswith("/"):
-            path = "/" + path  # pragma: no cover
+            path = "/" + path
         # Reject traversal and disallowed characters to avoid unsafe redirects.
         segments = [seg for seg in path.split("/") if seg not in ("", ".")]
         if ".." not in segments and all(ch >= " " and ch != "\x7f" for ch in ref):

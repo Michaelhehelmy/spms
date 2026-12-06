@@ -272,21 +272,21 @@ def _map_propose_to_execute(action_type: str) -> str | None:
 # ── Durable pending action + idempotency helpers ──────────────────────────────
 
 
-def _json_dumps(value: Any) -> str:  # pragma: no cover
+def _json_dumps(value: Any) -> str:
     try:
         return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    except Exception:  # pragma: no cover
+    except Exception:
         return "{}"
 
 
-def _json_loads(value: Any, default: Any) -> Any:  # pragma: no cover
+def _json_loads(value: Any, default: Any) -> Any:
     if value is None or value == "":
         return default
     if isinstance(value, (dict, list)):
         return value
     try:
         return json.loads(value)
-    except Exception:  # pragma: no cover
+    except Exception:
         return default
 
 
@@ -345,7 +345,7 @@ def _pending_row_to_dict(row: Any) -> dict[str, Any] | None:
     else:
         try:
             d = {k: row[k] for k in row.keys()}
-        except Exception:  # pragma: no cover
+        except Exception:
             return None
     payload = _json_loads(d.get("payload_json"), {})
     prechecks = _json_loads(d.get("precheck_json"), {})
@@ -586,7 +586,7 @@ def reserve_idempotency(
     except sqlite3.IntegrityError:
         existing = get_execution_by_idempotency(src, at, key)
         return {"ok": True, "reserved": False, "existing": existing, "record": existing}
-    except Exception as e:  # pragma: no cover
+    except Exception as e:
         logger.exception("reserve_idempotency failed")
         return {"ok": False, "reserved": False, "existing": None, "record": None, "error": str(e)}
 
@@ -723,7 +723,7 @@ def create_proposal(
             outcome="blocked" if pol.get("effect") == "deny" else "proposed",
         )
         if pol.get("effect") == "deny":
-            return {  # pragma: no cover
+            return {
                 "ok": False,
                 "status": "denied",
                 "action_type": action_type,
@@ -735,7 +735,7 @@ def create_proposal(
                 "prechecks": prechecks,
                 "policy": pol,
             }
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
 
     action_id = _generate_action_id()
@@ -794,7 +794,7 @@ def create_proposal(
             saved["session_id"] = sid
             saved["actor"] = actr
             return saved
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.exception("Failed to persist pending action proposal; returning in-memory proposal")
     return proposal
 
@@ -1000,95 +1000,95 @@ def _best_effort_verification(
         result = exec_out.get("result") if isinstance(exec_out, Mapping) else None
 
         def _check(name: str, ok: bool, detail: str = "") -> None:
-            out["checks"].append({"name": name, "ok": bool(ok), "detail": detail})  # pragma: no cover
-            if not ok:  # pragma: no cover
-                out["ok"] = False  # pragma: no cover
+            out["checks"].append({"name": name, "ok": bool(ok), "detail": detail})
+            if not ok:
+                out["ok"] = False
 
         if execute_type == "execute_add_pos_item":
-            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))  # pragma: no cover
-            pos_id = _int(affected.get("pos_id"))  # pragma: no cover
-            pos_ids = affected.get("pos_ids") if isinstance(affected.get("pos_ids"), list) else []  # pragma: no cover
-            if rid:  # pragma: no cover
-                charges = services.get_pos_charges(rid) or []  # pragma: no cover
-                out["checked"] = True  # pragma: no cover
-                if pos_id:  # pragma: no cover
-                    found = any(_int(getattr(r, "id", None) if not isinstance(r, dict) else r.get("id")) == pos_id for r in charges)  # pragma: no cover
-                    _check("pos_charge_present", found, f"pos_id={pos_id}")  # pragma: no cover
-                elif pos_ids:  # pragma: no cover
-                    ids = {_int(x) for x in pos_ids}  # pragma: no cover
-                    found_any = any(_int(getattr(r, "id", None) if not isinstance(r, dict) else r.get("id")) in ids for r in charges)  # pragma: no cover
-                    _check("pos_charges_present", found_any, f"pos_ids={sorted([i for i in ids if i])[:10]}")  # pragma: no cover
-                else:  # pragma: no cover
-                    _check("reservation_charges_readable", True, f"rows={len(charges)}")  # pragma: no cover
-            else:  # pragma: no cover
-                out["message"] = "No reservation_id available for verification"  # pragma: no cover
+            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))
+            pos_id = _int(affected.get("pos_id"))
+            pos_ids = affected.get("pos_ids") if isinstance(affected.get("pos_ids"), list) else []
+            if rid:
+                charges = services.get_pos_charges(rid) or []
+                out["checked"] = True
+                if pos_id:
+                    found = any(_int(getattr(r, "id", None) if not isinstance(r, dict) else r.get("id")) == pos_id for r in charges)
+                    _check("pos_charge_present", found, f"pos_id={pos_id}")
+                elif pos_ids:
+                    ids = {_int(x) for x in pos_ids}
+                    found_any = any(_int(getattr(r, "id", None) if not isinstance(r, dict) else r.get("id")) in ids for r in charges)
+                    _check("pos_charges_present", found_any, f"pos_ids={sorted([i for i in ids if i])[:10]}")
+                else:
+                    _check("reservation_charges_readable", True, f"rows={len(charges)}")
+            else:
+                out["message"] = "No reservation_id available for verification"
         elif execute_type == "execute_complete_walkin_sale":
-            pay_id = _int(affected.get("payment_id") or (result.get("payment_id") if isinstance(result, dict) else None))  # pragma: no cover
-            pos_ids = affected.get("pos_ids") or (result.get("pos_ids") if isinstance(result, dict) else None)  # pragma: no cover
-            if pay_id or pos_ids:  # pragma: no cover
-                out["checked"] = True  # pragma: no cover
-                if pay_id:  # pragma: no cover
-                    row = services.get_payment(pay_id) if hasattr(services, "get_payment") else None  # pragma: no cover
-                    if row is not None:  # pragma: no cover
-                        _check("payment_present", True, f"payment_id={pay_id}")  # pragma: no cover
-                    else:  # pragma: no cover
-                        # fallback read-only probe  # pragma: no cover
-                        recent = services.get_recent_payments(limit=50) if hasattr(services, "get_recent_payments") else []  # pragma: no cover
-                        found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pay_id for r in (recent or []))  # pragma: no cover
-                        _check("payment_present", bool(found) or not recent, f"payment_id={pay_id}")  # pragma: no cover
-                if isinstance(pos_ids, list) and pos_ids:  # pragma: no cover
-                    _check("pos_ids_returned", True, f"count={len(pos_ids)}")  # pragma: no cover
-            else:  # pragma: no cover
-                out["message"] = "No payment/pos IDs returned for verification"  # pragma: no cover
+            pay_id = _int(affected.get("payment_id") or (result.get("payment_id") if isinstance(result, dict) else None))
+            pos_ids = affected.get("pos_ids") or (result.get("pos_ids") if isinstance(result, dict) else None)
+            if pay_id or pos_ids:
+                out["checked"] = True
+                if pay_id:
+                    row = services.get_payment(pay_id) if hasattr(services, "get_payment") else None
+                    if row is not None:
+                        _check("payment_present", True, f"payment_id={pay_id}")
+                    else:
+                        # fallback read-only probe
+                        recent = services.get_recent_payments(limit=50) if hasattr(services, "get_recent_payments") else []
+                        found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pay_id for r in (recent or []))
+                        _check("payment_present", bool(found) or not recent, f"payment_id={pay_id}")
+                if isinstance(pos_ids, list) and pos_ids:
+                    _check("pos_ids_returned", True, f"count={len(pos_ids)}")
+            else:
+                out["message"] = "No payment/pos IDs returned for verification"
         elif execute_type == "execute_record_payment":
             pay_id = _int(affected.get("payment_id") or (result.get("payment_id") if isinstance(result, dict) else None))
             rid = _int(affected.get("reservation_id") or args.get("reservation_id"))
             if pay_id and hasattr(services, "get_payment"):
-                row = services.get_payment(pay_id)  # pragma: no cover
-                out["checked"] = True  # pragma: no cover
-                _check("payment_present", bool(row), f"payment_id={pay_id}")  # pragma: no cover
+                row = services.get_payment(pay_id)
+                out["checked"] = True
+                _check("payment_present", bool(row), f"payment_id={pay_id}")
             elif pay_id and rid and hasattr(services, "get_payments_for_reservation"):
-                rows = services.get_payments_for_reservation(rid) or []  # pragma: no cover
-                out["checked"] = True  # pragma: no cover
-                found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pay_id for r in rows)  # pragma: no cover
-                _check("payment_present", found, f"payment_id={pay_id}")  # pragma: no cover
+                rows = services.get_payments_for_reservation(rid) or []
+                out["checked"] = True
+                found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pay_id for r in rows)
+                _check("payment_present", found, f"payment_id={pay_id}")
             elif rid and hasattr(services, "get_payments_for_reservation"):
-                rows = services.get_payments_for_reservation(rid) or []  # pragma: no cover
-                out["checked"] = True  # pragma: no cover
-                _check("payments_readable", True, f"rows={len(rows)}")  # pragma: no cover
+                rows = services.get_payments_for_reservation(rid) or []
+                out["checked"] = True
+                _check("payments_readable", True, f"rows={len(rows)}")
             else:
                 out["message"] = "No payment verification source available"
-        elif execute_type == "execute_book_activity":  # pragma: no cover
-            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))  # pragma: no cover
-            pos_id = _int(affected.get("pos_id"))  # pragma: no cover
-            if rid:  # pragma: no cover
-                charges = services.get_pos_charges(rid) or []  # pragma: no cover
-                out["checked"] = True  # pragma: no cover
-                if pos_id:  # pragma: no cover
-                    found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pos_id for r in charges)  # pragma: no cover
-                    _check("activity_charge_present", found, f"pos_id={pos_id}")  # pragma: no cover
-                else:  # pragma: no cover
-                    _check("reservation_charges_readable", True, f"rows={len(charges)}")  # pragma: no cover
-            else:  # pragma: no cover
-                out["message"] = "No reservation_id available for verification"  # pragma: no cover
-        elif execute_type == "execute_create_reservation":  # pragma: no cover
-            rid = _int(affected.get("reservation_id") or result)  # pragma: no cover
-            if rid:  # pragma: no cover
-                row = services.get_reservation(rid)  # pragma: no cover
-                out["checked"] = True  # pragma: no cover
-                _check("reservation_exists", bool(row), f"reservation_id={rid}")  # pragma: no cover
-                if isinstance(row, dict):  # pragma: no cover
-                    st = _norm_str(row.get("status"))  # pragma: no cover
-                    if st:  # pragma: no cover
-                        _check("reservation_status_present", True, st)  # pragma: no cover
-            else:  # pragma: no cover
-                out["message"] = "No reservation_id returned for verification"  # pragma: no cover
+        elif execute_type == "execute_book_activity":
+            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))
+            pos_id = _int(affected.get("pos_id"))
+            if rid:
+                charges = services.get_pos_charges(rid) or []
+                out["checked"] = True
+                if pos_id:
+                    found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pos_id for r in charges)
+                    _check("activity_charge_present", found, f"pos_id={pos_id}")
+                else:
+                    _check("reservation_charges_readable", True, f"rows={len(charges)}")
+            else:
+                out["message"] = "No reservation_id available for verification"
+        elif execute_type == "execute_create_reservation":
+            rid = _int(affected.get("reservation_id") or result)
+            if rid:
+                row = services.get_reservation(rid)
+                out["checked"] = True
+                _check("reservation_exists", bool(row), f"reservation_id={rid}")
+                if isinstance(row, dict):
+                    st = _norm_str(row.get("status"))
+                    if st:
+                        _check("reservation_status_present", True, st)
+            else:
+                out["message"] = "No reservation_id returned for verification"
 
         if out["checked"] and not out["message"]:
-            out["message"] = "Verified by read-only check" if out["ok"] else "Verification found a mismatch"  # pragma: no cover
+            out["message"] = "Verified by read-only check" if out["ok"] else "Verification found a mismatch"
         elif not out["checked"] and not out["message"]:
-            out["message"] = "Verification skipped (no suitable read-only check)"  # pragma: no cover
-    except Exception as e:  # pragma: no cover
+            out["message"] = "Verification skipped (no suitable read-only check)"
+    except Exception as e:
         logger.debug("best-effort verification failed for %s", execute_type, exc_info=True)
         out.update({"ok": False, "checked": False, "message": f"Verification error: {e}"})
     return out
@@ -1106,13 +1106,13 @@ def execute_pending_action(
     """
     # Backward-compat: routes may pass password/proof/request kwargs
     if form_proofs is None and isinstance(kwargs.get("proof"), Mapping):
-        form_proofs = kwargs.get("proof")  # pragma: no cover
+        form_proofs = kwargs.get("proof")
     elif form_proofs is None and kwargs.get("proof") is not None:
-        form_proofs = {"confirmed": True, "proof": kwargs.get("proof")}  # pragma: no cover
+        form_proofs = {"confirmed": True, "proof": kwargs.get("proof")}
     if isinstance(kwargs.get("password"), str) and kwargs.get("password"):
-        fp = dict(form_proofs or {})  # pragma: no cover
-        fp.setdefault("password", kwargs.get("password"))  # pragma: no cover
-        form_proofs = fp  # pragma: no cover
+        fp = dict(form_proofs or {})
+        fp.setdefault("password", kwargs.get("password"))
+        form_proofs = fp
     explicit_idempotency_key = kwargs.get("idempotency_key")
     explicit_source = kwargs.get("source")
     persist = kwargs.get("persist")
@@ -1168,7 +1168,7 @@ def execute_pending_action(
     action_type = _norm_str(pending_action.get("action_type"))
     execute_type = _norm_str(pending_action.get("execute_action_type")) or _map_propose_to_execute(action_type)
     if not execute_type or execute_type not in _EXECUTORS:
-        return {  # pragma: no cover
+        return {
             "ok": False,
             "status": "invalid",
             "result": None,
@@ -1280,22 +1280,22 @@ def execute_pending_action(
             metadata=_ameta,
         )
         if pol.get("effect") == "deny":
-            try:  # pragma: no cover
-                policy_engine.log_decision(  # pragma: no cover
-                    pol,  # pragma: no cover
-                    session_id=str((merged_ctx or {}).get("session_id") or ""),  # pragma: no cover
-                    actor=str((merged_ctx or {}).get("actor") or ""),  # pragma: no cover
-                    actor_user_id=(merged_ctx or {}).get("actor_user_id"),  # pragma: no cover
-                    actor_role=str((merged_ctx or {}).get("actor_role") or ""),  # pragma: no cover
-                    message=str(pending_action.get("summary") or ""),  # pragma: no cover
-                    intent=str(pending_action.get("intent") or ""),  # pragma: no cover
-                    action_type=execute_type,  # pragma: no cover
-                    args=normalized_args,  # pragma: no cover
-                    outcome="blocked",  # pragma: no cover
-                )  # pragma: no cover
-            except Exception:  # pragma: no cover
-                logger.debug("policy log failed on deny", exc_info=True)  # pragma: no cover
-            return {  # pragma: no cover
+            try:
+                policy_engine.log_decision(
+                    pol,
+                    session_id=str((merged_ctx or {}).get("session_id") or ""),
+                    actor=str((merged_ctx or {}).get("actor") or ""),
+                    actor_user_id=(merged_ctx or {}).get("actor_user_id"),
+                    actor_role=str((merged_ctx or {}).get("actor_role") or ""),
+                    message=str(pending_action.get("summary") or ""),
+                    intent=str(pending_action.get("intent") or ""),
+                    action_type=execute_type,
+                    args=normalized_args,
+                    outcome="blocked",
+                )
+            except Exception:
+                logger.debug("policy log failed on deny", exc_info=True)
+            return {
                 "ok": False,
                 "status": "denied",
                 "result": None,
@@ -1307,14 +1307,14 @@ def execute_pending_action(
                 "action_type": action_type,
                 "execute_action_type": execute_type,
             }
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("policy evaluation failed at execute", exc_info=True)
         pol = pol or {}
 
     resolved = prechecks.get("resolved") or {}
 
     # Reserve idempotency before execution to prevent double-execution on replay/race.
-    if idem_key:  # pragma: no cover
+    if idem_key:
         try:
             resv = reserve_idempotency(
                 source, execute_type, idem_key,
@@ -1361,9 +1361,9 @@ def execute_pending_action(
                             "UPDATE assistant_action_executions SET status='reserved', updated_at=?, error='', action_id=CASE WHEN ?<>'' THEN ? ELSE action_id END WHERE source=? AND action_type=? AND idempotency_key=?",
                             (_iso_now(), action_id, action_id, source, execute_type, idem_key),
                         )
-                    except Exception:  # pragma: no cover
+                    except Exception:
                         logger.debug("Failed to reset failed idempotency record; continuing", exc_info=True)
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.debug("idempotency reservation failed; continuing without durable reservation", exc_info=True)
 
     should_persist = bool(persist or pending_action.get("_durable") or merged_ctx.get("persist_pending_action") or merged_ctx.get("durable_actions"))
@@ -1400,7 +1400,7 @@ def execute_pending_action(
                     args=normalized_args,
                     outcome="executed" if verification.get("ok", True) else "executed_verify_warning",
                 )
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.debug("policy log failed on execute", exc_info=True)
         if idem_key or should_persist or action_id:
             try:
@@ -1416,7 +1416,7 @@ def execute_pending_action(
                     idempotency_key=idem_key,
                     payload_hash=payload_hash,
                 )
-            except Exception:  # pragma: no cover
+            except Exception:
                 logger.debug("Failed to persist executed action state", exc_info=True)
         return result
     except Exception as e:
@@ -1435,7 +1435,7 @@ def execute_pending_action(
                     args=normalized_args,
                     outcome="failed",
                 )
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.debug("policy log failed on execute failure", exc_info=True)
         fail_result = {
             "ok": False,
@@ -1464,6 +1464,6 @@ def execute_pending_action(
                     idempotency_key=idem_key,
                     payload_hash=payload_hash,
                 )
-            except Exception:  # pragma: no cover
+            except Exception:
                 logger.debug("Failed to persist failed action state", exc_info=True)
         return fail_result

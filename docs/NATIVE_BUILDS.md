@@ -96,7 +96,7 @@ python -m nuitka \
   --output-dir=dist/nuitka \
   --output-filename=spms \
   launcher.py
-chmod +x dist/nuitka/spms* || true
+chmod +x dist/nuitka/spms*
 # Output: dist/nuitka/spms or dist/nuitka/spms.bin (single-file binary)
 # Optional: wrap in an AppImage using appimagetool (see scripts/community_native_build.sh / CI workflow)
 # No-FUSE fallback: ./spms-linux-x64.AppImage --appimage-extract-and-run

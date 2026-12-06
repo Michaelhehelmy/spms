@@ -126,7 +126,7 @@ fetch_setup_if_needed() {
   else
     return 1
   fi
-  chmod +x "$TMP_SETUP" 2>/dev/null || true
+  chmod +x "$TMP_SETUP" 2>/dev/null
   FETCHED_SETUP="$TMP_SETUP"
   return 0
 }
@@ -144,10 +144,10 @@ main() {
   # Idempotent clone or update (never delete runtime data dirs/files).
   if [ -d "$INSTALL_DIR/.git" ]; then
     log "Updating existing checkout in $INSTALL_DIR"
-    [ -f "$INSTALL_DIR/.git/index.lock" ] && { warn "Removing stale .git/index.lock"; rm -f "$INSTALL_DIR/.git/index.lock" || true; }
-    git -C "$INSTALL_DIR" merge --abort >/dev/null 2>&1 || true
-    git -C "$INSTALL_DIR" rebase --abort >/dev/null 2>&1 || true
-    git -C "$INSTALL_DIR" cherry-pick --abort >/dev/null 2>&1 || true
+    [ -f "$INSTALL_DIR/.git/index.lock" ] && { warn "Removing stale .git/index.lock"; rm -f "$INSTALL_DIR/.git/index.lock"; }
+    git -C "$INSTALL_DIR" merge --abort >/dev/null 2>&1
+    git -C "$INSTALL_DIR" rebase --abort >/dev/null 2>&1
+    git -C "$INSTALL_DIR" cherry-pick --abort >/dev/null 2>&1
     if ! git -C "$INSTALL_DIR" fetch --all --tags --prune; then
       warn "git fetch failed; continuing with existing local checkout."
     fi
@@ -155,7 +155,7 @@ main() {
       warn "REPAIR=1: resetting local source to origin/$BRANCH (discards local source changes/untracked files inside repo; PM_DATA_DIR/external runtime data unaffected)"
       git -C "$INSTALL_DIR" checkout -B "$BRANCH" "origin/$BRANCH" || git -C "$INSTALL_DIR" checkout "$BRANCH" || { err "Repair checkout failed for branch '$BRANCH'."; exit 1; }
       git -C "$INSTALL_DIR" reset --hard "origin/$BRANCH" || { err "Repair reset failed."; exit 1; }
-      git -C "$INSTALL_DIR" clean -fd >/dev/null 2>&1 || true
+      git -C "$INSTALL_DIR" clean -fd >/dev/null 2>&1
       # if a different pinned ref was requested, checkout after repair
       if [ -n "$GIT_REF" ] && [ "$GIT_REF" != "$BRANCH" ]; then
         log "Checking out requested ref after repair: $GIT_REF"
@@ -166,17 +166,17 @@ main() {
         fi
       fi
     else
-      _dirty_porcelain="$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null || true)"
+      _dirty_porcelain="$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)"
       if [ -n "$_dirty_porcelain" ]; then
-        _d_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^ D\|^D' || true)
-        _m_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^ M\|^M\|^MM' || true)
-        _u_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^??' || true)
-        _other_count=$(printf '%s\n' "$_dirty_porcelain" | grep -vc '^ D\|^D\|^ M\|^M\|^MM\|^??' || true)
+        _d_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^ D\|^D')
+        _m_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^ M\|^M\|^MM')
+        _u_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^??')
+        _other_count=$(printf '%s\n' "$_dirty_porcelain" | grep -vc '^ D\|^D\|^ M\|^M\|^MM\|^??')
         warn "Local changes detected in $INSTALL_DIR (deleted=${_d_count} modified=${_m_count} untracked=${_u_count} other=${_other_count})."
-        git -C "$INSTALL_DIR" status --short --branch 2>/dev/null || true
-        printf '%s\n' "$_dirty_porcelain" | head -n 40 >&2 || true
+        git -C "$INSTALL_DIR" status --short --branch 2>/dev/null
+        printf '%s\n' "$_dirty_porcelain" | head -n 40 >&2
         _total_lines=$(printf '%s\n' "$_dirty_porcelain" | wc -l | tr -d ' ')
-        [ "$_total_lines" -gt 40 ] && warn "... and $((_total_lines - 40)) more lines omitted" || true
+        [ "$_total_lines" -gt 40 ] && warn "... and $((_total_lines - 40)) more lines omitted"
         if [ "$_d_count" -gt 0 ] && [ "$_m_count" -eq 0 ] && [ "$_other_count" -eq 0 ]; then
           warn "Only tracked files are deleted (no local modifications). Safe recovery: git -C \"$INSTALL_DIR\" reset --hard HEAD (restores deleted tracked files; keeps untracked files)."
         fi
@@ -212,7 +212,7 @@ main() {
       : # handled after repair above
     else
       log "Checking out requested ref: $GIT_REF"
-      git -C "$INSTALL_DIR" fetch --all --tags --prune >/dev/null 2>&1 || true
+      git -C "$INSTALL_DIR" fetch --all --tags --prune >/dev/null 2>&1
       if git -C "$INSTALL_DIR" rev-parse --verify --quiet "refs/remotes/origin/$GIT_REF" >/dev/null; then
         git -C "$INSTALL_DIR" checkout -B "$GIT_REF" "origin/$GIT_REF" || git -C "$INSTALL_DIR" checkout "$GIT_REF"
       else

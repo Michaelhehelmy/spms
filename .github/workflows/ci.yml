@@ -94,9 +94,8 @@ jobs:
           if-no-files-found: ignore
 
   typecheck:
-    name: Type check (pyright, non-blocking baseline)
+    name: Type check (pyright)
     runs-on: ubuntu-latest
-    continue-on-error: true
     env:
       PYTHONPATH: src
     steps:
@@ -166,11 +165,13 @@ jobs:
           } >"$body_file"
           # Dedupe by exact open issue title with automation label.
           # shellcheck disable=SC2016
-          existing="$(gh issue list --repo "$REPO" --state open --label "$label" --search "$title in:title" --json number,title --jq --arg t "$title" '.[] | select(.title==$t) | .number' 2>/dev/null | head -n1 || true)"
+          existing="$(gh issue list --repo "$REPO" --state open --label "$label" --search "$title in:title" --json number,title --jq --arg t "$title" '.[] | select(.title==$t) | .number' 2>/dev/null | head -n1)"
           if [ -n "${existing}" ] && [ "${existing}" != "null" ]; then
             gh issue comment "$existing" --repo "$REPO" --body-file "$body_file" >/dev/null
             echo "Updated existing issue #${existing}"
           else
-            gh label create "$label" --repo "$REPO" --color "B60205" --description "Automated CI failure reports" >/dev/null 2>&1 || true
+            if ! gh label list --repo "$REPO" --json name --jq '.[].name' | grep -qx "$label"; then
+              gh label create "$label" --repo "$REPO" --color "B60205" --description "Automated CI failure reports" >/dev/null 2>&1
+            fi
             gh issue create --repo "$REPO" --title "$title" --label "$label" --body-file "$body_file"
           fi

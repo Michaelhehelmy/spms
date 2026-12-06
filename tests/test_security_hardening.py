@@ -71,7 +71,7 @@ def test_turnstile_rejects_file_scheme_before_urlopen(monkeypatch):
     monkeypatch.setenv(cloudflare.TURNSTILE_SECRET_KEY_ENV, "secret")
     monkeypatch.setenv(cloudflare.TURNSTILE_VERIFY_URL_ENV, "file:///etc/passwd")
 
-    def _boom(*a, **k):  # pragma: no cover - must not be called
+    def _boom(*a, **k):
         raise AssertionError("urlopen must not be called for invalid scheme")
 
     monkeypatch.setattr(cloudflare.urllib.request, "urlopen", _boom)

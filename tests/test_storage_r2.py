@@ -71,7 +71,7 @@ def test_r2_get_missing_raises_filenotfound():
         st.get_bytes("nope")
     except FileNotFoundError:
         pass
-    else:  # pragma: no cover
+    else:
         raise AssertionError("expected FileNotFoundError")
 
 

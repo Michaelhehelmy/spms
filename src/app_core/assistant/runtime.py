@@ -142,14 +142,14 @@ def _llm_config():
             # Smart OFF: deterministic/template behavior only (no LLM model calls)
             provider = "deterministic_only"
             if response_mode == "full_llm":
-                response_mode = "talking"  # pragma: no cover
+                response_mode = "talking"
         model_path = (
             services.get_setting("assistant_local_model_path", "")
             or os.environ.get("ASSISTANT_LOCAL_MODEL_PATH", "")
             or ""
         ).strip()
         if not model_path and b is not None and b.gguf_path and Path(b.gguf_path).exists():
-            model_path = str(b.gguf_path)  # pragma: no cover
+            model_path = str(b.gguf_path)
         if not model_path:
             for candidate in [
                 PROJECT_ROOT / "models" / "assistant-smollm2-360m-q4_k_m.gguf",
@@ -157,8 +157,8 @@ def _llm_config():
                 PROJECT_ROOT / "data" / "models" / "assistant-smollm2-360m-q4_k_m.gguf",
             ]:
                 if candidate.exists():
-                    model_path = str(candidate)  # pragma: no cover
-                    break  # pragma: no cover
+                    model_path = str(candidate)
+                    break
         n_ctx = int(services.get_setting("assistant_local_n_ctx", "2048") or 2048)
     except Exception:
         smart_enabled = False
@@ -199,7 +199,7 @@ def _get_local_llm():
     global _LOCAL_LLM_CACHE
     cfg = _llm_config()
     if not cfg.get("local_available"):
-        return None  # pragma: no cover
+        return None
     if _LOCAL_LLM_CACHE is not None:
         return _LOCAL_LLM_CACHE or None
     try:
@@ -216,14 +216,14 @@ def _get_local_llm():
 def _local_llm_generate(prompt: str, max_tokens: int = 512, temperature: float = 0.2) -> str | None:
     llm = _get_local_llm()
     if llm is None:
-        return None  # pragma: no cover
+        return None
     try:
         out = llm(prompt, max_tokens=max_tokens, temperature=temperature, stop=["</s>", "User:", "Manager question:"])
         if isinstance(out, dict):
             txt = ((out.get("choices") or [{}])[0].get("text") or "").strip()
             return txt or None
         return str(out).strip() or None
-    except Exception:  # pragma: no cover
+    except Exception:
         return None
 
 
@@ -347,7 +347,7 @@ def llm_route(message: str, history: list[dict] | None = None, config: dict | No
     intent = cls.get("intent") or "capabilities_help"
     slots = {**slots, **(cls.get("slots") or {})}
     if intent == "compound_multi_intent":
-        core = _execute_compound(message, slots, ui_context=None)  # pragma: no cover
+        core = _execute_compound(message, slots, ui_context=None)
     else:
         core = _execute_single(intent, message, slots, ui_context=None)
     core.setdefault("source", "local_grounded")
@@ -604,7 +604,7 @@ def _ui_guidance(message: str, ui_context=None):
                 for x in labels:
                     k = x.lower()
                     if k in seen:
-                        continue  # pragma: no cover
+                        continue
                     seen.add(k)
                     uniq.append(x)
                 if uniq:
@@ -731,7 +731,7 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
         pass
     try:
         services.touch_session()
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("assistant.chat: failed to touch session", exc_info=True)
 
     # UI navigation/help and action confirm/cancel guards
@@ -749,7 +749,7 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
             ):
                 ui_res.setdefault("pending_action", _get_pending_from_ui(ui_context))
             return ui_res
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("assistant.chat: ui guidance failed", exc_info=True)
 
     config = _pkg()._llm_config()
@@ -776,10 +776,10 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
         from . import memory as _mem
         mem_ctx = _mem.load_for_chat(ui_context=ui_context, history=history)
         if mem_ctx.get("slots"):
-            for k, v in mem_ctx["slots"].items():  # pragma: no cover
-                slots.setdefault(k, v)  # pragma: no cover
-    except Exception:  # pragma: no cover
-        mem_ctx = {}  # pragma: no cover
+            for k, v in mem_ctx["slots"].items():
+                slots.setdefault(k, v)
+    except Exception:
+        mem_ctx = {}
 
     # Policy gate (V1) - deterministic allow/ask/deny
     policy_decision = {"effect": "allow", "reason": "", "matched_rule_id": "", "sensitive": False, "requires_confirmation": False}
@@ -798,11 +798,11 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
             actor_role=str((ui_context or {}).get("actor_role") or ""), message=message, intent=intent,
             action_type=str((ui_context or {}).get("action_type") or ""), args=slots, outcome="evaluated",
         )
-    except Exception:  # pragma: no cover
-        policy_decision = {"effect": "allow", "reason": "", "matched_rule_id": "", "sensitive": False, "requires_confirmation": False}  # pragma: no cover
+    except Exception:
+        policy_decision = {"effect": "allow", "reason": "", "matched_rule_id": "", "sensitive": False, "requires_confirmation": False}
 
     if policy_decision.get("effect") == "deny":
-        core = {  # pragma: no cover
+        core = {
             "ok": False,
             "intent": intent,
             "answer": f"I can’t help with that request. {policy_decision.get('reason') or 'Denied by assistant policy.'}",
@@ -847,7 +847,7 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
     try:
         from . import memory as _mem
         _mem.update_after_chat(message=message, result=core, ui_context=ui_context, history=history)
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
 
     # Knowledge-grounded GGUF answer when tool result is weak but assistant knowledge is strong
@@ -871,9 +871,9 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
                     # ensure grounded: if model somehow drops key, prefer core; here we trust but keep core data
                     core["answer"] = polished
                     core["source"] = f"talking_local+{core.get('core_source', 'core')}"
-                    core["talking_model"] = "local_gguf"  # pragma: no cover
+                    core["talking_model"] = "local_gguf"
                 else:
-                    core["source"] = core.get("core_source") or core.get("source")  # pragma: no cover
+                    core["source"] = core.get("core_source") or core.get("source")
             elif mode == "core":
                 core["source"] = core.get("core_source") or core.get("source")
     else:
@@ -890,7 +890,7 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
                 core["source"] = f"talking_local+{core.get('core_source', 'core')}"
                 core["talking_model"] = "deterministic"
             else:
-                core["source"] = core.get("core_source") or core.get("source")  # pragma: no cover
+                core["source"] = core.get("core_source") or core.get("source")
         elif mode == "core":
             core["source"] = core.get("core_source") or core.get("source")
 
@@ -898,7 +898,7 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
     if core.get("resolved_guest_id"):
         try:
             core.setdefault("slots", {})["guest_id"] = core["resolved_guest_id"]
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.debug("assistant.chat: failed to propagate resolved_guest_id", exc_info=True)
 
     # V2: on-demand playbooks + ranked business map (deterministic, grounded)
@@ -906,12 +906,12 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
         if core.get("relevant_playbooks") is None:
             from . import playbooks as _pbs
             core["relevant_playbooks"] = _pbs.find_relevant(message=message, intent=str(core.get("intent") or ""), limit=3)
-    except Exception:  # pragma: no cover
+    except Exception:
         core.setdefault("relevant_playbooks", [])
     try:
         if core.get("business_map") is None:
             from . import business_map as _bmap
             core["business_map"] = _bmap.rank(message=message, intent=str(core.get("intent") or ""), limit=5)
-    except Exception:  # pragma: no cover
+    except Exception:
         core.setdefault("business_map", [])
     return core

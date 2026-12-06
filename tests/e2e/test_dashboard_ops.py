@@ -9,7 +9,6 @@ import pytest
 
 import re
 
-pytest.importorskip("playwright")
 from playwright.sync_api import expect
 
 

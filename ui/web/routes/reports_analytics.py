@@ -55,7 +55,7 @@ def reports(request: Request, tab: str = "generate"):
         pass
     tab = (tab or "generate").strip().lower()
     if tab not in {"generate", "downloads"}:
-        tab = "generate"  # pragma: no cover
+        tab = "generate"
     return render(
         request,
         "reports/index.html",

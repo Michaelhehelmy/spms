@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-np = pytest.importorskip("numpy")
+import numpy as np
 
 from app_core.assistant import nlu
 

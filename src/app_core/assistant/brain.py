@@ -168,7 +168,7 @@ def validate_brain(data: Any) -> list[str]:
         if not isinstance(data.get(key), list):
             errors.append(f"{key} must be a list")
     if "playbooks" in data and not isinstance(data.get("playbooks"), list):
-        errors.append("playbooks must be a list")  # pragma: no cover
+        errors.append("playbooks must be a list")
     if not isinstance(data.get("workflows"), dict):
         errors.append("workflows must be an object")
     if not isinstance(data.get("boundaries", []), list):
@@ -257,7 +257,7 @@ def normalize_brain(data: dict[str, Any], tools: dict[str, dict[str, Any]] | Non
     if isinstance(data.get("playbooks"), list):
         out["playbooks"] = [p for p in data["playbooks"] if isinstance(p, dict)]
     elif "playbooks" not in out:
-        out["playbooks"] = []  # pragma: no cover
+        out["playbooks"] = []
     # Ensure name fallback
     if not str(out.get("agent", {}).get("name") or "").strip():
         out["agent"]["name"] = "Manager Assistant"
@@ -325,8 +325,8 @@ def _default_tools() -> dict[str, dict[str, Any]]:
         from .tools import TOOLS
 
         return TOOLS
-    except Exception:  # pragma: no cover
-        return {}  # pragma: no cover
+    except Exception:
+        return {}
 
 
 def _resolve_default_brain_path() -> Path:
@@ -338,9 +338,9 @@ def _resolve_default_brain_path() -> Path:
             bp = Path(b.brain_path)
             if bp.exists():
                 return bp
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
-    return BRAIN_PATH  # pragma: no cover
+    return BRAIN_PATH
 
 
 def load_brain(path: Path | None = None, tools: dict[str, dict[str, Any]] | None = None, *, force: bool = False) -> Brain:
@@ -349,7 +349,7 @@ def load_brain(path: Path | None = None, tools: dict[str, dict[str, Any]] | None
     tools = tools if tools is not None else _default_tools()
     try:
         mtime = p.stat().st_mtime if p.exists() else None
-    except OSError:  # pragma: no cover - defensive filesystem edge case
+    except OSError:
         mtime = None
     if not force and _BRAIN_CACHE is not None and p == _BRAIN_CACHE.path and mtime == _BRAIN_MTIME:
         return _BRAIN_CACHE
@@ -365,7 +365,7 @@ def load_brain(path: Path | None = None, tools: dict[str, dict[str, Any]] | None
             logger.warning("Failed to load agent_brain.json; using default brain", exc_info=True)
             data = build_default_brain(tools)
     else:
-        data = build_default_brain(tools)  # pragma: no cover
+        data = build_default_brain(tools)
 
     _BRAIN_CACHE = Brain(data=data, path=p, mtime=mtime)
     _BRAIN_MTIME = mtime
@@ -382,7 +382,7 @@ def save_brain(data: dict[str, Any], path: Path | None = None) -> Path:
     p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     try:
         _BRAIN_MTIME = p.stat().st_mtime
-    except OSError:  # pragma: no cover - defensive filesystem edge case
+    except OSError:
         _BRAIN_MTIME = None
     _BRAIN_CACHE = Brain(data=deepcopy(data), path=p, mtime=_BRAIN_MTIME)
     return p

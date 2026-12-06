@@ -378,14 +378,14 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             try:
                 response = await call_next(request)
             except HTTPException as e:
-                logger.info(  # pragma: no cover
-                    "web_http_exception method=%s path=%s status=%s detail=%s",  # pragma: no cover
-                    request.method,  # pragma: no cover
-                    request.url.path,  # pragma: no cover
-                    e.status_code,  # pragma: no cover
-                    _safe_detail(getattr(e, "detail", "")),  # pragma: no cover
-                )  # pragma: no cover
-                raise  # pragma: no cover
+                logger.info(
+                    "web_http_exception method=%s path=%s status=%s detail=%s",
+                    request.method,
+                    request.url.path,
+                    e.status_code,
+                    _safe_detail(getattr(e, "detail", "")),
+                )
+                raise
             except Exception as exc:
                 error_ref = f"err-{int(time.time())}"
                 err_type = type(exc).__name__
@@ -440,12 +440,12 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             try:
                 if _actor_token is not None and hasattr(services, "reset_current_actor"):
                     services.reset_current_actor(_actor_token)
-            except Exception:  # pragma: no cover
+            except Exception:
                 pass
             try:
                 if _tenant_token is not None:
                     tenant.reset_current_tenant_id(_tenant_token)
-            except Exception:  # pragma: no cover
+            except Exception:
                 pass
         # Avoid duplicating session cookie if endpoint/earlier handler already set it.
         has_session_cookie = any(
@@ -470,7 +470,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     request_id,
                     bool(deps.is_unlocked(request)),
                 )
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.debug("web_request_log_failed", exc_info=True)
         return response
 
@@ -498,7 +498,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         from ui.web.routes import assistant as assistant_routes
 
         app.include_router(assistant_routes.router)
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.warning("Assistant module unavailable; /assistant routes disabled", exc_info=True)
     app.include_router(settings_branding.router)
     app.include_router(files.router)

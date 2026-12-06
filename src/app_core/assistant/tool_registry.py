@@ -30,7 +30,7 @@ def _normalize_tool_metadata(meta: dict[str, Any] | None = None, **kwargs: Any) 
             return []
         if isinstance(val, (list, tuple, set)):
             return [str(x).strip() for x in val if str(x).strip()]
-        return [str(val).strip()]  # pragma: no cover
+        return [str(val).strip()]
 
     required_slots = _str_list(raw.get("required_slots"))
     optional_slots = _str_list(raw.get("optional_slots"))
@@ -177,7 +177,7 @@ def register_tools_dict(tools: dict[str, dict[str, Any]], *, source: str = "tool
     for tool_id, spec in (tools or {}).items():
         fn = (spec or {}).get("fn")
         if not callable(fn):
-            continue  # pragma: no cover
+            continue
         meta = {
             "description": spec.get("description", ""),
             "parameters": spec.get("parameters", {}),

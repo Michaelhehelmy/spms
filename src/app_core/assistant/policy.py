@@ -62,12 +62,12 @@ def _now_iso() -> str:
 
 def _json_loads(raw: Any, default):
     if raw is None:
-        return default  # pragma: no cover
+        return default
     if isinstance(raw, (dict, list)):
-        return raw  # pragma: no cover
+        return raw
     try:
         return json.loads(raw)
-    except Exception:  # pragma: no cover
+    except Exception:
         return default
 
 
@@ -77,12 +77,12 @@ def _norm(s: Any) -> str:
 
 def _patterns_match(patterns: list[Any] | None, value: str) -> bool:
     if not patterns:
-        return True  # pragma: no cover
+        return True
     v = _norm(value)
     for p in patterns:
         ps = _norm(p)
         if not ps:
-            continue  # pragma: no cover
+            continue
         if ps == "*":
             return True
         if ps.lower() == v.lower():
@@ -91,16 +91,16 @@ def _patterns_match(patterns: list[Any] | None, value: str) -> bool:
         if ps.endswith("*") and v.lower().startswith(ps[:-1].lower()):
             return True
         if ps.startswith("*") and v.lower().endswith(ps[1:].lower()):
-            return True  # pragma: no cover
+            return True
         # regex if looks like regex
         if ps.startswith("(?") or ("\\" in ps and len(ps) > 2):
-            try:  # pragma: no cover
+            try:
                 import re
 
-                if re.search(ps, v):  # pragma: no cover
-                    return True  # pragma: no cover
-            except Exception:  # pragma: no cover
-                pass  # pragma: no cover
+                if re.search(ps, v):
+                    return True
+            except Exception:
+                pass
     return False
 
 
@@ -111,19 +111,19 @@ def load_property_rules() -> list[dict[str, Any]]:
     # JSON array preferred
     parsed = _json_loads(raw, None)
     if isinstance(parsed, list):
-        rules = [r for r in parsed if isinstance(r, dict)]  # pragma: no cover
-        return rules  # pragma: no cover
+        rules = [r for r in parsed if isinstance(r, dict)]
+        return rules
     # line-based simple rules: "deny: action_type=...; reason=..."
     rules: list[dict[str, Any]] = []
     for i, line in enumerate(raw.splitlines(), start=1):
         ln = line.strip()
         if not ln or ln.startswith("#"):
-            continue  # pragma: no cover
+            continue
         if ":" in ln:
             eff, rest = ln.split(":", 1)
             eff = eff.strip().lower()
             if eff not in _EFFECTS:
-                eff = "ask"  # pragma: no cover
+                eff = "ask"
             rule = {"id": f"property-line-{i}", "effect": eff, "reason": rest.strip() or "Property rule"}
             # parse simple k=v; pairs
             for part in rest.split(";"):
@@ -139,7 +139,7 @@ def load_property_rules() -> list[dict[str, Any]]:
                         rule["reason"] = v
             rules.append(rule)
         else:
-            rules.append({"id": f"property-line-{i}", "effect": "ask", "reason": ln})  # pragma: no cover
+            rules.append({"id": f"property-line-{i}", "effect": "ask", "reason": ln})
     return rules
 
 
@@ -193,7 +193,7 @@ def evaluate(
     for rule in rules:
         effect = _norm(rule.get("effect")).lower()
         if effect not in _EFFECTS:
-            continue  # pragma: no cover
+            continue
         # match conditions
         if rule.get("intent_patterns") and not _patterns_match(list(rule.get("intent_patterns") or []), it):
             # allow '*' to match empty intent only when explicitly '*'
@@ -213,20 +213,20 @@ def evaluate(
                     if re.search(str(p), msg):
                         ok = True
                         break
-                except Exception:  # pragma: no cover
-                    continue  # pragma: no cover
+                except Exception:
+                    continue
             if not ok:
                 continue
         if rule.get("roles"):
-            roles = [str(r).lower() for r in (rule.get("roles") or [])]  # pragma: no cover
-            if "*" not in roles and role.lower() not in roles:  # pragma: no cover
-                continue  # pragma: no cover
+            roles = [str(r).lower() for r in (rule.get("roles") or [])]
+            if "*" not in roles and role.lower() not in roles:
+                continue
         if rule.get("requires_unlock") is True and not unlocked:
             # rule applies only when unlocked; skip
-            continue  # pragma: no cover
+            continue
         if rule.get("requires_unlock") is False and unlocked:
             # can still match
-            pass  # pragma: no cover
+            pass
         # matched - last match wins
         decision["effect"] = effect
         decision["matched_rule_id"] = _norm(rule.get("id"))
@@ -262,7 +262,7 @@ def evaluate(
 
     # Deny always wins over ask/allow for safety; last-match already applied, but keep deny.
     if decision["effect"] not in _EFFECTS:
-        decision["effect"] = "ask"  # pragma: no cover
+        decision["effect"] = "ask"
     return decision
 
 
@@ -271,7 +271,7 @@ def log_decision(decision: Mapping[str, Any], *, session_id: str = "", actor: st
                  args: Mapping[str, Any] | None = None, outcome: str = "") -> None:
     enabled = str(services.get_setting("assistant_policy_audit_enabled", "true")).lower() == "true"
     if not enabled:
-        return  # pragma: no cover
+        return
     try:
         args_summary = {}
         for k, v in dict(args or {}).items():
@@ -281,7 +281,7 @@ def log_decision(decision: Mapping[str, Any], *, session_id: str = "", actor: st
             else:
                 sv = v
                 if isinstance(sv, str) and len(sv) > 120:
-                    sv = sv[:117] + "..."  # pragma: no cover
+                    sv = sv[:117] + "..."
                 args_summary[k] = sv
         with db.connect() as conn:
             conn.execute(
@@ -308,8 +308,8 @@ def log_decision(decision: Mapping[str, Any], *, session_id: str = "", actor: st
                 ),
             )
             conn.commit()
-    except Exception:  # pragma: no cover
-        logger.exception("assistant policy audit log failed")  # pragma: no cover
+    except Exception:
+        logger.exception("assistant policy audit log failed")
 
 
 def list_policy_audit(limit: int = 100) -> list[dict[str, Any]]:
@@ -326,8 +326,8 @@ def list_policy_audit(limit: int = 100) -> list[dict[str, Any]]:
                 d[k] = _json_loads(d.get(k), {})
             out.append(d)
         return out
-    except Exception:  # pragma: no cover
-        return []  # pragma: no cover
+    except Exception:
+        return []
 
 
 def validate_policy_config(action_policy_json: str = "", property_rules: str = "") -> dict[str, Any]:
@@ -341,11 +341,11 @@ def validate_policy_config(action_policy_json: str = "", property_rules: str = "
         parsed = []
     for i, r in enumerate(parsed):
         if not isinstance(r, dict):
-            errors.append(f"Rule {i} must be an object.")  # pragma: no cover
-            continue  # pragma: no cover
+            errors.append(f"Rule {i} must be an object.")
+            continue
         eff = _norm(r.get("effect")).lower()
         if eff not in _EFFECTS:
-            errors.append(f"Rule {i} has invalid effect '{r.get('effect')}'. Use allow/ask/deny.")  # pragma: no cover
+            errors.append(f"Rule {i} has invalid effect '{r.get('effect')}'. Use allow/ask/deny.")
         rules.append({
             "id": _norm(r.get("id")) or f"rule-{i+1}",
             "effect": eff if eff in _EFFECTS else "ask",
@@ -362,7 +362,7 @@ def validate_policy_config(action_policy_json: str = "", property_rules: str = "
             services.set_setting("assistant_property_rules", property_rules)
             prop = load_property_rules()
             services.set_setting("assistant_property_rules", old)
-        except Exception:  # pragma: no cover
+        except Exception:
             prop = []
     return {"ok": not errors, "errors": errors, "warnings": warnings, "rules": rules, "property_rules": prop, "effective_count": len(DEFAULT_SAFETY_RULES) + len(prop) + len(rules)}
 

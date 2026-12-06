@@ -29,7 +29,7 @@ def _batch_map(batch_ids):
     warn = 7
     try:
         warn = int(services.get_setting("expiry_warn_days", "7") or 7)
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("web.guests: failed to read expiry_warn_days, using default", exc_info=True)
     out = {}
     for r in rows:
@@ -85,7 +85,7 @@ def guests(request: Request, q: str = "", tab: str = "directory"):
     rows = services.get_all_guests(q)
     tab = (tab or "directory").strip().lower()
     if tab not in {"directory"}:
-        tab = "directory"  # pragma: no cover
+        tab = "directory"
     return render(request, "guests/list.html", {"title": "Guests", "q": q, "rows": rows, "active_tab": tab})
 
 

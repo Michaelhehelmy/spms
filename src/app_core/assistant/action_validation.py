@@ -64,10 +64,10 @@ def _row_to_dict(row: Any) -> Any:
     try:
         if hasattr(row, "keys"):
             return {k: row[k] for k in row.keys()}
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
     if isinstance(row, dict):
-        return dict(row)  # pragma: no cover
+        return dict(row)
     return row
 
 
@@ -132,7 +132,7 @@ def _parse_expiry(expires_at: Any) -> datetime | None:
     except Exception:
         try:
             return datetime.strptime(_norm_str(expires_at).replace("Z", ""), "%Y-%m-%dT%H:%M:%S")
-        except Exception:  # pragma: no cover
+        except Exception:
             return None
 
 
@@ -235,7 +235,7 @@ def resolve_guest(args: Mapping[str, Any] | None) -> dict[str, Any]:
 def _match_inventory_candidate(item: Mapping[str, Any], key: str) -> bool:
     k = key.strip().lower()
     if not k:
-        return False  # pragma: no cover
+        return False
     for field in ("item_name", "name", "sku", "barcode"):
         v = _norm_str(item.get(field)).lower()
         if v and v == k:
@@ -244,7 +244,7 @@ def _match_inventory_candidate(item: Mapping[str, Any], key: str) -> bool:
         iid = _int_or_none(item.get("id"))
         if iid is not None and str(iid) == key.strip():
             return True
-    except Exception:  # pragma: no cover
+    except Exception:
         pass
     return False
 
@@ -282,15 +282,15 @@ def resolve_inventory_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
             except Exception:
                 try:
                     candidates = services.get_inventory_items(query=name) or []
-                except Exception:  # pragma: no cover
-                    candidates = []  # pragma: no cover
+                except Exception:
+                    candidates = []
             normed = [_row_to_dict(c) for c in candidates if c]
             out["resolved"]["inventory_matches"] = normed[:10]
             exact = [c for c in normed if _match_inventory_candidate(c, name)]
             if len(exact) == 1:
                 item = exact[0]
             elif len(normed) == 1:
-                item = normed[0]  # pragma: no cover
+                item = normed[0]
             elif len(normed) > 1:
                 _add_error(
                     out, f"Inventory item '{name}' is ambiguous ({len(normed)} matches); specify item_id/sku/barcode"
@@ -500,7 +500,7 @@ def check_availability(args: Mapping[str, Any] | None, room_id: int | None = Non
                 for r in [_row_to_dict(x) for x in avail_rooms]
             }
             out["resolved"]["available_room_ids"] = sorted([i for i in avail_ids if i])
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.debug("check_availability: get_rooms_available_between failed", exc_info=True)
     except Exception as e:
         logger.debug("check_availability failed", exc_info=True)
@@ -514,7 +514,7 @@ def check_availability(args: Mapping[str, Any] | None, room_id: int | None = Non
 
 def _merge_child(out: dict[str, Any], child: Mapping[str, Any] | None, *, namespace: str | None = None) -> None:
     if not isinstance(child, Mapping):
-        return  # pragma: no cover
+        return
     out["errors"].extend(child.get("errors") or [])
     out["warnings"].extend(child.get("warnings") or [])
     checks = child.get("checks") or []
@@ -542,7 +542,7 @@ def _money_round(v: float | None) -> float | None:
         return None
     try:
         return round(float(v), 2)
-    except Exception:  # pragma: no cover
+    except Exception:
         return v
 
 
@@ -572,7 +572,7 @@ def preview_add_pos_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
     stock_qty = None
     try:
         allow_negative = str(services.get_setting("allow_negative_stock", "false")).lower() == "true"
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("preview_add_pos_item: failed to read allow_negative_stock", exc_info=True)
     if isinstance(item, dict):
         stock_qty = _float_or_none(item.get("stock_qty"))
@@ -591,7 +591,7 @@ def preview_add_pos_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
     batch = (batch_res.get("resolved") or {}).get("batch") if isinstance(batch_res.get("resolved"), dict) else None
     if isinstance(item, dict) and qty is not None and qty > 0:
         if batch and _float_or_none(batch.get("quantity_remaining")) is not None:
-            pass  # pragma: no cover
+            pass
         elif stock_qty is not None and qty > stock_qty + 1e-9 and not allow_negative:
             _add_error(out, f"Insufficient stock: {stock_qty} available, {qty} requested")
             _check(out, "stock_sufficient", False, f"available={stock_qty}")
@@ -602,8 +602,8 @@ def preview_add_pos_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
     if qty is not None and price_arg is not None:
         try:
             subtotal = _money_round(float(price_arg) * float(qty))
-        except Exception:  # pragma: no cover
-            subtotal = None  # pragma: no cover
+        except Exception:
+            subtotal = None
 
     tax_preview = None
     if subtotal is not None:
@@ -617,7 +617,7 @@ def preview_add_pos_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
                     "city_tax": _money_round(_float_or_none(t.get("city_tax"))),
                     "gross": _money_round(_float_or_none(t.get("gross"))),
                 }
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.debug("preview_add_pos_item: tax preview unavailable", exc_info=True)
 
     out["preview"] = {
@@ -694,9 +694,9 @@ def preview_complete_walkin_sale(args: Mapping[str, Any] | None) -> dict[str, An
         if qty is None or qty <= 0:
             _add_error(child, f"Item {idx + 1}: qty must be positive")
         if not desc:
-            _add_error(child, f"Item {idx + 1}: desc is required")  # pragma: no cover
+            _add_error(child, f"Item {idx + 1}: desc is required")
         if price is None or price < 0:
-            _add_error(child, f"Item {idx + 1}: price is required")  # pragma: no cover
+            _add_error(child, f"Item {idx + 1}: price is required")
         line_total = None
         if qty is not None and price is not None:
             line_total = _money_round(qty * price)
@@ -783,7 +783,7 @@ def preview_record_payment(args: Mapping[str, Any] | None) -> dict[str, Any]:
         try:
             if rid:
                 balance = _float_or_none(services.calculate_guest_balance(rid))
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.debug("preview_record_payment: balance lookup failed rid=%s", rid, exc_info=True)
     if amount is not None and balance is not None and amount - balance > 0.01:
         _add_warning(out, f"Payment amount {amount} exceeds current balance due {balance}")
@@ -891,7 +891,7 @@ def preview_create_reservation(args: Mapping[str, Any] | None) -> dict[str, Any]
     if co and not _parse_iso(co):
         _add_error(out, "check_out must be YYYY-MM-DD")
     if not ci or not co:
-        _add_error(out, "check_in and check_out are required")  # pragma: no cover
+        _add_error(out, "check_in and check_out are required")
 
     est_total = _money_round(rate * nights) if (rate is not None and isinstance(nights, int) and nights > 0) else None
     out["preview"] = {
@@ -1007,7 +1007,7 @@ def build_prechecks(
                 args=dict(args or {}),
                 outcome="precheck_" + str(pol.get("effect") or "unknown"),
             )
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("build_prechecks: policy evaluation failed", exc_info=True)
     return out
 

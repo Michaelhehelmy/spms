@@ -119,7 +119,7 @@ def list_feedback(limit: int = 100, status: str | None = None):
                     d[j.replace("_json", "")] = {}
             out.append(d)
         return out
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.warning("assistant.list_feedback: failed to read assistant feedback", exc_info=True)
         return []
 
@@ -153,7 +153,7 @@ def get_correction_exemplars(limit: int = 800):
                 )
                 slots = {}
             out.append({"text": r["message"], "label": intent, "slots": slots})
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("assistant.get_correction_exemplars: failed to load correction exemplars", exc_info=True)
     return out
 
@@ -163,7 +163,7 @@ _EXEMPLAR_CACHE = None
 
 def _jaccard(a, b):
     if not a or not b:
-        return 0.0  # pragma: no cover
+        return 0.0
     inter = len(a & b)
     union = len(a | b)
     return inter / union if union else 0.0
@@ -182,7 +182,7 @@ def exemplar_match(text: str, threshold: float = 0.70):
     for ex in _EXEMPLAR_CACHE:
         tn = _norm_text(ex.get("text") or "")
         if not tn:
-            continue  # pragma: no cover
+            continue
         if tn == qn:
             return {
                 "intent": ex["label"],
@@ -245,7 +245,7 @@ def _load_sklearn_router():
         )
         pstr = str(path)
         if _SKLEARN_CACHE is not None and _SKLEARN_CACHE_PATH == pstr:
-            return _SKLEARN_CACHE or None  # pragma: no cover
+            return _SKLEARN_CACHE or None
         _SKLEARN_CACHE_PATH = pstr
         if not path.exists():
             _SKLEARN_CACHE = False
@@ -271,7 +271,7 @@ def _load_setfit_router():
         )
         pstr = str(path)
         if _SETFIT_CACHE is not None and _SETFIT_CACHE_PATH == pstr:
-            return _SETFIT_CACHE or None  # pragma: no cover
+            return _SETFIT_CACHE or None
         _SETFIT_CACHE_PATH = pstr
         if not path.exists():
             _SETFIT_CACHE = False
@@ -313,20 +313,20 @@ def _predict_intent_ml(text: str):
                 labels = model.predict([text])
                 label = _first_prediction(labels)
                 if not label:
-                    return None  # pragma: no cover
+                    return None
                 conf = 0.7
                 try:
                     probs = model.predict_proba([text])
                     p = probs[0] if hasattr(probs, "__len__") else probs
                     arr = list(p.tolist() if hasattr(p, "tolist") else p)
                     conf = float(max(arr)) if arr else conf
-                except Exception:  # pragma: no cover
+                except Exception:
                     logger.debug(
                         "assistant._predict_intent_ml: setfit predict_proba unavailable; using default confidence",
                         exc_info=True,
                     )
                 return {"intent": str(label), "confidence": float(conf), "router": "setfit"}
-            except Exception:  # pragma: no cover
+            except Exception:
                 logger.debug("assistant._predict_intent_ml: setfit prediction failed", exc_info=True)
         if mode == "setfit":
             return None
@@ -351,13 +351,13 @@ def _predict_intent_ml(text: str):
                             exps = [
                                 math.exp(float(v)) for v in (vals.tolist() if hasattr(vals, "tolist") else list(vals))
                             ]
-                            s = sum(exps) or 1.0  # pragma: no cover
-                            conf = float(max(exps) / s)  # pragma: no cover
-                    except Exception:  # pragma: no cover
+                            s = sum(exps) or 1.0
+                            conf = float(max(exps) / s)
+                    except Exception:
                         logger.debug(
                             "assistant._predict_intent_ml: sklearn confidence estimation failed", exc_info=True
                         )
                     return {"intent": str(pred), "confidence": float(conf), "router": "sklearn"}
-            except Exception:  # pragma: no cover
+            except Exception:
                 logger.debug("assistant._predict_intent_ml: sklearn prediction failed", exc_info=True)
     return None

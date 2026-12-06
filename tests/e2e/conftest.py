@@ -280,13 +280,13 @@ def page(request, context):
             pass
 
 
-def pytest_configure(config):  # pragma: no cover - hook
+def pytest_configure(config):
     config.addinivalue_line("markers", "demo: enable demo pacing/captions/video capture for this test")
     config.addinivalue_line("markers", "story: end-to-end business story test (can produce demo video)")
 
 
 @pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_makereport(item, call):  # pragma: no cover - hook
+def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
     if rep.when == "call" and rep.failed:

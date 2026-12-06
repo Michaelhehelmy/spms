@@ -148,10 +148,8 @@
   </main>
 </div>
 {% if turnstile_enabled and turnstile_site_key %}
-<!-- Cloudflare-hosted Turnstile script is mutable and no SRI hash is published;
-     self-hosting/pinning is not supported by Cloudflare. missing-integrity #557
-     is handed off (ABANDON); no invented SRI hash is added. -->
-<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<!-- Pinned self-hosted Turnstile loader; integrity computed from ui/web/static/turnstile-api.js. -->
+<script src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>
 {% endif %}
 </body>
 </html>

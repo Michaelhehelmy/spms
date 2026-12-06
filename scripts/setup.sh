@@ -121,16 +121,16 @@ install_system_packages() {
 clone_or_update() {
   if [ -d "$INSTALL_DIR/.git" ]; then
     log "Updating existing repo in $INSTALL_DIR (data-preserving)"
-    [ -f "$INSTALL_DIR/.git/index.lock" ] && { warn "Removing stale .git/index.lock"; rm -f "$INSTALL_DIR/.git/index.lock" || true; }
-    git -C "$INSTALL_DIR" merge --abort >/dev/null 2>&1 || true
-    git -C "$INSTALL_DIR" rebase --abort >/dev/null 2>&1 || true
-    git -C "$INSTALL_DIR" cherry-pick --abort >/dev/null 2>&1 || true
+    [ -f "$INSTALL_DIR/.git/index.lock" ] && { warn "Removing stale .git/index.lock"; rm -f "$INSTALL_DIR/.git/index.lock"; }
+    git -C "$INSTALL_DIR" merge --abort >/dev/null 2>&1
+    git -C "$INSTALL_DIR" rebase --abort >/dev/null 2>&1
+    git -C "$INSTALL_DIR" cherry-pick --abort >/dev/null 2>&1
     git -C "$INSTALL_DIR" fetch --all --tags --prune || warn "git fetch failed; continuing with existing checkout."
     if [ "$REPAIR" = "1" ]; then
       warn "REPAIR=1: resetting local source to origin/$BRANCH (discards local source changes/untracked files inside repo; PM_DATA_DIR/external runtime data unaffected)"
       git -C "$INSTALL_DIR" checkout -B "$BRANCH" "origin/$BRANCH" || git -C "$INSTALL_DIR" checkout "$BRANCH" || { err "Repair checkout failed"; exit 1; }
       git -C "$INSTALL_DIR" reset --hard "origin/$BRANCH" || { err "Repair reset failed"; exit 1; }
-      git -C "$INSTALL_DIR" clean -fd >/dev/null 2>&1 || true
+      git -C "$INSTALL_DIR" clean -fd >/dev/null 2>&1
       if [ -n "$GIT_REF" ] && [ "$GIT_REF" != "$BRANCH" ]; then
         log "Checking out requested ref after repair: $GIT_REF"
         if git -C "$INSTALL_DIR" rev-parse --verify --quiet "refs/remotes/origin/$GIT_REF" >/dev/null; then
@@ -140,17 +140,17 @@ clone_or_update() {
         fi
       fi
     else
-      _dirty_porcelain="$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null || true)"
+      _dirty_porcelain="$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)"
       if [ -n "$_dirty_porcelain" ]; then
-        _d_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^ D\|^D' || true)
-        _m_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^ M\|^M\|^MM' || true)
-        _u_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^??' || true)
-        _other_count=$(printf '%s\n' "$_dirty_porcelain" | grep -vc '^ D\|^D\|^ M\|^M\|^MM\|^??' || true)
+        _d_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^ D\|^D')
+        _m_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^ M\|^M\|^MM')
+        _u_count=$(printf '%s\n' "$_dirty_porcelain" | grep -c '^??')
+        _other_count=$(printf '%s\n' "$_dirty_porcelain" | grep -vc '^ D\|^D\|^ M\|^M\|^MM\|^??')
         warn "Local changes detected in $INSTALL_DIR (deleted=${_d_count} modified=${_m_count} untracked=${_u_count} other=${_other_count})."
-        git -C "$INSTALL_DIR" status --short --branch 2>/dev/null || true
-        printf '%s\n' "$_dirty_porcelain" | head -n 40 >&2 || true
+        git -C "$INSTALL_DIR" status --short --branch 2>/dev/null
+        printf '%s\n' "$_dirty_porcelain" | head -n 40 >&2
         _total_lines=$(printf '%s\n' "$_dirty_porcelain" | wc -l | tr -d ' ')
-        [ "$_total_lines" -gt 40 ] && warn "... and $((_total_lines - 40)) more lines omitted" || true
+        [ "$_total_lines" -gt 40 ] && warn "... and $((_total_lines - 40)) more lines omitted"
         if [ "$_d_count" -gt 0 ] && [ "$_m_count" -eq 0 ] && [ "$_other_count" -eq 0 ]; then
           warn "Only tracked files are deleted (no local modifications). Safe recovery: git -C \"$INSTALL_DIR\" reset --hard HEAD (restores deleted tracked files; keeps untracked files)."
         fi
@@ -176,7 +176,7 @@ clone_or_update() {
           git -C "$INSTALL_DIR" pull --ff-only origin "$GIT_REF" 2>/dev/null || git -C "$INSTALL_DIR" pull --ff-only 2>/dev/null || { err "git pull --ff-only failed. Rerun with REPAIR=1/FORCE_RESET=1 or resolve manually."; exit 1; }
         fi
       else
-        git -C "$INSTALL_DIR" checkout "$BRANCH" 2>/dev/null || true
+        git -C "$INSTALL_DIR" checkout "$BRANCH" 2>/dev/null
         git -C "$INSTALL_DIR" pull --ff-only origin "$BRANCH" 2>/dev/null || git -C "$INSTALL_DIR" pull --ff-only 2>/dev/null || { err "git pull --ff-only failed. Rerun with REPAIR=1/FORCE_RESET=1 or resolve manually."; exit 1; }
       fi
     fi
@@ -199,7 +199,7 @@ setup_venv_and_deps() {
     log "Creating virtual environment (.venv)..."
     "$PYTHON" -m venv .venv || {
       warn "venv module unavailable, trying virtualenv..."
-      "$PYTHON" -m pip install --user virtualenv || true
+      "$PYTHON" -m pip install --user virtualenv
       "$PYTHON" -m virtualenv .venv
     }
   fi
@@ -255,9 +255,9 @@ PY
   fi
 
   # Preserve runtime data across setup/updates (never delete DB/exports/invoices/data dir).
-  mkdir -p data exports invoices 2>/dev/null || true
+  mkdir -p data exports invoices 2>/dev/null
   if [ -n "${PM_DATA_DIR:-}" ]; then
-    mkdir -p "$PM_DATA_DIR" "$PM_DATA_DIR/exports" "$PM_DATA_DIR/invoices" 2>/dev/null || true
+    mkdir -p "$PM_DATA_DIR" "$PM_DATA_DIR/exports" "$PM_DATA_DIR/invoices" 2>/dev/null
   fi
 
   if [ "$RUN_TESTS" = "1" ]; then

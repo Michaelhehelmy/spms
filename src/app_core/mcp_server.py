@@ -21,7 +21,7 @@ from typing import Any
 
 try:
     from starlette.requests import Request  # type: ignore
-except Exception:  # pragma: no cover
+except Exception:
     Request = Any  # type: ignore
 
 
@@ -188,7 +188,7 @@ class MCPServer:
         """Handle durable propose/confirm/cancel/get_action_status tools."""
         try:
             from app_core.assistant import actions
-        except Exception as e:  # pragma: no cover
+        except Exception as e:
             return {"ok": False, "error": "action_module_unavailable", "message": str(e), "tool": name}
 
         if name == "propose_action":
@@ -265,7 +265,7 @@ class MCPServer:
                             "action_id": action_id,
                             "requires_unlock": True,
                         }
-                except Exception as e:  # pragma: no cover
+                except Exception as e:
                     return {"ok": False, "error": "proof_check_failed", "message": str(e), "action_id": action_id}
 
             exec_result = actions.execute_pending_action(
@@ -363,7 +363,7 @@ def call_tool(name: str, arguments: dict[str, Any] | None = None, *, ctx: dict[s
     return _DEFAULT_SERVER.call_tool(name, arguments, ctx=ctx)
 
 
-def create_fastmcp_server(*, server_name: str = "spms-mcp-readonly"):  # pragma: no cover
+def create_fastmcp_server(*, server_name: str = "spms-mcp-readonly"):
     """Optional FastMCP integration. Returns None if fastmcp is unavailable.
 
     The returned object is a FastMCP server with read-only tools registered by
@@ -371,7 +371,7 @@ def create_fastmcp_server(*, server_name: str = "spms-mcp-readonly"):  # pragma:
     """
     try:
         from fastmcp import FastMCP  # type: ignore
-    except Exception:  # pragma: no cover
+    except Exception:
         return None
 
     mcp = FastMCP(server_name)
@@ -401,7 +401,7 @@ def create_fastmcp_server(*, server_name: str = "spms-mcp-readonly"):  # pragma:
     return mcp
 
 
-def create_fastapi_router(*, server: MCPServer | None = None, prefix: str = "/mcp"):  # pragma: no cover
+def create_fastapi_router(*, server: MCPServer | None = None, prefix: str = "/mcp"):
     """Create a guarded FastAPI router for MCP tool access.
 
     Security defaults:
@@ -412,7 +412,7 @@ def create_fastapi_router(*, server: MCPServer | None = None, prefix: str = "/mc
     """
     try:
         from fastapi import APIRouter, Depends, Header, HTTPException
-    except Exception as e:  # pragma: no cover
+    except Exception as e:
         raise RuntimeError("FastAPI is required for create_fastapi_router") from e
 
     srv = server or MCPServer()
@@ -446,7 +446,7 @@ def create_fastapi_router(*, server: MCPServer | None = None, prefix: str = "/mc
     async def mcp_http_call_tool(name: str, request: Request, _ctx: dict[str, Any] = Depends(_auth)):
         try:
             body = await request.json()
-        except Exception:  # pragma: no cover
+        except Exception:
             body = {}
         args = body.get("arguments") if isinstance(body, dict) and isinstance(body.get("arguments"), dict) else (body if isinstance(body, dict) else {})
         ctx = {**_ctx, "actor": f"mcp:http:{_ctx.get('client','')}"}
@@ -477,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(server.list_tools(), indent=2, sort_keys=True))
         return 0
 
-    if ns.call:  # pragma: no cover
+    if ns.call:
         try:
             args = json.loads(ns.args) if ns.args else {}
             if not isinstance(args, dict):
@@ -488,7 +488,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(server.call_tool(ns.call, args), indent=2, sort_keys=True, default=str))
         return 0
 
-    if ns.stdio:  # pragma: no cover
+    if ns.stdio:
         for line in sys.stdin:
             line = line.strip()
             if not line:
@@ -512,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
                         resp = {"ok": True, "result": server.call_tool(name, arguments)}
                     else:
                         resp = {"ok": False, "error": "unknown_method", "message": "Use method list_tools or call_tool"}
-            except Exception as e:  # pragma: no cover
+            except Exception as e:
                 resp = {"ok": False, "error": "invalid_request", "message": str(e)}
             sys.stdout.write(json.dumps(resp, default=str) + "\n")
             sys.stdout.flush()
@@ -522,5 +522,5 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":  # pragma: no cover
+if __name__ == "__main__":
     raise SystemExit(main())

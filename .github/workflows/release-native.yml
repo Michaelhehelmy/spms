@@ -57,7 +57,7 @@ jobs:
           NUITKA_OUT: dist/nuitka
         run: |
           set -euo pipefail
-          rm -rf "$NUITKA_OUT" dist/pkg 2>/dev/null || true
+          rm -rf "$NUITKA_OUT" dist/pkg
           mkdir -p "$NUITKA_OUT" dist/pkg
           COMMON_ARGS=(
             -m nuitka
@@ -118,7 +118,7 @@ jobs:
               for c in dist/nuitka/spms.exe dist/nuitka/launcher.exe dist/nuitka/spms.dist/spms.exe dist/nuitka/launcher.dist/launcher.exe; do
                 [ -f "$c" ] && exe="$c" && break
               done
-              if [ -z "$exe" ]; then exe="$(find dist/nuitka -maxdepth 4 -type f -name '*.exe' | head -n1 || true)"; fi
+              if [ -z "$exe" ]; then exe="$(find dist/nuitka -maxdepth 4 -type f -name '*.exe' | head -n1)"; fi
               [ -n "$exe" ] || { echo "Windows executable not found"; find dist/nuitka -maxdepth 4 -print; exit 1; }
               cp "$exe" "dist/${ARTIFACT_NAME}.exe"
               ;;
@@ -127,11 +127,11 @@ jobs:
               for c in dist/nuitka/spms.bin dist/nuitka/spms dist/nuitka/launcher.bin dist/nuitka/launcher; do
                 [ -f "$c" ] && bin="$c" && break
               done
-              if [ -z "$bin" ]; then bin="$(find dist/nuitka -maxdepth 3 -type f \( -name 'spms*' -o -name 'launcher*' \) ! -name '*.py' | head -n1 || true)"; fi
+              if [ -z "$bin" ]; then bin="$(find dist/nuitka -maxdepth 3 -type f \( -name 'spms*' -o -name 'launcher*' \) ! -name '*.py' | head -n1)"; fi
               [ -n "$bin" ] || { echo "Linux binary not found"; find dist/nuitka -maxdepth 4 -print; exit 1; }
-              chmod +x "$bin" || true
+              chmod +x "$bin"
               cp "$bin" "dist/${ARTIFACT_NAME}"
-              chmod +x "dist/${ARTIFACT_NAME}" || true
+              chmod +x "dist/${ARTIFACT_NAME}"
 
               # Best-effort AppImage (single-file Linux distribution)
               set +e
@@ -172,7 +172,7 @@ jobs:
                   '  done' \
                   'done' \
                   'echo "SPMS launcher not found in AppImage. APPDIR=${APPDIR} HERE=${HERE}" >&2' \
-                  'ls -la "$APPDIR" "$APPDIR/usr/bin" "$HERE" "$HERE/usr/bin" 2>&1 >&2 || true' \
+                  'ls -la "$APPDIR" "$APPDIR/usr/bin" "$HERE" "$HERE/usr/bin" 2>&1 >&2' \
                   'exit 127'
               } > "$WORKDIR_APP/AppDir/AppRun"
               chmod +x "$WORKDIR_APP/AppDir/AppRun"
@@ -212,7 +212,7 @@ jobs:
               for c in dist/nuitka/SPMS.app dist/nuitka/spms.app dist/nuitka/launcher.app; do
                 [ -d "$c" ] && app="$c" && break
               done
-              if [ -z "$app" ]; then app="$(find dist/nuitka -maxdepth 3 -type d -name '*.app' | head -n1 || true)"; fi
+              if [ -z "$app" ]; then app="$(find dist/nuitka -maxdepth 3 -type d -name '*.app' | head -n1)"; fi
               [ -n "$app" ] || { echo "macOS .app bundle not found"; find dist/nuitka -maxdepth 4 -print; exit 1; }
               hdiutil create -volname "SPMS" -srcfolder "$app" -ov -format UDZO "dist/${ARTIFACT_NAME}.dmg"
               ;;
@@ -516,11 +516,11 @@ jobs:
             echo "This issue was opened/updated automatically because a native build/smoke-test run failed. Review the run logs in GitHub Actions, fix the cause, and close this issue when resolved. No secrets, environment variables, logs, or runtime data are included."
           } >"$body_file"
           # shellcheck disable=SC2016
-          existing="$(gh issue list --repo "$REPO" --state open --label "$label" --search "$title in:title" --json number,title --jq --arg t "$title" '.[] | select(.title==$t) | .number' 2>/dev/null | head -n1 || true)"
+          existing="$(gh issue list --repo "$REPO" --state open --label "$label" --search "$title in:title" --json number,title --jq --arg t "$title" '.[] | select(.title==$t) | .number' 2>/dev/null | head -n1)"
           if [ -n "${existing}" ] && [ "${existing}" != "null" ]; then
             gh issue comment "$existing" --repo "$REPO" --body-file "$body_file" >/dev/null
             echo "Updated existing issue #${existing}"
           else
-            gh label create "$label" --repo "$REPO" --color "B60205" --description "Automated CI failure reports" >/dev/null 2>&1 || true
+            gh label create "$label" --repo "$REPO" --color "B60205" --description "Automated CI failure reports" >/dev/null 2>&1
             gh issue create --repo "$REPO" --title "$title" --label "$label" --body-file "$body_file"
           fi

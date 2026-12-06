@@ -3,14 +3,14 @@ set -e
 
 # Create service user/group and runtime dirs
 if ! getent group spms >/dev/null 2>&1; then
-  addgroup --system spms >/dev/null 2>&1 || true
+  addgroup --system spms >/dev/null 2>&1
 fi
 if ! getent passwd spms >/dev/null 2>&1; then
-  adduser --system --ingroup spms --home /opt/spms --no-create-home --shell /usr/sbin/nologin spms >/dev/null 2>&1 || true
+  adduser --system --ingroup spms --home /opt/spms --no-create-home --shell /usr/sbin/nologin spms >/dev/null 2>&1
 fi
 
 mkdir -p /var/lib/spms /etc/spms
-chown -R spms:spms /var/lib/spms || true
+chown -R spms:spms /var/lib/spms
 
 # Create default env file if missing (admin must set a strong secret)
 if [ ! -f /etc/spms/spms.env ]; then
@@ -23,8 +23,8 @@ HOST=127.0.0.1
 PORT=8000
 PYTHONPATH=/opt/spms/src:/opt/spms
 EOF
-  chmod 0640 /etc/spms/spms.env || true
-  chown root:spms /etc/spms/spms.env || true
+  chmod 0640 /etc/spms/spms.env
+  chown root:spms /etc/spms/spms.env
 fi
 
 echo "SPMS installed to /opt/spms"

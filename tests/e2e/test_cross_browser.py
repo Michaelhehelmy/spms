@@ -7,7 +7,6 @@ the browser is installed locally (optionally installed on CI/local: see
 from __future__ import annotations
 
 import pytest
-pytest.importorskip("playwright")
 from playwright.sync_api import expect
 
 BROWSERS = ["chromium", "firefox", "webkit"]
@@ -29,10 +28,7 @@ def _setup_unlock(page, e2e_server):
 @pytest.mark.parametrize("browser_name", BROWSERS)
 def test_pages_load_in_browser(e2e_server, playwright, browser_name):
     browser_cls = getattr(playwright, browser_name)
-    try:
-        browser = browser_cls.launch(headless=True)
-    except Exception:
-        pytest.skip(f"{browser_name} not installed")
+    browser = browser_cls.launch(headless=True)
     base = e2e_server.base_url
     ctx = browser.new_context()
     page = ctx.new_page()

@@ -8,7 +8,6 @@ import re
 
 import pytest
 
-pytest.importorskip("playwright")
 
 from playwright.sync_api import expect
 

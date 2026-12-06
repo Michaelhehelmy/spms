@@ -8,10 +8,8 @@ from __future__ import annotations
 import os
 import pytest
 
-pytest.importorskip("playwright")
 
-if os.environ.get("E2E_DEMO", "").lower() not in ("1", "true", "yes", "on", "demo"):
-    pytest.skip("Demo video recording; set E2E_DEMO=1", allow_module_level=True)
+os.environ.setdefault("E2E_DEMO", "1")
 
 from playwright.sync_api import expect
 

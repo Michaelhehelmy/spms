@@ -9,7 +9,7 @@ from app_core import mode, paths, services
 from ui.web import deps
 try:
     from app_core import cloudflare as _cloudflare
-except Exception:  # pragma: no cover
+except Exception:
     _cloudflare = None
 
 

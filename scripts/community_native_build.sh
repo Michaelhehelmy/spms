@@ -49,7 +49,7 @@ log "Community native build (OS=$OS ARCH=$ARCH -> ${ARTIFACT_BASENAME})"
 log "Targets: Windows=.exe, Linux=single binary (+AppImage best-effort), macOS=.dmg (app bundle)."
 log "This may take a long time and requires a C compiler/toolchain. Build logs are kept locally; the report is sanitized."
 log "Installing/ensuring build deps (nuitka, ordered-set, zstandard, imageio) in the active Python environment..."
-"$PY" -m pip install --upgrade "pip>=24.3.1" >/dev/null 2>&1 || true
+"$PY" -m pip install --upgrade "pip>=24.3.1" >/dev/null 2>&1
 "$PY" -m pip install nuitka ordered-set zstandard imageio || { warn "Failed to install Nuitka/build deps. Ensure compiler/toolchain and Python headers are installed."; exit 1; }
 NUITKA_VER="$($PY -m nuitka --version 2>/dev/null | head -n1 || echo '')"
 
@@ -61,7 +61,7 @@ BUILD_CMD=""
 
 set +e
 log "Building with Nuitka..."
-rm -rf "$NUITKA_OUT" 2>/dev/null || true
+rm -rf "$NUITKA_OUT" 2>/dev/null
 mkdir -p "$NUITKA_OUT"
 
 if [ "$os_name" = "macos" ]; then
@@ -135,7 +135,7 @@ else
       if [ -f "$c" ]; then EXE_PATH="$c"; break; fi
     done
     if [ -z "$EXE_PATH" ]; then
-      EXE_PATH="$(find "$NUITKA_OUT" -maxdepth 3 -type f -name '*.exe' 2>/dev/null | head -n1 || true)"
+      EXE_PATH="$(find "$NUITKA_OUT" -maxdepth 3 -type f -name '*.exe' 2>/dev/null | head -n1)"
     fi
     if [ -n "$EXE_PATH" ] && [ -f "$EXE_PATH" ]; then
       ARTIFACT_PATH="$DIST_DIR/${ARTIFACT_BASENAME}.exe"
@@ -149,12 +149,12 @@ else
       if [ -d "$c" ]; then APP_PATH="$c"; break; fi
     done
     if [ -z "$APP_PATH" ]; then
-      APP_PATH="$(find "$NUITKA_OUT" -maxdepth 3 -type d -name '*.app' 2>/dev/null | head -n1 || true)"
+      APP_PATH="$(find "$NUITKA_OUT" -maxdepth 3 -type d -name '*.app' 2>/dev/null | head -n1)"
     fi
     if [ -n "$APP_PATH" ] && [ -d "$APP_PATH" ] && have hdiutil; then
       ARTIFACT_PATH="$DIST_DIR/${ARTIFACT_BASENAME}.dmg"
-      rm -f "$ARTIFACT_PATH" 2>/dev/null || true
-      hdiutil create -volname "SPMS" -srcfolder "$APP_PATH" -ov -format UDZO "$ARTIFACT_PATH" >/dev/null 2>&1 || true
+      rm -f "$ARTIFACT_PATH" 2>/dev/null
+      hdiutil create -volname "SPMS" -srcfolder "$APP_PATH" -ov -format UDZO "$ARTIFACT_PATH" >/dev/null 2>&1
       if [ ! -f "$ARTIFACT_PATH" ]; then
         warn "DMG packaging failed; falling back to tar.gz app bundle"
         ARTIFACT_PATH="$DIST_DIR/${ARTIFACT_BASENAME}.tar.gz"
@@ -174,23 +174,23 @@ else
       if [ -f "$c" ]; then BIN_PATH="$c"; break; fi
     done
     if [ -z "$BIN_PATH" ]; then
-      BIN_PATH="$(find "$NUITKA_OUT" -maxdepth 3 -type f \( -name 'spms*' -o -name 'launcher*' \) ! -name '*.py' 2>/dev/null | head -n1 || true)"
+      BIN_PATH="$(find "$NUITKA_OUT" -maxdepth 3 -type f \( -name 'spms*' -o -name 'launcher*' \) ! -name '*.py' 2>/dev/null | head -n1)"
     fi
     if [ -n "$BIN_PATH" ] && [ -f "$BIN_PATH" ]; then
       ARTIFACT_PATH="$DIST_DIR/${ARTIFACT_BASENAME}"
       cp "$BIN_PATH" "$ARTIFACT_PATH"
-      chmod +x "$ARTIFACT_PATH" 2>/dev/null || true
+      chmod +x "$ARTIFACT_PATH" 2>/dev/null
 
       # Best-effort AppImage (if appimagetool is available)
       APPIMAGE_OUT="$DIST_DIR/${ARTIFACT_BASENAME}.AppImage"
       WORKDIR_APP="$DIST_DIR/_appimage_tmp"
-      rm -rf "$WORKDIR_APP" 2>/dev/null || true
-      mkdir -p "$WORKDIR_APP/AppDir/usr/bin" "$WORKDIR_APP/AppDir/usr/share/applications" "$WORKDIR_APP/AppDir/usr/share/icons/hicolor/256x256/apps" 2>/dev/null || true
+      rm -rf "$WORKDIR_APP" 2>/dev/null
+      mkdir -p "$WORKDIR_APP/AppDir/usr/bin" "$WORKDIR_APP/AppDir/usr/share/applications" "$WORKDIR_APP/AppDir/usr/share/icons/hicolor/256x256/apps" 2>/dev/null
       cp "$BIN_PATH" "$WORKDIR_APP/AppDir/usr/bin/spms"
-      chmod +x "$WORKDIR_APP/AppDir/usr/bin/spms" 2>/dev/null || true
+      chmod +x "$WORKDIR_APP/AppDir/usr/bin/spms" 2>/dev/null
       if [ -f "$ROOT_DIR/ui/web/static/icons/icon-512.png" ]; then
-        cp "$ROOT_DIR/ui/web/static/icons/icon-512.png" "$WORKDIR_APP/AppDir/spms.png" 2>/dev/null || true
-        cp "$ROOT_DIR/ui/web/static/icons/icon-512.png" "$WORKDIR_APP/AppDir/usr/share/icons/hicolor/256x256/apps/spms.png" 2>/dev/null || true
+        cp "$ROOT_DIR/ui/web/static/icons/icon-512.png" "$WORKDIR_APP/AppDir/spms.png" 2>/dev/null
+        cp "$ROOT_DIR/ui/web/static/icons/icon-512.png" "$WORKDIR_APP/AppDir/usr/share/icons/hicolor/256x256/apps/spms.png" 2>/dev/null
       fi
       cat > "$WORKDIR_APP/AppDir/spms.desktop" <<'DESKTOP'
 [Desktop Entry]
@@ -202,7 +202,7 @@ Icon=spms
 Terminal=true
 Categories=Office;Finance;
 DESKTOP
-      cp "$WORKDIR_APP/AppDir/spms.desktop" "$WORKDIR_APP/AppDir/usr/share/applications/spms.desktop" 2>/dev/null || true
+      cp "$WORKDIR_APP/AppDir/spms.desktop" "$WORKDIR_APP/AppDir/usr/share/applications/spms.desktop" 2>/dev/null
       cat > "$WORKDIR_APP/AppDir/AppRun" <<'APPRUN'
 #!/bin/sh
 # AppImage entry point: default to Web UI when run with no args so the user
@@ -212,7 +212,7 @@ HERE="$(dirname "$(readlink -f "$0")")"
 if [ "$#" -eq 0 ]; then set -- --web --no-browser; fi
 exec "$HERE/usr/bin/spms" "$@"
 APPRUN
-      chmod +x "$WORKDIR_APP/AppDir/AppRun" 2>/dev/null || true
+      chmod +x "$WORKDIR_APP/AppDir/AppRun" 2>/dev/null
       APPIMAGE_TOOL=""
       if have appimagetool; then APPIMAGE_TOOL="$(command -v appimagetool)"; fi
       if [ -n "$APPIMAGE_TOOL" ]; then
@@ -225,7 +225,7 @@ APPRUN
       else
         warn "appimagetool not found; skipping AppImage (single binary artifact still available)."
       fi
-      rm -rf "$WORKDIR_APP" 2>/dev/null || true
+      rm -rf "$WORKDIR_APP" 2>/dev/null
     else
       warn "Built binary not found in $NUITKA_OUT"
     fi
@@ -249,17 +249,17 @@ fi
 
 TITLE="Community native build: ${os_name}-${arch_name} (${BUILD_STATUS})"
 NOTES="Automated community native build attempt. Status=${BUILD_STATUS}. Outputs target single-file distributions where supported (Windows .exe, Linux binary/AppImage best-effort, macOS .dmg). Review sanitized report; attach/share artifact and checksum via a trusted channel if comfortable."
-ISSUE_URL="$($PY scripts/community_native_build_report.py --title "$TITLE" --artifact "${ARTIFACT_PATH}" --checksum "$CHECKSUM" --build-status "$BUILD_STATUS" --app-ref "$APP_REF" --commit "$COMMIT" --build-cmd "$BUILD_CMD" --nuitka-version "$NUITKA_VER" --notes "$NOTES" --log-file "$LOG_FILE" --out "$REPORT_FILE" 2>/dev/null || true)"
+ISSUE_URL="$($PY scripts/community_native_build_report.py --title "$TITLE" --artifact "${ARTIFACT_PATH}" --checksum "$CHECKSUM" --build-status "$BUILD_STATUS" --app-ref "$APP_REF" --commit "$COMMIT" --build-cmd "$BUILD_CMD" --nuitka-version "$NUITKA_VER" --notes "$NOTES" --log-file "$LOG_FILE" --out "$REPORT_FILE" 2>/dev/null)"
 
 log "Sanitized report: $REPORT_FILE"
 if [ -n "$ISSUE_URL" ]; then
   log "Prefilled GitHub issue URL (review before submitting):"
   printf '%s\n' "$ISSUE_URL"
   # Best-effort open browser
-  if have xdg-open; then xdg-open "$ISSUE_URL" >/dev/null 2>&1 || true;
-  elif have open; then open "$ISSUE_URL" >/dev/null 2>&1 || true;
-  elif have termux-open-url; then termux-open-url "$ISSUE_URL" >/dev/null 2>&1 || true;
-  elif have cmd.exe; then cmd.exe /c start "" "$ISSUE_URL" >/dev/null 2>&1 || true; fi
+  if have xdg-open; then xdg-open "$ISSUE_URL" >/dev/null 2>&1;
+  elif have open; then open "$ISSUE_URL" >/dev/null 2>&1;
+  elif have termux-open-url; then termux-open-url "$ISSUE_URL" >/dev/null 2>&1;
+  elif have cmd.exe; then cmd.exe /c start "" "$ISSUE_URL" >/dev/null 2>&1; fi
 
   # Optional auto-file via gh if available and user consents
   if have gh; then

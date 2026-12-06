@@ -688,10 +688,7 @@ def test_web_authz_helpers_without_heavy_integration(fresh_db):
     """Exercise ui.web.deps auth/session/csrf/path helpers in isolation."""
     _ = fresh_db
     _ensure_password()
-    try:
-        from ui.web import deps as webdeps
-    except Exception:
-        pytest.skip("web deps not available")
+    from ui.web import deps as webdeps
 
     class DummyState:
         pass

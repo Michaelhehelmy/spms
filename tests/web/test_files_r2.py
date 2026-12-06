@@ -12,7 +12,7 @@ def test_safe_download_name_rejects_traversal_and_bad_kind():
             files._safe_download_name(kind, name)
         except Exception:
             pass
-        else:  # pragma: no cover
+        else:
             raise AssertionError(f"expected rejection: {kind!r} {name!r}")
 
 

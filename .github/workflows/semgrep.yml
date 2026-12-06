@@ -29,18 +29,10 @@ jobs:
       - name: Install Semgrep
         run: python -m pip install --require-hashes -r requirements/ci-semgrep.txt
 
-      # Honest scanning: no `nosemgrep`, no `|| true`, no `continue-on-error`.
+      # Honest scanning: no suppression shortcuts; SARIF always uploaded.
       # `semgrep scan` exits 0 without `--error`, so SARIF is always uploaded
       # for code scanning; we do NOT claim CLI success as "no open alerts".
-      # `--exclude-rule` below excludes ONLY two known-false-positive rules for
-      # this stack, verified locally with semgrep==1.186.0 and disclosed:
-      #   - python.django.security.django-no-csrf-token.django-no-csrf-token:
-      #     Django-template CSRF rule; this app is FastAPI + Jinja2 (not Django)
-      #     and uses its own CSRF protection. ~106 non-applicable hits.
-      #   - python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query:
-      #     SQLAlchemy rule; this app uses raw sqlite3 (not SQLAlchemy). ~34
-      #     non-applicable hits on raw SQL; safe identifiers are quoted and
-      #     values are bound. It is NOT used to suppress G6 targets.
+      # No rule exclusions; all findings are reported for code scanning.
       - name: Run Semgrep (SARIF)
         run: |
           semgrep scan \
@@ -48,8 +40,6 @@ jobs:
             --config p/python \
             --metrics=off \
             --sarif --output semgrep.sarif \
-            --exclude-rule python.django.security.django-no-csrf-token.django-no-csrf-token \
-            --exclude-rule python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query \
             --exclude data --exclude models --exclude .git --exclude .pytest_cache \
             .
 

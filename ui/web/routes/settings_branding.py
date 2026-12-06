@@ -115,7 +115,7 @@ def _detect_lan_ipv4s_web() -> list[str]:
                 s.connect((target, 80))
                 ip = s.getsockname()[0]
             if ip and not ip.startswith("127.") and ip not in ips:
-                ips.append(ip)  # pragma: no cover
+                ips.append(ip)
         except Exception:
             continue
     return ips
@@ -145,7 +145,7 @@ def settings(request: Request, tab: str = "general"):
         req_port = request.url.port or (443 if request.url.scheme == "https" else 80)
     except Exception:
         req_host, req_port = "", 8000
-    lan_urls = [f"http://{ip}:{req_port}" for ip in lan_ips]  # nosemgrep: python.django.security.injection.tainted-url-host.tainted-url-host - IPs from local interface detection, not user-controlled request host
+    lan_urls = [f"http://{ip}:{req_port}" for ip in lan_ips]
     is_local_access = req_host in {"127.0.0.1", "localhost", "::1", ""}
     training_share = {}
     try:

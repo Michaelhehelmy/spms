@@ -72,7 +72,7 @@ def tool_list_capabilities(args=None):
                 "MCP write tools are disabled by default; enable SPMS_MCP_ALLOW_WRITES=true only in trusted environments.",
             ],
         }
-    except Exception:  # pragma: no cover
+    except Exception:
         return {
             "capabilities": ["Assistant capabilities are temporarily unavailable."],
             "notes": ["Please try again in a moment."],
@@ -113,12 +113,12 @@ def tool_get_guest_top_items_last_visit(args):
 def tool_get_guest_last_visit_spend(args):
     gid = _safe_int((args or {}).get("guest_id") or (args or {}).get("id"))
     if not gid:
-        return {"error": "guest_id is required"}  # pragma: no cover
+        return {"error": "guest_id is required"}
     visit = services.assistant_get_guest_last_visit(gid)
     lv = visit.get("last_visit") or {}
     rid = lv.get("reservation_id") or lv.get("id")
     if not rid:
-        return {**visit, "spend": None}  # pragma: no cover
+        return {**visit, "spend": None}
     try:
         bd = services.get_balance_breakdown(rid)
         items = services.assistant_get_top_items_for_reservation(rid, limit=10)
@@ -130,7 +130,7 @@ def tool_get_guest_last_visit_spend(args):
 def tool_get_guest_portfolio(args):
     gid = _safe_int((args or {}).get("guest_id") or (args or {}).get("id"))
     if not gid:
-        return {"error": "guest_id is required"}  # pragma: no cover
+        return {"error": "guest_id is required"}
     try:
         p = services.get_guest_portfolio(gid)
         if not p:
@@ -242,7 +242,7 @@ def tool_list_rate_plans(args=None):
             d = {k: p[k] for k in p.keys()}
             try:
                 d["reservations_using_plan"] = services.count_reservations_using_plan(p["id"])
-            except Exception:  # pragma: no cover
+            except Exception:
                 logger.debug(
                     "assistant.tool_list_rate_plans: failed to count reservations for plan_id=%s",
                     p["id"],
@@ -309,7 +309,7 @@ def tool_get_today_ops(args=None):
         try:
             if hasattr(services, "get_front_desk_ops"):
                 ops_obj = services.get_front_desk_ops(day)
-        except Exception:  # pragma: no cover
+        except Exception:
             logger.debug("assistant.tool_get_today_ops: front desk ops unavailable", exc_info=True)
             ops_obj = None
         try:
@@ -425,7 +425,7 @@ def tool_get_outstanding_balances(args=None):
         for r in rows:
             try:
                 bal = services.calculate_guest_balance(r["id"])
-            except Exception:  # pragma: no cover
+            except Exception:
                 logger.debug(
                     "assistant.tool_get_outstanding_balances: failed to calculate balance for reservation_id=%s",
                     r["id"],
@@ -662,7 +662,7 @@ def tool_business_partner_briefing(args=None):
         insights["snapshot"].append(
             f"Guests {ps.get('guests_total', 0)}, rooms {ps.get('rooms_total', 0)}, reservations {ps.get('reservations_total', 0)}, in-house {ps.get('in_house', 0)}."
         )
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("assistant.business_partner_briefing: property stats unavailable", exc_info=True)
     try:
         fd = services.get_front_desk_summary()
@@ -673,8 +673,8 @@ def tool_business_partner_briefing(args=None):
         if fd.get("dirty", 0) > 0:
             insights["watchouts"].append(f"{fd['dirty']} room(s) marked Dirty — prioritize housekeeping for readiness.")
         if fd.get("maint", 0) > 0:
-            insights["watchouts"].append(f"{fd['maint']} room(s) in Maintenance — impacts sellable inventory.")  # pragma: no cover
-    except Exception:  # pragma: no cover
+            insights["watchouts"].append(f"{fd['maint']} room(s) in Maintenance — impacts sellable inventory.")
+    except Exception:
         logger.debug("assistant.business_partner_briefing: front desk summary unavailable", exc_info=True)
     try:
         pl = services.report_pl_statement(start, end)
@@ -687,14 +687,14 @@ def tool_business_partner_briefing(args=None):
                 f"Period {start}→{end}: revenue {_fmt_money(rev)}, expenses {_fmt_money(exp)}, net {_fmt_money(net)}."
             )
             if net < 0:
-                insights["watchouts"].append("Net result is negative for the period — review costs and pricing/mix.")  # pragma: no cover
+                insights["watchouts"].append("Net result is negative for the period — review costs and pricing/mix.")
             elif rev > 0 and net / rev >= 0.2:
                 insights["good"].append("Healthy net margin in the period.")
             if exp > rev and rev > 0:
-                insights["watchouts"].append("Expenses exceed revenue in the period.")  # pragma: no cover
+                insights["watchouts"].append("Expenses exceed revenue in the period.")
         elif isinstance(pl, str):
             insights["snapshot"].append(f"P&L ({start}→{end}) available (text report).")
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("assistant.business_partner_briefing: P&L unavailable for %s..%s", start, end, exc_info=True)
     try:
         occ = services.get_occupancy_for_window(start, end)
@@ -709,7 +709,7 @@ def tool_business_partner_briefing(args=None):
             insights["watchouts"].append(
                 "Low occupancy — consider promotions, packages, or distribution/channel actions."
             )
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("assistant.business_partner_briefing: occupancy unavailable for %s..%s", start, end, exc_info=True)
     try:
         ar = tool_get_outstanding_balances({})
@@ -720,7 +720,7 @@ def tool_business_partner_briefing(args=None):
             )
         else:
             insights["good"].append("No outstanding guest balances detected on active/checked-out reservations.")
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("assistant.business_partner_briefing: outstanding balances unavailable", exc_info=True)
     try:
         inv = tool_get_inventory_alerts({})["alerts"]
@@ -736,8 +736,8 @@ def tool_business_partner_briefing(args=None):
                 f"Inventory: {overc} overstock item(s) — consider slowing purchases/promoting usage."
             )
         if not lowc and not overc:
-            insights["good"].append("Inventory levels within thresholds (no low/negative/overstock alerts).")  # pragma: no cover
-    except Exception:  # pragma: no cover
+            insights["good"].append("Inventory levels within thresholds (no low/negative/overstock alerts).")
+    except Exception:
         logger.debug("assistant.business_partner_briefing: inventory alerts unavailable", exc_info=True)
     try:
         top = tool_get_top_selling_items({"start": start, "end": end, "limit": 5})
@@ -745,7 +745,7 @@ def tool_business_partner_briefing(args=None):
         if top.get("top_items"):
             names = ", ".join([f"{i['item']} (x{i['qty_sold']})" for i in top["top_items"][:3]])
             insights["good"].append(f"Top sellers ({start}→{end}): {names} — keep stocked/feature.")
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug(
             "assistant.business_partner_briefing: top sellers unavailable for %s..%s", start, end, exc_info=True
         )
@@ -758,7 +758,7 @@ def tool_business_partner_briefing(args=None):
             insights["watchouts"].append(
                 "Ledger/data integrity reported issues — review health check before relying on reports."
             )
-    except Exception:  # pragma: no cover
+    except Exception:
         logger.debug("assistant.business_partner_briefing: ledger integrity check unavailable", exc_info=True)
     for w in insights["watchouts"][:5]:
         if "Outstanding balances" in w:
@@ -768,7 +768,7 @@ def tool_business_partner_briefing(args=None):
         elif "Dirty" in w or "Maintenance" in w:
             insights["actions"].append("Coordinate housekeeping/maintenance to maximize ready rooms.")
         elif "negative for the period" in w or "Expenses exceed revenue" in w:
-            insights["actions"].append("Review expense drivers and revenue/pricing mix for the period.")  # pragma: no cover
+            insights["actions"].append("Review expense drivers and revenue/pricing mix for the period.")
         elif "Low occupancy" in w:
             insights["actions"].append("Consider targeted offers or channel adjustments to lift occupancy.")
         elif "integrity reported issues" in w:
@@ -889,7 +889,7 @@ def tool_trace_barcode(args=None):
                         .fetchall()
                     )
                     res["batch_movements"] = [dict(r) for r in logs]
-            except Exception:  # pragma: no cover
+            except Exception:
                 logger.debug(
                     "assistant.tool_trace_barcode: failed to load batch movements for code=%r", code, exc_info=True
                 )
@@ -913,7 +913,7 @@ def tool_search_reservations(args=None):
         rid = _safe_int(args.get("reservation_id") or args.get("id"))
         limit = int(args.get("limit") or 30)
         if limit < 1:
-            limit = 30  # pragma: no cover
+            limit = 30
         if limit > 100:
             limit = 100
         where = ["1=1"]
@@ -981,9 +981,9 @@ def tool_search_inventory(args=None):
         stock_filter = (args.get("stock_filter") or "").strip()
         limit = int(args.get("limit") or 40)
         if limit < 1:
-            limit = 40  # pragma: no cover
+            limit = 40
         if limit > 150:
-            limit = 150  # pragma: no cover
+            limit = 150
         rows = services.get_inventory_items(
             query=q, category=category, stock_filter=stock_filter, include_inactive=False
         )
@@ -1031,13 +1031,13 @@ def tool_get_walkin_sales_summary(args=None):
         limit_pos = int(args.get("limit_pos") or args.get("limit") or 30)
         limit_pay = int(args.get("limit_payments") or 20)
         if limit_pos < 1:
-            limit_pos = 30  # pragma: no cover
+            limit_pos = 30
         if limit_pos > 100:
-            limit_pos = 100  # pragma: no cover
+            limit_pos = 100
         if limit_pay < 1:
-            limit_pay = 20  # pragma: no cover
+            limit_pay = 20
         if limit_pay > 100:
-            limit_pay = 100  # pragma: no cover
+            limit_pay = 100
         pos_rows = services.list_walkin_pos(limit=limit_pos) or []
         pay_rows = services.list_walkin_payments(limit=limit_pay) or []
 
@@ -1152,7 +1152,7 @@ def tool_list_reservation_groups(args=None):
         for g in (groups or [])[:50]:
             members = []
             for m in (g.get("members") or [])[:20]:
-                members.append(  # pragma: no cover
+                members.append(
                     {
                         "reservation_id": m.get("reservation_id"),
                         "guest_name": m.get("guest_name"),
@@ -1189,7 +1189,7 @@ def tool_list_packages(args=None):
         for p in (pkgs or [])[:50]:
             items = []
             for it in (p.get("items") or [])[:30]:
-                items.append(  # pragma: no cover
+                items.append(
                     {
                         "id": it.get("id"),
                         "description": it.get("description"),
@@ -1249,7 +1249,7 @@ def tool_list_night_audit_runs(args=None):
                 try:
                     if isinstance(d.get(k), str):
                         d[k] = json.loads(d[k])
-                except Exception:  # pragma: no cover
+                except Exception:
                     pass
             out.append(d)
         return {"night_audit_runs": out, "count": len(out)}
@@ -1307,7 +1307,7 @@ def tool_list_reservation_packages(args=None):
                     snap = json.loads(snap)
                 if isinstance(snap, dict):
                     d["item_count"] = len((snap.get("items") or []))
-            except Exception:  # pragma: no cover
+            except Exception:
                 pass
             out.append(d)
         return {"reservation_id": rid, "reservation_packages": out, "count": len(out)}
@@ -1359,8 +1359,8 @@ def tool_get_housekeeping_ops_report(args=None):
             return {"report": report}
         # fallback compose
         return {"error": "housekeeping ops report unavailable"}
-    except Exception as e:  # pragma: no cover
-        return {"error": str(e)}  # pragma: no cover
+    except Exception as e:
+        return {"error": str(e)}
 
 
 def tool_list_rate_rules(args=None):
@@ -1370,8 +1370,8 @@ def tool_list_rate_rules(args=None):
             return {"error": "rate rules unavailable"}
         rules = services.list_rate_rules(active_only=active_only)
         return {"rate_rules": (rules or [])[:100], "count": len(rules or []), "active_only": active_only}
-    except Exception as e:  # pragma: no cover
-        return {"error": str(e)}  # pragma: no cover
+    except Exception as e:
+        return {"error": str(e)}
 
 
 def tool_list_service_catalog(args=None):
@@ -1381,8 +1381,8 @@ def tool_list_service_catalog(args=None):
             return {"error": "service catalog unavailable"}
         items = services.list_service_catalog(active_only=active_only)
         return {"service_catalog": (items or [])[:100], "count": len(items or []), "active_only": active_only}
-    except Exception as e:  # pragma: no cover
-        return {"error": str(e)}  # pragma: no cover
+    except Exception as e:
+        return {"error": str(e)}
 
 
 def tool_list_discount_vouchers(args=None):
@@ -1397,8 +1397,8 @@ def tool_list_discount_vouchers(args=None):
             d = dict(v)
             out.append(d)
         return {"discount_vouchers": out, "count": len(out), "active_only": active_only}
-    except Exception as e:  # pragma: no cover
-        return {"error": str(e)}  # pragma: no cover
+    except Exception as e:
+        return {"error": str(e)}
 
 
 def tool_list_approvals(args=None):
@@ -1410,8 +1410,8 @@ def tool_list_approvals(args=None):
         limit = min(int(args.get("limit") or 50), 100)
         items = services.list_approvals(status=status, limit=limit)
         return {"approvals": items or [], "count": len(items or []), "status_filter": status or None}
-    except Exception as e:  # pragma: no cover
-        return {"error": str(e)}  # pragma: no cover
+    except Exception as e:
+        return {"error": str(e)}
 
 
 def tool_get_approval(args=None):
@@ -1421,13 +1421,13 @@ def tool_get_approval(args=None):
             return {"error": "approvals unavailable"}
         aid = int(args.get("approval_id") or args.get("id") or 0)
         if not aid:
-            return {"error": "approval_id is required"}  # pragma: no cover
+            return {"error": "approval_id is required"}
         item = services.get_approval(aid)
         if not item:
             return {"error": f"Approval #{aid} not found"}
         return {"approval": item}
-    except Exception as e:  # pragma: no cover
-        return {"error": str(e)}  # pragma: no cover
+    except Exception as e:
+        return {"error": str(e)}
 
 
 def tool_verify_reservation_financials(args=None):
@@ -1435,12 +1435,12 @@ def tool_verify_reservation_financials(args=None):
         args = args or {}
         rid = _safe_int(args.get("reservation_id") or args.get("id"))
         if not rid:
-            return {"error": "reservation_id is required"}  # pragma: no cover
+            return {"error": "reservation_id is required"}
         if not hasattr(services, "verify_reservation_financials"):
             return {"error": "reservation financial integrity check unavailable"}
         return services.verify_reservation_financials(rid)
-    except Exception as e:  # pragma: no cover
-        return {"error": str(e)}  # pragma: no cover
+    except Exception as e:
+        return {"error": str(e)}
 
 
 TOOLS = {

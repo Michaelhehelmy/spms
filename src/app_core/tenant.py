@@ -238,7 +238,7 @@ def provision_tenant(
             ),
         )
         created = get_tenant(key)
-        if created is None:  # pragma: no cover - defensive
+        if created is None:
             raise RuntimeError("tenant provisioning failed")
         return created
 

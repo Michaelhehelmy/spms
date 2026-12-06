@@ -28,7 +28,7 @@ def _svc_attr(name, default=None):
             return getattr(svc, name)
     except Exception:
         pass
-    return globals().get(name, default)  # nosemgrep: python.lang.security.dangerous-globals-use.dangerous-globals-use - intentional internal service attribute lookup
+    return globals().get(name, default)
 
 
 BASE_DIR = paths.BASE_DIR
@@ -215,7 +215,7 @@ def init_db():
     if fresh:
         _seed_defaults()
     elif action == "created":
-        _seed_defaults()  # pragma: no cover
+        _seed_defaults()
     _ensure_metadata()
     migrate_branding_if_needed()
 
@@ -532,7 +532,7 @@ def export_settings_to_json():
 
 
 def import_settings_from_json(filepath, password):
-    _require_super_password(password)  # pragma: no cover
+    _require_super_password(password)
     p = Path(filepath)
     if not p.exists():
         raise ValueError(f"File not found: {filepath}")
@@ -544,11 +544,11 @@ def import_settings_from_json(filepath, password):
             continue
         norm, err = _validate_setting(key, val)
         if err:
-            errors.append(f"{key}: {err}")  # pragma: no cover
+            errors.append(f"{key}: {err}")
         else:
             staging[key] = norm
     if errors:
-        return {"ok": False, "errors": errors, "skipped": skipped, "changes": {}}  # pragma: no cover
+        return {"ok": False, "errors": errors, "skipped": skipped, "changes": {}}
     with db.transaction() as conn:
         for k, v in staging.items():
             conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
@@ -639,8 +639,8 @@ def _audit(action, target_type="", target_id="", details="", actor="manager", ac
                     "INSERT INTO audit_log (action, target_type, target_id, details) VALUES (?, ?, ?, ?)",
                     (action, target_type, str(target_id), details),
                 )
-        except Exception:  # pragma: no cover
-            pass  # pragma: no cover — audit must never crash
+        except Exception:
+            pass
 
 
 def get_audit_log(limit=200):
@@ -1145,7 +1145,7 @@ def get_all_guests(search=""):
         rows = (
             db.connect()
             .execute(
-                base_sql.format(where=""),  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - where clause is hardcoded internal string, params remain parameterized
+                base_sql.format(where=""),
             )
             .fetchall()
         )
@@ -1363,13 +1363,13 @@ def get_duplicate_suggestions():
     suggestions = []
     for bucket in buckets.values():
         if len(bucket) < 2:
-            continue  # pragma: no cover
+            continue
         for i in range(len(bucket)):
             for j in range(i + 1, len(bucket)):
                 a, b = bucket[i], bucket[j]
                 score = _name_score(a["canonical_name"], b["canonical_name"])
                 if _norm_phone(a["phone"]) and _norm_phone(a["phone"]) == _norm_phone(b["phone"]):
-                    score = max(score, 1.0)  # pragma: no cover
+                    score = max(score, 1.0)
                 if score >= 0.90:
                     suggestions.append(
                         {
@@ -2510,7 +2510,7 @@ def _cancellation_refund_amount(cur, rid, policy):
         r = cur.execute("SELECT agreed_nightly_rate FROM reservations WHERE id=?", (rid,)).fetchone()
         first = (r["agreed_nightly_rate"] if r else 0) or 0
         return paid, max(0.0, round(paid - first, 2))
-    return paid, paid  # pragma: no cover
+    return paid, paid
 
 
 def estimate_cancellation_outcome(rid, mode):
@@ -2612,7 +2612,7 @@ def mark_no_show(rid, password=None):
         policy_default="keep_first_night",
         audit_action="reservation_no_show",
         not_found_msg="Reservation not found.",
-        invalid_transition_msg=lambda st: f"Cannot mark '{st}' as no-show.",  # pragma: no cover
+        invalid_transition_msg=lambda st: f"Cannot mark '{st}' as no-show.",
         password_required_msg="Super password required to mark a paid or partially paid reservation as no-show.",
         refund_note_prefix="No-show policy",
     )
@@ -2860,14 +2860,14 @@ def modify_reservation(
     except ValueError:
         raise ValueError("Dates must be YYYY-MM-DD.")
     if d2 <= d1:
-        raise ValueError("Check-out must be after check-in.")  # pragma: no cover
+        raise ValueError("Check-out must be after check-in.")
     if new_rate < 0:
         raise ValueError("Rate cannot be negative.")
     nights = _nights(new_ci, new_co)
     if nights < int(get_setting("min_nights", "1")):
-        raise ValueError("Below min nights.")  # pragma: no cover
+        raise ValueError("Below min nights.")
     if nights > int(get_setting("max_nights", "365")):
-        raise ValueError("Above max nights.")  # pragma: no cover
+        raise ValueError("Above max nights.")
     allow_over = get_setting("allow_overbooking", "false") == "true"
     if not allow_over and not check_room_availability(new_room_id, new_ci, new_co, exclude_res_id=rid):
         raise ValueError("Room not available.")
@@ -6364,7 +6364,7 @@ def list_printers():
             rd = subprocess.run(["lpstat", "-d"], capture_output=True, text=True, timeout=5)
             if rd.returncode == 0 and "system default destination:" in rd.stdout:
                 r["default"] = rd.stdout.split(":", 1)[1].strip()
-    except Exception:  # pragma: no cover — platform-specific
+    except Exception:
         pass
     return r
 
@@ -6493,7 +6493,7 @@ def print_to_printer(filepath, printer=None):
         return False, paths.redact_sensitive(str(e), 300)
     except ValueError as e:
         return False, paths.redact_sensitive(str(e), 300)
-    except Exception as e:  # pragma: no cover — network/OS
+    except Exception as e:
         return False, f"Print error: {paths.redact_sensitive(e, 300)}"
 
 
