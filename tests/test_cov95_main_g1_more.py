@@ -261,3 +261,31 @@ def test_mcp_server_status_unknown_and_writes_disabled():
     # action placeholder denied when writes disabled
     denied = server.call_tool("propose_action", {"action_type": "x"})
     assert denied["ok"] is False  # type: ignore
+
+def test_web_deps_rate_limits_unlock_and_prune(tmp_path, monkeypatch):
+    from ui.web import deps
+    monkeypatch.setattr(deps.services, "get_setting", lambda k, d="": "0")
+    monkeypatch.setattr(deps, "_app_mode", None)
+    assert deps._env_int("NOPE", 3, min_v=1, max_v=10) == 3
+    assert deps._session_timeout_minutes() >= 1
+    assert deps.rate_limit_config("recovery") == (5, 900)
+    assert deps.rate_limit_config("sensitive") == (20, 300)
+    assert deps.rate_limit_config("unlock") == (8, 300)
+    bucket = {"k": [0.0, 1e12]}
+    assert deps._prune_attempts(bucket, "k", 300) == [1e12]
+    assert bucket["k"] == [1e12]
+
+def test_web_server_demo_guard_response_and_blocked(monkeypatch):
+    from starlette.requests import Request
+    from ui.web import server
+    scope = {"type": "http", "method": "POST", "path": "/settings/factory_reset", "raw_path": b"/settings/factory_reset",
+             "query_string": b"", "headers": [], "client": ("127.0.0.1", 123), "server": ("test", 80), "scheme": "http"}
+    req = Request(scope)
+    monkeypatch.setattr(server.demo, "is_demo_mode", lambda: True)
+    monkeypatch.setattr(server.demo, "demo_guard", lambda action: (False, "blocked"))
+    blocked = server._demo_blocked_action_for_request(req)
+    assert blocked == "factory_reset"
+    resp = server._demo_guard_response(req, blocked)
+    assert resp.status_code == 403
+    get_scope = dict(scope); get_scope["method"] = "GET"; get_scope["path"] = "/export/x"; get_scope["raw_path"] = b"/export/x"
+    assert server._demo_blocked_action_for_request(Request(get_scope)) in ("export_data", None)
