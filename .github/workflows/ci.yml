@@ -34,9 +34,10 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements/ci-bootstrap-tools.txt
           case "${{ matrix.python-version }}" in
-            3.12) python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt -r requirements/dev-linux-cp312.txt ;;
+            3.12) python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt -r requirements/dev-linux-cp312.txt -r requirements/e2e-linux-cp312.txt ;;
             *) echo "Unsupported Python version for hash-pinned CI deps: ${{ matrix.python-version }}" >&2; exit 1 ;;
           esac
+          python -m playwright install --with-deps chromium firefox webkit
 
       - name: Basic syntax check
         run: |
@@ -120,8 +121,8 @@ jobs:
 
       - name: Run pyright
         run: |
-          echo "::group::Pyright (baseline)"
-          python -m pyright || echo "::warning::Pyright baseline has errors (non-blocking)"
+          echo "::group::Pyright"
+          python -m pyright
           echo "::endgroup::"
 
   report-failure:
