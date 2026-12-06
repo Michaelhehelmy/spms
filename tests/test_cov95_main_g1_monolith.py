@@ -32,7 +32,7 @@ def test_net_types_ledger_scalar_and_charges(clean_db):
     assert _monolith._net_types("CHARGE") == ("CHARGE", "VOID_CHARGE")
     assert _monolith._net_types(["CHARGE", "VOID_X"]) == ("CHARGE", "VOID_CHARGE", "VOID_X")
     conn = db.connect()
-    assert _monolith._ledger_scalar(conn, "net", "1=1") == 0
+    assert _monolith._ledger_scalar(conn, "SUM(net)", "1=1") == 0
     assert _monolith._reservation_charge_net(conn, 999) == 0  # type: ignore
     comp = _monolith._reservation_charge_components(conn, 999)
     assert isinstance(comp, (dict, tuple))  # type: ignore
@@ -99,3 +99,13 @@ def test_record_payment_manual_and_allocation(clean_db):
     assert isinstance(rid, int)
     with pytest.raises(ValueError): _monolith.record_payment(None, 0, "cash")
     with pytest.raises(ValueError): _monolith.record_payment("bad", 10, "cash")  # type: ignore
+
+def test_post_reverse_and_ledger_scalars(clean_db):
+    conn = db.connect(); cur = conn.cursor()
+    rid = _monolith._post(cur, "RES", 1, "CHARGE", "room", 100, 10, 14, 0, "cash", "x", gross_override=124)
+    assert rid == 1
+    assert _monolith._ledger_scalar(conn, "SUM(net)", "1=1") == 100
+    assert _monolith._net_types("CHARGE") == ("CHARGE", "VOID_CHARGE")
+    rev_count = _monolith._reverse(cur, "RES", 1, ("CHARGE",))
+    assert rev_count == 1
+    assert _monolith._ledger_scalar(conn, "SUM(net)", "1=1") == 0

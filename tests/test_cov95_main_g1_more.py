@@ -227,3 +227,37 @@ def test_normalize_payment_allocation(clean_db):
 def test_monolith_service_line_tax_untaxable(clean_db):
     assert _monolith._calc_service_line_tax(100, taxable=False)["gross"] == 100  # type: ignore
     assert _monolith._calc_service_line_tax("bad", True)["net"] == 0  # type: ignore
+
+def test_web_server_safe_detail_readiness_and_access_exempt(monkeypatch, tmp_path):
+    from ui.web import server
+    assert server._safe_detail("x" * 300).endswith("...") and len(server._safe_detail("x" * 300)) == 240
+    assert server._safe_detail(None) == ""
+    assert server._cloudflare_access_exempt("/health") and server._cloudflare_access_exempt("/static/app.css")
+    assert not server._cloudflare_access_exempt("/reports")
+    monkeypatch.setattr(server.paths, "check_runtime_permissions", lambda: {
+        "data_dir": {"exists": True, "writable": True},
+        "db_path": {"writable": True},
+        "export_dir": {"writable": True},
+        "invoice_dir": {"writable": True},
+    })
+    monkeypatch.setattr(server.db, "is_initialized", lambda: True)
+    ready = server._runtime_readiness(include_checks=True)
+    assert ready["ready"] is True and ready["db_initialized"] is True and ready["checks"]["data_dir_exists"] is True
+    not_ready = server._runtime_readiness(include_checks=False)
+    assert "checks" not in not_ready
+
+def test_mcp_server_status_unknown_and_writes_disabled():
+    from app_core import mcp_server
+    server = mcp_server.MCPServer(allow_writes=False)
+    tools = server.list_tools()
+    assert any(t["name"] == "mcp_status" for t in tools)
+    assert mcp_server._is_read_tool({"read_only": True}) is True
+    assert mcp_server._is_read_tool({"read_only": False}) is False
+    status = server.call_tool("mcp_status")
+    assert status["ok"] is True and status["write_enabled"] is False and status["mode"] == "read_only"  # type: ignore
+    unknown = server.call_tool("nope")
+    assert unknown["ok"] is False and unknown["error"] == "unknown_tool"  # type: ignore
+    assert server._find_tool("mcp_status") is None
+    # action placeholder denied when writes disabled
+    denied = server.call_tool("propose_action", {"action_type": "x"})
+    assert denied["ok"] is False  # type: ignore
