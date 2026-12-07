@@ -34,6 +34,7 @@ for p in (str(SRC), str(ROOT)):
         sys.path.insert(0, p)
 
 from app_core import doctor, paths  # noqa: E402
+from app_core.commands import execute_action  # noqa: E402
 
 
 def _print_restore_guidance() -> None:
@@ -86,23 +87,31 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.restore_precheck_path:
-            paths.ensure_data_dirs()
-            if hasattr(doctor, "restore_precheck"):
-                res = doctor.restore_precheck(args.restore_precheck_path)
-            else:
-                res = {
-                    "ok": False,
-                    "backup": doctor.verify_backup_file(args.restore_precheck_path),
-                    "error": "restore precheck helper unavailable",
-                }
+            res = execute_action(
+                "restore_precheck",
+                {"path": args.restore_precheck_path},
+                doctor._cli_context(action="restore_precheck"),
+            ).unwrap()
         elif verify_path:
-            res = doctor.verify_backup_file(verify_path)
+            res = execute_action(
+                "verify_backup",
+                {"path": verify_path},
+                doctor._cli_context(action="verify_backup"),
+            ).unwrap()
         elif args.backup or args.backup_to:
             paths.ensure_data_dirs()
-            res = doctor.create_backup(args.backup_to)
+            res = execute_action(
+                "create_backup",
+                {"backup_to": args.backup_to},
+                doctor._cli_context(action="create_backup"),
+            ).unwrap()
         elif args.doctor:
             paths.ensure_data_dirs()
-            res = doctor.collect_health(check_updates=bool(args.check_updates))
+            res = execute_action(
+                "get_health_diagnostics",
+                {"check_updates": bool(args.check_updates)},
+                doctor._cli_context(action="get_health_diagnostics"),
+            ).unwrap()
         else:
             ap.print_help()
             print("\nRuntime data preserved: DB, exports, invoices, PM_DATA_DIR/data dir.")

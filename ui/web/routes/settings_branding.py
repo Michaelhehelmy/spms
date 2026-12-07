@@ -4,6 +4,7 @@ import socket
 from pathlib import Path
 from fastapi import APIRouter, Request
 from app_core import demo, services, updater
+from app_core.commands import read_service
 from ui.web import deps
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect
@@ -45,8 +46,8 @@ async def unlock_post(request: Request):
         return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), str(getattr(e, "detail", e)), "error")
 
     if not services.has_super_password():
-        password = (form.get("password", "") or "")
-        confirm = (form.get("confirm_password", "") or "")
+        password = form.get("password", "") or ""
+        confirm = form.get("confirm_password", "") or ""
         if password != confirm:
             return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), "Passwords do not match", "error")
         try:
@@ -55,7 +56,12 @@ async def unlock_post(request: Request):
             return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), str(e), "error")
         if deps.unlock(request, password):
             return flash_redirect(request, nxt, "Super password created. Unlocked", "success")
-        return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), "Password created, but unlock failed. Please try again.", "error")
+        return flash_redirect(
+            request,
+            "/unlock?next=" + quote(nxt, safe="/"),
+            "Password created, but unlock failed. Please try again.",
+            "error",
+        )
 
     if deps.unlock(request, form.get("password", "")):
         return flash_redirect(request, nxt, "Unlocked", "success")
@@ -150,6 +156,7 @@ def settings(request: Request, tab: str = "general"):
     training_share = {}
     try:
         from app_core.assistant import training_data_share as tds
+
         training_share = tds.get_share_status()
     except Exception:
         logger.debug("web.settings: failed to compute training share status", exc_info=True)
@@ -165,9 +172,10 @@ def settings(request: Request, tab: str = "general"):
     assistant_smart = {}
     try:
         from app_core.assistant import model_ops, policy
+
         cat = model_ops.get_catalog()
-        eval_gate_enabled = str(services.get_setting("assistant_eval_gate_enabled", "true")).lower() == "true"
-        eval_threshold = float(services.get_setting("assistant_eval_pass_threshold", "1.0") or 1.0)
+        eval_gate_enabled = str(read_service("get_setting", "assistant_eval_gate_enabled", "true")).lower() == "true"
+        eval_threshold = float(read_service("get_setting", "assistant_eval_pass_threshold", "1.0") or 1.0)
         for m in cat:
             try:
                 ev = model_ops.latest_eval(str(m.get("id") or ""))
@@ -175,12 +183,16 @@ def settings(request: Request, tab: str = "general"):
                 ev = None
             m["latest_eval"] = ev
             if ev:
-                metrics = ev.get("metrics_json") if isinstance(ev.get("metrics_json"), dict) else (ev.get("metrics") or {})
+                metrics = (
+                    ev.get("metrics_json") if isinstance(ev.get("metrics_json"), dict) else (ev.get("metrics") or {})
+                )
                 pass_rate = float((metrics or {}).get("pass_rate", 0.0) or 0.0)
                 passed = bool(ev.get("passed")) and pass_rate >= eval_threshold
                 m["eval_passed"] = passed
                 m["eval_pass_rate"] = pass_rate
-                m["eval_block_reason"] = "" if passed else ("eval_failed" if not ev.get("passed") else "below_threshold")
+                m["eval_block_reason"] = (
+                    "" if passed else ("eval_failed" if not ev.get("passed") else "below_threshold")
+                )
             else:
                 m["eval_passed"] = False
                 m["eval_pass_rate"] = 0.0
@@ -196,12 +208,13 @@ def settings(request: Request, tab: str = "general"):
         training_datasets = []
         try:
             from app_core.assistant import training as at
+
             training_datasets = at.list_sanitized_datasets(limit=10)
         except Exception:
             training_datasets = []
         assistant_smart = {
-            "enabled": str(services.get_setting("assistant_smart_enabled", "false")).lower() == "true",
-            "active_model": str(services.get_setting("assistant_smart_model", "") or ""),
+            "enabled": str(read_service("get_setting", "assistant_smart_enabled", "false")).lower() == "true",
+            "active_model": str(read_service("get_setting", "assistant_smart_model", "") or ""),
             "catalog": cat,
             "jobs": model_ops.list_jobs(limit=10),
             "policy_audit": policy.list_policy_audit(limit=20),
@@ -316,9 +329,29 @@ async def save_settings(request: Request):
 async def backup(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
-        path = services.backup_now()
-        deps.add_flash(request, f"Backup: {Path(path).name}", "success")
-        logger.info("web_backup_event event=backup_success filename=%s", Path(path).name)
+        from app_core.commands import ActionContext, execute_action
+
+        outcome = execute_action(
+            "create_backup",
+            {},
+            ActionContext(
+                source="web",
+                unlocked=deps.is_unlocked(request),
+                confirmed=True,
+                actor_role="manager",
+                permissions=frozenset({"settings.manage"}),
+            ),
+        )
+        if not outcome.ok:
+            raise ValueError(str(outcome.error))
+        result = outcome.unwrap() or {}
+        if not isinstance(result, dict) or not result.get("ok"):
+            error = result.get("error") if isinstance(result, dict) else None
+            raise ValueError(str(error or "Backup failed."))
+        backup_path = str(result.get("backup_path") or result.get("path") or "")
+        name = Path(backup_path).name if backup_path else "backup"
+        deps.add_flash(request, f"Backup: {name}", "success")
+        logger.info("web_backup_event event=backup_success filename=%s", name)
     except Exception as e:
         deps.add_flash(request, str(e), "error")
         logger.warning("web_backup_event event=backup_failure error=%s", str(e)[:240])
@@ -374,6 +407,7 @@ async def training_share_consent(request: Request):
     consent_text = str(form.get("consent_text") or "").strip()
     try:
         from app_core.assistant import training_data_share as tds
+
         if enabled and not consent_checked:
             raise ValueError("Please check the explicit consent box before enabling training-data sharing.")
         if enabled and not consent_text:
@@ -385,7 +419,11 @@ async def training_share_consent(request: Request):
             actor = ""
         status = tds.set_share_consent(enabled, actor=actor, consent_text=consent_text if enabled else "")
         if enabled:
-            deps.add_flash(request, "Training-data sharing enabled. Sanitized data only; auto-upload is monthly when online and above the size gate.", "success")
+            deps.add_flash(
+                request,
+                "Training-data sharing enabled. Sanitized data only; auto-upload is monthly when online and above the size gate.",
+                "success",
+            )
         else:
             deps.add_flash(request, "Training-data sharing disabled. No further uploads will be sent.", "success")
         _ = status
@@ -401,6 +439,7 @@ async def training_share_upload_now(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         from app_core import entitlements as _entitlements
+
         _ent = _entitlements.check_limit("uploads", requested=1)
         if not _ent.get("allowed", True):
             deps.add_flash(
@@ -412,9 +451,10 @@ async def training_share_upload_now(request: Request):
             deps.save_session(r, deps.get_session(request))
             return r
         from app_core.assistant import training_data_share as tds
+
         res = tds.upload_training_package()
         if res.get("ok"):
-            deps.add_flash(request, f"Training data uploaded ({res.get('size_bytes',0)} bytes).", "success")
+            deps.add_flash(request, f"Training data uploaded ({res.get('size_bytes', 0)} bytes).", "success")
         else:
             deps.add_flash(request, f"Training data upload failed: {res.get('error') or res.get('response')}", "error")
     except Exception as e:
@@ -460,18 +500,21 @@ async def reset_settings(request: Request):
 @router.get("/settings/rate-plans")
 def rate_plans(request: Request):
     plans = []
-    for p in services.get_all_rate_plans():
-        try:
-            usage = services.count_reservations_using_plan(p["id"])
-        except Exception:
-            usage = None
-        plans.append({"id": p["id"], "name": p["name"], "price_modifier": p["price_modifier"], "usage_count": usage})
+    for p in read_service("list_rate_plans", include_usage=True).get("rate_plans", []):
+        plans.append(
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "price_modifier": p["price_modifier"],
+                "usage_count": p.get("reservations_using_plan"),
+            }
+        )
     try:
-        rules = services.list_rate_rules(active_only=False)
+        rules = read_service("list_rate_rules", active_only=False)
     except Exception:
         rules = []
     try:
-        room_types = sorted({(r["room_type"] or "").strip() for r in services.get_all_rooms()} - {""})
+        room_types = sorted({(r["room_type"] or "").strip() for r in read_service("get_all_rooms")} - {""})
     except Exception:
         room_types = []
     return render(
@@ -643,7 +686,9 @@ async def settings_users_logout(request: Request):
 @router.get("/settings/health")
 def settings_health(request: Request):
     deps.require_unlock(request)
-    result = services.verify_ledger_integrity()
+    from app_core.commands import execute_action
+
+    result = execute_action("verify_ledger_integrity", {}).unwrap()
     return render(request, "settings/health.html", {"title": "Health Check", "result": result})
 
 
@@ -726,11 +771,10 @@ async def seed_import(request: Request):
     upload = form.get("seed_file")
     try:
         from app_core import entitlements as _entitlements
+
         _ent = _entitlements.check_limit("uploads", requested=1)
         if not _ent.get("allowed", True):
-            raise ValueError(
-                f"Upload limit reached for current plan ({_ent.get('current')}/{_ent.get('limit')})."
-            )
+            raise ValueError(f"Upload limit reached for current plan ({_ent.get('current')}/{_ent.get('limit')}).")
         if upload is None or not getattr(upload, "filename", ""):
             raise ValueError("Select a seed config file to upload (.json or .csv).")
         fname = Path(str(getattr(upload, "filename", "seed.json"))).name
@@ -848,7 +892,9 @@ async def test_label(request: Request):
 async def updates_check(request: Request):
     form = await deps.get_form(request)
     try:
-        result = updater.check_for_updates()
+        from app_core.commands import execute_action
+
+        result = execute_action("check_for_updates", {}, None).unwrap()
         deps.get_session(request)["last_update_check"] = result
         if result.get("error"):
             deps.add_flash(request, result["error"], "error")
@@ -889,7 +935,23 @@ async def updates_apply(request: Request):
             return r
         if str(form.get("confirm", "")).strip().upper() != "UPDATE APP":
             raise ValueError("Confirmation text must be exactly: UPDATE APP")
-        result = updater.apply_update()
+        from app_core.commands import ActionContext, execute_action
+
+        outcome = execute_action(
+            "apply_update",
+            {"confirm": str(form.get("confirm", "")).strip().upper()},
+            ActionContext(
+                source="web",
+                unlocked=deps.is_unlocked(request),
+                confirmed=str(form.get("confirm", "")).strip().upper() == "UPDATE APP",
+                actor_role="manager",
+                enforce_confirmation=True,
+                enforce_unlock=True,
+            ),
+        )
+        if not outcome.ok:
+            raise ValueError(str(outcome.error))
+        result = outcome.unwrap()
         deps.get_session(request)["last_update_apply"] = result
         if result.get("ok"):
             deps.add_flash(
@@ -1232,6 +1294,7 @@ async def updates_apply_now(request: Request):
         try:
             deps.require_permission(request, "settings.manage")
         except Exception:
+            # Legacy compatibility on this route; `/settings/updates/apply` is strict.
             pass
     except Exception as e:
         from urllib.parse import quote
@@ -1268,7 +1331,23 @@ async def updates_apply_now(request: Request):
                 r = deps.redirect("/settings?tab=updates")
                 deps.save_session(r, deps.get_session(request))
                 return r
-            result = updater.apply_update()
+            from app_core.commands import ActionContext, execute_action
+
+            outcome = execute_action(
+                "apply_update",
+                {"confirm": "UPDATE APP"},
+                ActionContext(
+                    source="web",
+                    unlocked=deps.is_unlocked(request),
+                    confirmed=deps.is_unlocked(request),
+                    actor_role="manager",
+                    enforce_confirmation=True,
+                    enforce_unlock=True,
+                ),
+            )
+            if not outcome.ok:
+                raise ValueError(str(outcome.error))
+            result = outcome.unwrap()
             deps.get_session(request)["last_update_apply"] = result
             if result.get("ok"):
                 deps.add_flash(

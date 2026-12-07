@@ -28,6 +28,28 @@ from ._monolith import (  # noqa: F401
 )
 
 
+# Shared read models used identically by app and assistant adapters.
+from .reports_metrics import (  # noqa: F401,E402
+    outstanding_balances,
+    outstanding_summary,
+    reservation_outstanding,
+)
+from .read_models import (  # noqa: F401,E402
+    get_expenses_summary,
+    get_housekeeping_summary,
+    get_outstanding_balances,
+    get_payments_summary,
+    get_property_stats,
+    get_reservation_pipeline,
+    get_sales_breakdown,
+    get_top_selling_items,
+    get_today_ops,
+    get_walkin_sales_summary,
+    list_rate_plans,
+    search_reservations,
+    trace_barcode,
+)
+
 # Common aliases (best-effort compatibility)
 try:
     if "net_types" not in globals() and hasattr(_m, "net_types"):

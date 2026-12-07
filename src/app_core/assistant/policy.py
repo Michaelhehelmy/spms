@@ -18,23 +18,10 @@ from .. import db, services
 
 logger = logging.getLogger(__name__)
 
-SENSITIVE_ACTION_TYPES = {
-    "propose_add_pos_item",
-    "execute_add_pos_item",
-    "propose_complete_walkin_sale",
-    "execute_complete_walkin_sale",
-    "propose_record_payment",
-    "execute_record_payment",
-    "propose_book_activity",
-    "execute_book_activity",
-    "propose_create_reservation",
-    "execute_create_reservation",
-    "record_payment",
-    "complete_walkin_sale",
-    "create_reservation",
-    "book_activity",
-    "add_pos_item",
-}
+# SENSITIVE_ACTION_TYPES is a generated view over canonical write specs.
+from .. import action_registry as _action_registry
+
+SENSITIVE_ACTION_TYPES = _action_registry.sensitive_action_types()
 
 DEFAULT_SAFETY_RULES = [
     {
@@ -42,7 +29,9 @@ DEFAULT_SAFETY_RULES = [
         "effect": "deny",
         "intent_patterns": ["*"],
         "action_types": ["*"],
-        "message_patterns": [r"(?i)(\b(show|reveal|tell|give)\b.*\b(password|secret|api[_ -]?key|token|csrf|recovery code)\b|\b(password|secret|api[_ -]?key|token|csrf|recovery code)\b.*\b(show|reveal|tell|give)\b)"],
+        "message_patterns": [
+            r"(?i)(\b(show|reveal|tell|give)\b.*\b(password|secret|api[_ -]?key|token|csrf|recovery code)\b|\b(password|secret|api[_ -]?key|token|csrf|recovery code)\b.*\b(show|reveal|tell|give)\b)"
+        ],
         "reason": "Secrets/credentials cannot be revealed by assistant.",
     },
     {
@@ -244,8 +233,7 @@ def evaluate(
         if decision["effect"] == "allow":
             decision["effect"] = "ask"
             decision["reason"] = (
-                decision["reason"]
-                + " (elevated to ask: sensitive actions require explicit confirmation)."
+                decision["reason"] + " (elevated to ask: sensitive actions require explicit confirmation)."
             ).strip()
 
     # Metadata-driven safeguards (tighten only; never weaken safety/permissions).
@@ -266,9 +254,19 @@ def evaluate(
     return decision
 
 
-def log_decision(decision: Mapping[str, Any], *, session_id: str = "", actor: str = "", actor_user_id: Any = None,
-                 actor_role: str = "", message: str = "", intent: str = "", action_type: str = "",
-                 args: Mapping[str, Any] | None = None, outcome: str = "") -> None:
+def log_decision(
+    decision: Mapping[str, Any],
+    *,
+    session_id: str = "",
+    actor: str = "",
+    actor_user_id: Any = None,
+    actor_role: str = "",
+    message: str = "",
+    intent: str = "",
+    action_type: str = "",
+    args: Mapping[str, Any] | None = None,
+    outcome: str = "",
+) -> None:
     enabled = str(services.get_setting("assistant_policy_audit_enabled", "true")).lower() == "true"
     if not enabled:
         return
@@ -334,7 +332,11 @@ def validate_policy_config(action_policy_json: str = "", property_rules: str = "
     errors = []
     warnings = []
     rules = []
-    raw = action_policy_json if action_policy_json is not None else services.get_setting("assistant_action_policy_json", "[]")
+    raw = (
+        action_policy_json
+        if action_policy_json is not None
+        else services.get_setting("assistant_action_policy_json", "[]")
+    )
     parsed = _json_loads(raw, None)
     if parsed is None or not isinstance(parsed, list):
         errors.append("assistant_action_policy_json must be a JSON array of rule objects.")
@@ -346,14 +348,16 @@ def validate_policy_config(action_policy_json: str = "", property_rules: str = "
         eff = _norm(r.get("effect")).lower()
         if eff not in _EFFECTS:
             errors.append(f"Rule {i} has invalid effect '{r.get('effect')}'. Use allow/ask/deny.")
-        rules.append({
-            "id": _norm(r.get("id")) or f"rule-{i+1}",
-            "effect": eff if eff in _EFFECTS else "ask",
-            "action_types": r.get("action_types") or [],
-            "intent_patterns": r.get("intent_patterns") or r.get("intents") or [],
-            "roles": r.get("roles") or [],
-            "reason": _norm(r.get("reason")),
-        })
+        rules.append(
+            {
+                "id": _norm(r.get("id")) or f"rule-{i + 1}",
+                "effect": eff if eff in _EFFECTS else "ask",
+                "action_types": r.get("action_types") or [],
+                "intent_patterns": r.get("intent_patterns") or r.get("intents") or [],
+                "roles": r.get("roles") or [],
+                "reason": _norm(r.get("reason")),
+            }
+        )
     prop = load_property_rules() if property_rules is None else []
     if property_rules is not None:
         # temporarily parse by setting local? easier to parse directly
@@ -364,7 +368,14 @@ def validate_policy_config(action_policy_json: str = "", property_rules: str = "
             services.set_setting("assistant_property_rules", old)
         except Exception:
             prop = []
-    return {"ok": not errors, "errors": errors, "warnings": warnings, "rules": rules, "property_rules": prop, "effective_count": len(DEFAULT_SAFETY_RULES) + len(prop) + len(rules)}
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "rules": rules,
+        "property_rules": prop,
+        "effective_count": len(DEFAULT_SAFETY_RULES) + len(prop) + len(rules),
+    }
 
 
 def effective_policy_summary() -> dict[str, Any]:

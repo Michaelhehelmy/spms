@@ -101,13 +101,13 @@ def test_assistant_ask_json_parsing_and_fallback_branches(client, monkeypatch):
     # no message => still returns json (may be 400 if csrf enforced differently; route logic still exercised up to parse)
     assert r.status_code in (200, 400)
 
-    # chat raises TypeError then fallback raises -> json error path (229-242)
+    # Internal TypeError -> sanitized error path; no signature retry.
     calls = {"n": 0}
 
     def flaky(msg, history=None, ui_context=None):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise TypeError("sig")
+            raise TypeError("internal")
         raise RuntimeError("boom")
 
     monkeypatch.setattr(ar.assistant, "chat", flaky)
@@ -123,6 +123,7 @@ def test_assistant_ask_json_parsing_and_fallback_branches(client, monkeypatch):
     if r.status_code == 200:
         j = r.json()
         assert j["ok"] is False and j["intent"] == "error"
+    assert calls["n"] == 1
 
     # non-dict result normalization (256) and existing pending serialized in payload (325-327)
     pending = {"id": "p1", "type": "x", "summary": "s", "expires_at_ts": int(time.time()) + 600}

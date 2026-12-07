@@ -144,9 +144,9 @@ def _safe_readiness_summary() -> dict[str, Any]:
 def _safe_doctor_summary(check_updates: bool = False) -> dict[str, Any]:
     """Best-effort compact doctor summary (sanitized, no raw sensitive details)."""
     try:
-        from .doctor import collect_health
+        from .commands import execute_action
 
-        h = collect_health(check_updates=bool(check_updates))
+        h = execute_action("get_health_diagnostics", {"check_updates": bool(check_updates)}).unwrap()
     except Exception as e:
         return {"ok": False, "error": paths.redact_sensitive(e, 300)}
 
@@ -409,6 +409,7 @@ def record_support_report(report: dict[str, Any]) -> Path:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     try:
         from app_core import storage as _storage
+
         _storage.mirror_local_file_to_storage(path)
     except Exception:
         pass
@@ -444,12 +445,14 @@ def list_support_reports(limit: int = 50) -> list[dict[str, Any]]:
     for p in files[: max(1, int(limit or 50))]:
         try:
             st = p.stat()
-            out.append({
-                "name": p.name,
-                "path": str(p),
-                "bytes": st.st_size,
-                "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
-            })
+            out.append(
+                {
+                    "name": p.name,
+                    "path": str(p),
+                    "bytes": st.st_size,
+                    "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+                }
+            )
         except Exception:
             continue
     return out
@@ -481,7 +484,9 @@ def clear_support_reports() -> int:
 
 def cleanup_support_reports(retention_days: int | None = None) -> int:
     try:
-        days = int(retention_days if retention_days is not None else os.environ.get("SPMS_SUPPORT_REPORT_RETENTION_DAYS", "90"))
+        days = int(
+            retention_days if retention_days is not None else os.environ.get("SPMS_SUPPORT_REPORT_RETENTION_DAYS", "90")
+        )
     except Exception:
         days = 90
     if days <= 0 or not SUPPORT_REPORTS_DIR.exists():

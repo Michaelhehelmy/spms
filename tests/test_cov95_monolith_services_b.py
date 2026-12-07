@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 from datetime import datetime, timedelta
 
@@ -341,17 +342,17 @@ def test_night_audit_and_reports_basic(clean_db):
         fn = getattr(services, fn_name, None)
         if fn:
             try:
-                out = (
-                    fn()
-                    if fn_name not in ("report_cash_shifts_summary", "report_night_audit_summary")
-                    else fn(limit=10)
-                )
+                if fn_name in ("report_cash_shifts_summary", "report_night_audit_summary"):
+                    out = fn(limit=10)
+                else:
+                    params = list(inspect.signature(fn).parameters.values())
+                    positional = [
+                        param
+                        for param in params
+                        if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                    ]
+                    first_required = bool(positional and positional[0].default is inspect.Parameter.empty)
+                    out = fn(10) if first_required else fn()
                 assert out is not None
-            except TypeError:
-                try:
-                    out = fn(10)
-                    assert out is not None
-                except Exception:
-                    pass
             except Exception:
                 pass

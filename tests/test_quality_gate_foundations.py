@@ -380,10 +380,7 @@ def test_receipt_invoice_traceability_outputs(clean_db, tmp_path, monkeypatch):
         assert p.exists() and p.read_text(encoding="utf-8").find("TraceCola") >= 0
     # invoice save confinement
     if hasattr(services, "save_invoice_file"):
-        try:
-            path = services.save_invoice_file(inv_text, rid)
-        except TypeError:
-            path = services.save_invoice_file(inv_text, rid, "EGP")
+        path = services.save_invoice_file(inv_text, rid, "EGP")
         assert Path(path).exists()
 
 

@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 from fastapi import APIRouter, Request
 from app_core import barcodes, services
+from app_core.commands import read_service
 from app_core.db import connect
 from ui.web import deps
 from ui.web.rendering import render
@@ -15,7 +16,7 @@ router = APIRouter()
 
 def _warn_days() -> int:
     try:
-        return int(services.get_setting("expiry_warn_days", "7") or 7)
+        return int(read_service("get_setting", "expiry_warn_days", "7") or 7)
     except Exception:
         return 7
 
@@ -110,7 +111,7 @@ def _cart_view(cart):
     for i, it in enumerate(cart):
         qty = int(it.get("qty") or 0)
         price = float(it.get("price") or 0)
-        tax = services.calculate_tax(price * qty, 0)
+        tax = read_service("calculate_tax", price * qty, 0)
         gross = float(tax.get("gross", 0) or 0)
         total += gross
         line = {
@@ -162,15 +163,23 @@ def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab
     """)
         .fetchall()
     )
-    inv = services.get_inventory_items(q)
     try:
-        activities = services.list_activities(active_only=False)
-        activity_stats = services.get_activity_stats()
+        from app_core.commands import ActionContext, execute_action
+
+        inv = execute_action("search_inventory", {"query": q}, ActionContext(source="web")).unwrap()
+    except Exception:
+        # Preserve the app's read-page resilience while sharing the canonical query.
+        inv = read_service("get_inventory_items", q)
+    try:
+        activities = read_service("list_activities", active_only=False)
+        activity_stats = read_service("get_activity_stats")
     except Exception:
         logger.exception("web.pos_inventory: failed to load activities")
         activities, activity_stats = [], []
     try:
-        meals = services.list_meals(active_only=False) if hasattr(services, "list_meals") else []
+        from app_core.commands import ActionContext, execute_action
+
+        meals = execute_action("list_meals", {"active_only": False}, ActionContext(source="web")).unwrap() or []
     except Exception:
         logger.exception("web.pos_inventory: failed to load meals")
         meals = []
@@ -192,11 +201,15 @@ def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab
     scan_result = None
     if scan:
         try:
-            scan_result = services.resolve_barcode(scan)
+            from app_core.commands import ActionContext, execute_action
+
+            scan_result = execute_action(
+                "trace_barcode", {"code": scan, "include_movements": False}, ActionContext(source="web")
+            ).unwrap()
         except Exception as e:
             scan_result = {"type": "error", "code": scan, "error": str(e)}
     try:
-        expiring = services.get_expiring_batches(None, include_expired=True)
+        expiring = read_service("get_expiring_batches", None, include_expired=True)
     except Exception:
         logger.exception("web.pos_inventory: failed to load expiring batches")
         expiring = []
@@ -206,7 +219,7 @@ def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab
     except Exception:
         bi = None
     try:
-        batches = services.list_inventory_batches(item_id=bi, include_depleted=False)
+        batches = read_service("list_inventory_batches", item_id=bi, include_depleted=False)
     except Exception:
         logger.exception("web.pos_inventory: failed to load inventory batches")
         batches = []
@@ -259,15 +272,27 @@ async def pos_add(request: Request):
         batch_id = form.get("batch_id")
         batch_id = int(batch_id) if batch_id not in (None, "", "None") else None
         lot_code = (form.get("lot_code") or "").strip() or None
-        services.add_pos_item(
-            rid,
-            form.get("desc", "Item"),
-            int(form.get("qty") or 1),
-            float(form.get("price") or 0),
-            inv_id,
-            batch_id=batch_id,
-            lot_code=lot_code,
+        from app_core.commands import ActionContext, execute_action
+
+        outcome = execute_action(
+            "add_pos_item",
+            {
+                "reservation_id": rid,
+                "inv_id": inv_id,
+                "desc": form.get("desc", ""),
+                "qty": form.get("qty") or 1,
+                "price": form.get("price"),
+                "batch_id": batch_id,
+                "lot_code": lot_code,
+            },
+            ActionContext(
+                source="web",
+                unlocked=deps.is_unlocked(request),
+                confirmed=True,
+                actor_role="manager",
+            ),
         )
+        outcome.unwrap()
         deps.add_flash(request, "POS item added to reservation", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -354,7 +379,14 @@ async def walkin(request: Request):
             ]
         if not cart:
             raise ValueError("Walk-in cart is empty. Add items to cart before checkout.")
-        res = services.complete_walkin_sale(cart, method, notes, "Payment")
+        from app_core.commands import ActionContext, execute_action
+
+        outcome = execute_action(
+            "complete_walkin_sale",
+            {"items": cart, "method": method, "notes": notes, "payment_type": "Payment"},
+            ActionContext(source="web", unlocked=deps.is_unlocked(request), confirmed=True, actor_role="manager"),
+        )
+        res = outcome.unwrap()
         deps.get_session(request)["walkin_cart"] = []
         name = res.get("receipt_name") or ""
         if name:
@@ -561,7 +593,7 @@ async def activity_create(request: Request):
 async def activity_toggle(aid: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
-        act = services.get_activity(aid)
+        act = read_service("get_activity", aid)
         if not act:
             raise ValueError("Activity not found")
         services.set_activity_active(aid, 0 if act.get("active") else 1)

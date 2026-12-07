@@ -4,6 +4,7 @@ import logging
 
 from fastapi import APIRouter, Request
 from app_core import barcodes, services
+from app_core.commands import read_service
 from app_core.db import connect
 from ui.web import deps
 from ui.web.rendering import render
@@ -28,7 +29,7 @@ def _batch_map(batch_ids):
     )
     warn = 7
     try:
-        warn = int(services.get_setting("expiry_warn_days", "7") or 7)
+        warn = int(read_service("get_setting", "expiry_warn_days", "7") or 7)
     except Exception:
         logger.debug("web.guests: failed to read expiry_warn_days, using default", exc_info=True)
     out = {}
@@ -82,7 +83,7 @@ def _enrich_portfolio(portfolio):
 
 @router.get("/guests")
 def guests(request: Request, q: str = "", tab: str = "directory"):
-    rows = services.get_all_guests(q)
+    rows = read_service("get_all_guests", q)
     tab = (tab or "directory").strip().lower()
     if tab not in {"directory"}:
         tab = "directory"
@@ -91,7 +92,7 @@ def guests(request: Request, q: str = "", tab: str = "directory"):
 
 @router.get("/guests/{gid}")
 def guest_detail(gid: int, request: Request):
-    portfolio = services.get_guest_portfolio(gid)
+    portfolio = read_service("get_guest_portfolio", gid)
     if not portfolio:
         deps.add_flash(request, "Guest not found", "error")
         return deps.redirect("/guests?tab=directory")

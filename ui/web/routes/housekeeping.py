@@ -4,6 +4,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Request
 from app_core import services
+from app_core.commands import read_service
 from app_core.db import connect
 from ui.web import deps
 from ui.web.rendering import render
@@ -23,7 +24,7 @@ def _rooms():
 @router.get("/housekeeping")
 def housekeeping_page(request: Request, status: str = "", block_status: str = "active"):
     try:
-        tasks = services.list_housekeeping_tasks(status=status or "")
+        tasks = read_service("list_housekeeping_tasks", status=status or "")
     except Exception:
         tasks = []
     # best-effort overdue flag for open tasks
@@ -52,7 +53,7 @@ def housekeeping_page(request: Request, status: str = "", block_status: str = "a
     if block_status not in ("active", "resolved", "all", ""):
         block_status = "active"
     try:
-        blocks = services.list_room_blocks(status=block_status)
+        blocks = read_service("list_room_blocks", status=block_status)
     except Exception:
         blocks = []
     return render(

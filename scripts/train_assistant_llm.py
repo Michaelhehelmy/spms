@@ -19,8 +19,38 @@ After training, merge/export to GGUF with llama.cpp (see printed instructions).
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 from pathlib import Path
+
+
+def _has_keyword_parameter(fn, name: str) -> bool:
+    """Whether a callable explicitly accepts ``name`` as a keyword argument."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError) as exc:
+        raise TypeError(
+            f"{getattr(fn, '__name__', type(fn).__name__)} requires an inspectable canonical signature"
+        ) from exc
+    param = params.get(name)
+    return param is not None and param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+
+
+def _make_sft_config(config_cls, kwargs: dict):
+    """Build SFTConfig, adapting explicitly known max-length spellings."""
+    out = dict(kwargs)
+    if "max_seq_length" in out:
+        max_seq_length = out["max_seq_length"]
+        if _has_keyword_parameter(config_cls, "max_seq_length"):
+            pass
+        elif _has_keyword_parameter(config_cls, "max_length"):
+            # TRL renamed max_seq_length -> max_length; explicit legacy adapter.
+            out.pop("max_seq_length")
+            out["max_length"] = max_seq_length
+        else:
+            # Older TRL versions without a max-length option cannot accept it.
+            out.pop("max_seq_length")
+    return config_cls(**out)
 
 
 def require_deps():
@@ -32,8 +62,9 @@ def require_deps():
             missing.append(mod)
     if missing:
         raise SystemExit(
-            "Missing training deps: " + ", ".join(missing) +
-            "\nInstall in a training env, e.g.: pip install transformers datasets peft trl accelerate torch"
+            "Missing training deps: "
+            + ", ".join(missing)
+            + "\nInstall in a training env, e.g.: pip install transformers datasets peft trl accelerate torch"
         )
 
 
@@ -124,12 +155,7 @@ def main():
         report_to=[],
         max_seq_length=args.max_seq_length,
     )
-    try:
-        train_args = SFTConfig(**sft_kwargs)
-    except TypeError:
-        # older trl
-        sft_kwargs.pop("max_seq_length", None)
-        train_args = SFTConfig(**sft_kwargs)
+    train_args = _make_sft_config(SFTConfig, sft_kwargs)
 
     trainer = SFTTrainer(
         model=model,
@@ -147,8 +173,12 @@ def main():
     print(f"Saved LoRA adapter to {out}")
     print("\nNext steps (merge + GGUF export):")
     print("1) Merge LoRA into base model (transformers/peft script).")
-    print("2) Convert to GGUF with llama.cpp: python convert_hf_to_gguf.py merged_model --outfile models/assistant-smollm2-360m.gguf")
-    print("3) Quantize: ./llama-quantize models/assistant-smollm2-360m.gguf models/assistant-smollm2-360m-q4_k_m.gguf Q4_K_M")
+    print(
+        "2) Convert to GGUF with llama.cpp: python convert_hf_to_gguf.py merged_model --outfile models/assistant-smollm2-360m.gguf"
+    )
+    print(
+        "3) Quantize: ./llama-quantize models/assistant-smollm2-360m.gguf models/assistant-smollm2-360m-q4_k_m.gguf Q4_K_M"
+    )
     print("4) Set ASSISTANT_LOCAL_MODEL_PATH to the .gguf in SPMS.")
 
 

@@ -1,0 +1,402 @@
+{
+  "report_version": 1,
+  "generated_at": "2026-12-01T15:33:46+00:00",
+  "app": {
+    "app_version": "1.0.0",
+    "local": {
+      "is_git_repo": true,
+      "branch": "main",
+      "commit_short": "104f368",
+      "commit_date": "2026-12-01 09:04:53 +0200",
+      "dirty": true
+    },
+    "update_notice": {
+      "update_available": true,
+      "kind": "git",
+      "message": "Update available (8 commit(s) behind). Latest release: v1.0.0.",
+      "latest_release_tag": "v1.0.0"
+    }
+  },
+  "runtime": {
+    "platform": "Android-16-aarch64-64bit-ELF",
+    "python": "3.13.13",
+    "executable": "python"
+  },
+  "environment": {
+    "db_initialized": true,
+    "paths": {
+      "data_dir": {
+        "exists": true,
+        "writable": true,
+        "is_dir": true,
+        "is_file": false
+      },
+      "db_path": {
+        "exists": true,
+        "writable": true,
+        "is_dir": false,
+        "is_file": true
+      },
+      "export_dir": {
+        "exists": true,
+        "writable": true,
+        "is_dir": true,
+        "is_file": false
+      },
+      "invoice_dir": {
+        "exists": true,
+        "writable": true,
+        "is_dir": true,
+        "is_file": false
+      }
+    },
+    "pm_data_dir_set": false,
+    "pm_web_secret_key_set": false,
+    "pm_web_cookie_secure": "<redacted>",
+    "schema_version": 23
+  },
+  "doctor": {
+    "ok": true,
+    "checked_at": "2026-12-01 17:33:46",
+    "schema": {
+      "user_version": 23,
+      "expected_version": 23,
+      "matches_expected": true,
+      "tables_ok": true,
+      "missing_tables_count": 0
+    },
+    "integrity": {
+      "sqlite": {
+        "ok": true,
+        "integrity_check": [
+          "ok"
+        ],
+        "ok_integrity": true,
+        "ok_foreign_keys": true
+      },
+      "ledger": {
+        "ok": false
+      }
+    },
+    "config_issues": [
+      {
+        "severity": "info",
+        "code": "negative_stock_allowed",
+        "message": "Negative stock is allowed by configuration."
+      },
+      {
+        "severity": "warn",
+        "code": "web_secret_missing",
+        "message": "PM_WEB_SECRET_KEY is not set; set a strong random secret for web deployments (required for non-local)."
+      }
+    ],
+    "update": {
+      "local": {
+        "app_version": "1.0.0",
+        "branch": "main",
+        "commit_short": "104f368",
+        "dirty": true,
+        "is_git_repo": true
+      },
+      "remote": null,
+      "remote_error": null
+    },
+    "notes": [
+      "Remote update check skipped (use --check-updates to query GitHub).",
+      "Web/server ops: always run uvicorn with --workers 1; runtime data (DB/exports/invoices/PM_DATA_DIR) must be preserved across updates/backups/restores."
+    ]
+  },
+  "client_context": {
+    "path": "/updates/apply-now",
+    "source": "web",
+    "error_code": "err-1796138351",
+    "error_message": "TypeError: redirect() got an unexpected keyword argument 'status_code'"
+  },
+  "redaction": {
+    "notes": [
+      "Sensitive values (passwords, secrets, tokens, cookies, CSRF/session/recovery codes, API keys) are redacted or excluded.",
+      "Database contents, guest/payment/invoice records, and raw request/form bodies are not included.",
+      "Review this report before sharing, especially if the issue tracker is public."
+    ]
+  },
+  "report_kind": "in_app_issue_report",
+  "generated_at_client": "2026-12-01T15:33:54.017Z",
+  "user_report": {
+    "title": "App error: TypeError",
+    "category": "",
+    "severity": "",
+    "steps_to_reproduce": "",
+    "expected_behavior": "",
+    "actual_behavior": "Unexpected error in the web app.\nRef: err-1796138351\nPath: /updates/apply-now\nError: TypeError: redirect() got an unexpected keyword argument 'status_code'",
+    "notes": "Reported from in-app error page. Please add steps to reproduce."
+  },
+  "client_device": {
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "platform": "Linux armv81",
+    "language": "en-US",
+    "languages": [
+      "en-US",
+      "en-GB",
+      "en",
+      "he",
+      "ar",
+      "fr",
+      "de"
+    ],
+    "vendor": "Google Inc.",
+    "cookie_enabled": "<redacted>",
+    "online": true,
+    "timezone": "Africa/Cairo",
+    "viewport": {
+      "width": 980,
+      "height": 1881,
+      "dpr": 3
+    },
+    "screen": {
+      "width": 360,
+      "height": 804,
+      "avail_width": 360,
+      "avail_height": 748,
+      "color_depth": 24
+    },
+    "connection": {
+      "effective_type": "4g",
+      "type": "cellular",
+      "downlink": 1.55,
+      "save_data": false
+    },
+    "url": "http://127.0.0.1:8000/support/report?from_error=1&ref=err-1796138351",
+    "referrer": "http://127.0.0.1:8000/updates/apply-now"
+  },
+  "recent_steps": [
+    {
+      "kind": "ui_action",
+      "at": 1796105054463,
+      "path": "/",
+      "tab": "",
+      "type": "click",
+      "text": "💬 Assistant",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105057689,
+      "path": "/",
+      "tab": "",
+      "type": "click",
+      "text": "Clear",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105057690,
+      "path": "/",
+      "tab": "",
+      "type": "clear_chat",
+      "text": "",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105082878,
+      "path": "/",
+      "tab": "",
+      "type": "click",
+      "text": "Send",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105082879,
+      "path": "/",
+      "tab": "",
+      "type": "submit",
+      "text": "",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105082904,
+      "path": "/",
+      "tab": "",
+      "type": "assistant_navigate",
+      "text": "",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105091478,
+      "path": "/unlock",
+      "tab": "",
+      "type": "click",
+      "text": "Unlock",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105091480,
+      "path": "/unlock",
+      "tab": "",
+      "type": "submit",
+      "text": "",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105095353,
+      "path": "/assistant",
+      "tab": "",
+      "type": "click",
+      "text": "Settings",
+      "href": "/settings?tab=general",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105101592,
+      "path": "/settings",
+      "tab": "general",
+      "type": "click",
+      "text": "Send",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105101593,
+      "path": "/settings",
+      "tab": "general",
+      "type": "submit",
+      "text": "",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105109956,
+      "path": "/settings",
+      "tab": "general",
+      "type": "submit",
+      "text": "",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796105109992,
+      "path": "/settings",
+      "tab": "general",
+      "type": "assistant_navigate",
+      "text": "",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796138351673,
+      "path": "/",
+      "tab": "",
+      "type": "click",
+      "text": "Update now",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796138351677,
+      "path": "/",
+      "tab": "",
+      "type": "submit",
+      "text": "",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796138812371,
+      "path": "/updates/apply-now",
+      "tab": "",
+      "type": "click",
+      "text": "✕",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796138822790,
+      "path": "/updates/apply-now",
+      "tab": "",
+      "type": "click",
+      "text": "×",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796138829761,
+      "path": "/updates/apply-now",
+      "tab": "",
+      "type": "click",
+      "text": "Report this issue",
+      "href": "/support/report?from_error=1&ref=err-1796138351",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796139226232,
+      "path": "/updates/apply-now",
+      "tab": "",
+      "type": "click",
+      "text": "Report this issue",
+      "href": "/support/report?from_error=1&ref=err-1796138351",
+      "name": ""
+    },
+    {
+      "kind": "ui_action",
+      "at": 1796139234015,
+      "path": "/support/report",
+      "tab": "",
+      "type": "click",
+      "text": "Generate report",
+      "href": "",
+      "name": ""
+    },
+    {
+      "kind": "assistant_message",
+      "role": "user",
+      "meta": "",
+      "content": "How to add a new reservation"
+    },
+    {
+      "kind": "assistant_message",
+      "role": "assistant",
+      "meta": "error",
+      "content": "Unlock required to use Manager Assistant (sensitive data)."
+    },
+    {
+      "kind": "assistant_message",
+      "role": "user",
+      "meta": "",
+      "content": "How to add a new reservation"
+    },
+    {
+      "kind": "assistant_message",
+      "role": "assistant",
+      "meta": "source=ui_guide intent=ui_navigate_help conf=0.98",
+      "content": "I can take you to **Reservations → Create** to add a new reservation.\n\n**Steps:** open Reservations → Create tab, fill guest and stay details, choose room/rate, then submit to create the reservation.\n\n**Fields explained:**\n- **Guest name:** Full name of the guest/contact for this reservation.\n- **So"
+    }
+  ],
+  "attachments_guidance": [
+    "After downloading, upload/attach this JSON (and/or Markdown) file to the GitHub issue.",
+    "Attach screenshots manually if helpful.",
+    "Review and remove any sensitive/business information before sharing publicly."
+  ]
+}

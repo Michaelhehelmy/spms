@@ -112,20 +112,14 @@ def test_doctor_printer_and_backup_branches(monkeypatch, tmp_path):
         return real_connect(pth, *a, **k)
 
     monkeypatch.setattr(doctor.sqlite3, "connect", fake_sqlite_connect)
-    try:
-        out = doctor.create_backup(tmp_path / "fallback.db")
-    except TypeError:
-        out = doctor.create_backup(str(tmp_path / "fallback.db"))
+    out = doctor.create_backup(tmp_path / "fallback.db")
     assert isinstance(out, dict)
     monkeypatch.setattr(doctor.sqlite3, "connect", real_connect)
 
     # final failure
     monkeypatch.setattr(doctor.sqlite3, "connect", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
     monkeypatch.setattr("shutil.copy2", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("copyfail")))
-    try:
-        out = doctor.create_backup(tmp_path / "fail.db")
-    except TypeError:
-        out = doctor.create_backup(str(tmp_path / "fail.db"))
+    out = doctor.create_backup(tmp_path / "fail.db")
     assert isinstance(out, dict)
 
 

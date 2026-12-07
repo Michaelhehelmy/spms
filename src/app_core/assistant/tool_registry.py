@@ -71,12 +71,17 @@ class RegisteredTool:
     audit_action: str = ""
 
     def __post_init__(self) -> None:
-        norm = _normalize_tool_metadata(self.meta, tier=self.tier, required_slots=self.required_slots,
-                                        optional_slots=self.optional_slots,
-                                        requires_confirmation=self.requires_confirmation,
-                                        requires_unlock=self.requires_unlock,
-                                        idempotency_required=self.idempotency_required,
-                                        mcp_exposed=self.mcp_exposed, audit_action=self.audit_action)
+        norm = _normalize_tool_metadata(
+            self.meta,
+            tier=self.tier,
+            required_slots=self.required_slots,
+            optional_slots=self.optional_slots,
+            requires_confirmation=self.requires_confirmation,
+            requires_unlock=self.requires_unlock,
+            idempotency_required=self.idempotency_required,
+            mcp_exposed=self.mcp_exposed,
+            audit_action=self.audit_action,
+        )
         self.tier = norm["tier"]
         self.required_slots = list(norm["required_slots"])
         self.optional_slots = list(norm["optional_slots"])
@@ -129,10 +134,21 @@ class ToolRegistry:
                 audit_action=audit_action,
             )
             merged_meta.update(norm)
-            tool_fields = {k: v for k, v in norm.items() if k in {
-                "tier", "required_slots", "optional_slots", "requires_confirmation",
-                "requires_unlock", "idempotency_required", "mcp_exposed", "audit_action",
-            }}
+            tool_fields = {
+                k: v
+                for k, v in norm.items()
+                if k
+                in {
+                    "tier",
+                    "required_slots",
+                    "optional_slots",
+                    "requires_confirmation",
+                    "requires_unlock",
+                    "idempotency_required",
+                    "mcp_exposed",
+                    "audit_action",
+                }
+            }
             self._handlers[handler_id] = RegisteredTool(
                 handler_id=handler_id,
                 fn=f,
@@ -158,6 +174,10 @@ class ToolRegistry:
     def items(self) -> list[RegisteredTool]:
         return [self._handlers[k] for k in sorted(self._handlers.keys())]
 
+    def list_enabled(self) -> list[RegisteredTool]:
+        """Canonical enabled view; read-tier tools remain enabled by default."""
+        return self.items()
+
     def register_many(self, handlers: dict[str, ToolFn], *, source: str = "") -> None:
         for handler_id, fn in handlers.items():
             if callable(fn):
@@ -171,9 +191,48 @@ REGISTRY = ToolRegistry()
 tool_handler = REGISTRY.register
 
 
-def register_tools_dict(tools: dict[str, dict[str, Any]], *, source: str = "tools.TOOLS") -> int:
+def sync_from_unified() -> int:
+    """Generate this registry's view from the one unified action registry.
+
+    `REGISTRY` is a backward-compatible generated view; canonical specs live in
+    ``app_core.action_registry.UNIFIED``.
+    """
+    try:
+        from app_core import action_registry
+    except Exception:
+        return len(REGISTRY.handler_ids())
+    count = 0
+    for spec in action_registry.UNIFIED.all():
+        # Read tools (and read-only canonical commands carrying a read-tool fn).
+        if not spec.read_only:
+            continue
+        fn = spec.fn
+        if fn is None and spec.fn_ref:
+            fn = action_registry.resolve_callable(spec.fn_ref)
+        if not callable(fn):
+            continue
+        if spec.kind == "mcp_action":
+            continue
+        # Only schema-bearing read tools enter the read-tool registry.
+        if spec.kind == "read_tool" or (spec.kind == "command" and spec.parameters is not None):
+            meta = {
+                "description": spec.description,
+                "parameters": dict(spec.parameters or {}),
+                "read_only": True,
+                "tier": "read",
+                "mcp_exposed": spec.mcp_exposed,
+                "audit_action": spec.audit_action,
+            }
+            REGISTRY.register(spec.name, fn, meta=meta, source="unified")
+            count += 1
+    return count
+
+
+def register_tools_dict(tools: dict[str, dict[str, Any]], *, source: str = "tools.TOOLS", replace: bool = False) -> int:
     """Auto-register existing TOOLS dict entries (id -> {fn, description, parameters, ...metadata})."""
     count = 0
+    if replace:
+        REGISTRY.clear()
     for tool_id, spec in (tools or {}).items():
         fn = (spec or {}).get("fn")
         if not callable(fn):

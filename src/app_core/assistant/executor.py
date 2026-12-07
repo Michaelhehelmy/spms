@@ -20,9 +20,17 @@ logger = logging.getLogger(__name__)
 
 
 def _ensure_registry() -> None:
-    # Lazy auto-registration of existing tools for backward compatibility.
+    # Lazy auto-registration; `REGISTRY` is a generated view over the one
+    # unified action registry, falling back to the generated TOOLS view.
     if REGISTRY.handler_ids():
         return
+    try:
+        from . import tool_registry
+
+        if tool_registry.sync_from_unified():
+            return
+    except Exception:
+        logger.debug("executor: failed to sync unified registry", exc_info=True)
     try:
         from .tools import TOOLS
 
@@ -120,7 +128,12 @@ def _resolve_tool_def(tool_id: str, brain=None) -> dict[str, Any] | None:
             spec = TOOLS.get(tool_id) or {}
             fn = spec.get("fn")
             if callable(fn):
-                REGISTRY.register(tool_id, fn, meta={"description": spec.get("description", ""), "parameters": spec.get("parameters", {})}, source="tools.TOOLS.dynamic")
+                REGISTRY.register(
+                    tool_id,
+                    fn,
+                    meta={"description": spec.get("description", ""), "parameters": spec.get("parameters", {})},
+                    source="tools.TOOLS.dynamic",
+                )
                 reg = REGISTRY.get(tool_id)
         except Exception:
             reg = None
@@ -138,7 +151,9 @@ def _resolve_tool_def(tool_id: str, brain=None) -> dict[str, Any] | None:
     }
 
 
-def execute(tool_id: str, args: dict[str, Any] | None = None, *, ctx: dict[str, Any] | None = None, brain=None) -> dict[str, Any]:
+def execute(
+    tool_id: str, args: dict[str, Any] | None = None, *, ctx: dict[str, Any] | None = None, brain=None
+) -> dict[str, Any]:
     _ensure_registry()
     b = brain or load_brain()
     args = dict(args or {})
@@ -181,17 +196,43 @@ def _execute_knowledge(defn: dict[str, Any], args: dict[str, Any], brain) -> dic
     return res
 
 
+def _call_registered_tool(fn, args: dict[str, Any], ctx: dict[str, Any]) -> Any:
+    """Call legacy one-arg or canonical two-arg tools without TypeError retry."""
+    import inspect
+
+    try:
+        params = dict(inspect.signature(fn).parameters)
+    except (TypeError, ValueError) as exc:
+        name = getattr(fn, "__name__", type(fn).__name__)
+        raise TypeError(f"{name} requires an inspectable canonical signature") from exc
+
+    positional = [
+        param
+        for param in params.values()
+        if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    keyword_only_ctx = params.get("ctx") is not None and params["ctx"].kind == inspect.Parameter.KEYWORD_ONLY
+    has_var_keyword = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
+    has_var_positional = any(param.kind == inspect.Parameter.VAR_POSITIONAL for param in params.values())
+
+    if len(positional) >= 2:
+        return fn(args, ctx)  # canonical (args, ctx)
+    if keyword_only_ctx:
+        return fn(args, ctx=ctx)  # explicit keyword-only ctx adapter
+    if has_var_keyword:
+        return fn(args, ctx=ctx)  # arbitrary keyword ctx adapter
+    if has_var_positional:
+        return fn(args, ctx)  # variadic positional ctx adapter
+    # Explicit legacy adapter for handlers accepting only (args).
+    return fn(args)
+
+
 def _execute_native(defn: dict[str, Any], args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     handler_id = str(defn.get("handler") or defn.get("id") or "").strip()
     reg = REGISTRY.get(handler_id)
     if reg is None:
         return {"ok": False, "error": "handler_unavailable", "tool": defn.get("id"), "handler": handler_id}
-    fn = reg.fn
-    # Backward compat: most existing handlers accept (args).
-    try:
-        result = fn(args, ctx)
-    except TypeError:
-        result = fn(args)
+    result = _call_registered_tool(reg.fn, args, ctx)
     if isinstance(result, dict):
         return result
     return {"ok": True, "result": result}

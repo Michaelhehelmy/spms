@@ -11,10 +11,12 @@ router = APIRouter()
 
 @router.get("/accounting")
 def accounting(request: Request, tab: str = "overview", shift_id: int | None = None):
-    cats = connect().execute("SELECT id, category_name FROM expense_categories ORDER BY category_name").fetchall()
-    expenses = services.get_recent_expenses(50)
-    ledger = services.get_recent_ledger(100)
-    summary = services.get_general_ledger_summary()
+    from app_core.commands import read_service
+
+    cats = read_service("get_expense_categories")
+    expenses = read_service("get_recent_expenses", 50)
+    ledger = read_service("get_recent_ledger", 100)
+    summary = read_service("get_general_ledger_summary")
     res = (
         connect()
         .execute(
@@ -23,11 +25,11 @@ def accounting(request: Request, tab: str = "overview", shift_id: int | None = N
         .fetchall()
     )
     try:
-        cash_shifts = services.list_cash_shifts(50)
-        open_shift = services.get_open_cash_shift()
-        shift_movements = services.list_cash_movements(open_shift["id"]) if open_shift else []
+        cash_shifts = read_service("list_cash_shifts", 50)
+        open_shift = read_service("get_open_cash_shift")
+        shift_movements = read_service("list_cash_movements", open_shift["id"]) if open_shift else []
         open_shift_recon = (
-            services.get_cash_shift_reconciliation(open_shift["id"])
+            read_service("get_cash_shift_reconciliation", open_shift["id"])
             if open_shift and hasattr(services, "get_cash_shift_reconciliation")
             else None
         )
@@ -40,21 +42,19 @@ def accounting(request: Request, tab: str = "overview", shift_id: int | None = N
         try:
             sid = int(shift_id)
             selected_shift_recon = (
-                services.get_cash_shift_reconciliation(sid)
+                read_service("get_cash_shift_reconciliation", sid)
                 if hasattr(services, "get_cash_shift_reconciliation")
                 else None
             )
             if selected_shift_recon:
                 selected_shift = dict(selected_shift_recon)
-            selected_shift_movements = (
-                services.list_cash_movements(sid) if hasattr(services, "list_cash_movements") else []
-            )
+            selected_shift_movements = read_service("list_cash_movements", sid)
         except Exception:
             selected_shift = None
             selected_shift_recon = None
             selected_shift_movements = []
     try:
-        night_audits = services.list_night_audit_runs(30)
+        night_audits = read_service("list_night_audit_runs", 30)
     except Exception:
         night_audits = []
     allowed = {"overview", "expenses", "payments", "ledger", "shifts", "night_audit"}
@@ -116,16 +116,23 @@ async def payment(request: Request):
     form = await deps.require_unlocked_form(request, permission="accounting.manage")
     try:
         rid = form.get("reservation_id")
-        services.record_payment(
-            int(rid) if rid else None,
-            float(form.get("amount") or 0),
-            form.get("method", "Cash"),
-            form.get("notes", ""),
-            form.get("payment_type", "Payment"),
-            idempotency_key=(form.get("idempotency_key") or "").strip(),
-            reference=(form.get("reference") or "").strip(),
-            allocation_json=(form.get("allocation_json") or "{}"),
+        from app_core.commands import ActionContext, execute_action
+
+        outcome = execute_action(
+            "record_payment",
+            {
+                "reservation_id": int(rid) if rid else None,
+                "amount": form.get("amount"),
+                "method": form.get("method", "Cash"),
+                "notes": form.get("notes", ""),
+                "payment_type": form.get("payment_type", "Payment"),
+                "idempotency_key": (form.get("idempotency_key") or "").strip(),
+                "reference": (form.get("reference") or "").strip(),
+                "allocation_json": (form.get("allocation_json") or "{}"),
+            },
+            ActionContext(source="web", unlocked=deps.is_unlocked(request), confirmed=True, actor_role="manager"),
         )
+        outcome.unwrap()
         return flash_redirect(request, "/accounting?tab=payments", "Payment recorded", "success")
     except Exception as e:
         return flash_redirect(request, "/accounting?tab=payments", str(e), "error")

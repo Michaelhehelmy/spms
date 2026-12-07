@@ -7,7 +7,7 @@ fastmcp if it is installed, but fastmcp is not required.
 Default safety posture:
 - SPMS_MCP_ALLOW_WRITES=false (default)
 - Only read-tier tools are exposed by default
-- Write/action placeholders are hidden/denied when writes are disabled
+- Write/action tools are hidden/denied when writes are disabled
 """
 
 from __future__ import annotations
@@ -19,76 +19,23 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-try:
-    from starlette.requests import Request  # type: ignore
-except Exception:
-    Request = Any  # type: ignore
+from starlette.requests import Request
 
 
 WRITE_ENABLED_ENV = "SPMS_MCP_ALLOW_WRITES"
 
-# Write-tier action placeholders. These are never enabled by default.
-ACTION_PLACEHOLDER_TOOLS: dict[str, dict[str, Any]] = {
-    "propose_action": {
-        "name": "propose_action",
-        "description": "Propose a write action for confirmation. Disabled unless SPMS_MCP_ALLOW_WRITES=true.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action_type": {"type": "string", "description": "Action type to propose."},
-                "args": {"type": "object", "description": "Action arguments."},
-            },
-            "required": ["action_type"],
-            "additionalProperties": True,
-        },
-        "read_only": False,
-        "placeholder": True,
-    },
-    "confirm_action": {
-        "name": "confirm_action",
-        "description": "Confirm and execute a previously proposed action. Disabled unless SPMS_MCP_ALLOW_WRITES=true.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action_id": {"type": "string", "description": "Pending action id."},
-                "proofs": {"type": "object", "description": "Confirmation/proof payload."},
-            },
-            "required": ["action_id"],
-            "additionalProperties": True,
-        },
-        "read_only": False,
-        "placeholder": True,
-    },
-    "cancel_action": {
-        "name": "cancel_action",
-        "description": "Cancel a previously proposed action. Disabled unless SPMS_MCP_ALLOW_WRITES=true.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action_id": {"type": "string", "description": "Pending action id."},
-                "reason": {"type": "string", "description": "Optional cancellation reason."},
-            },
-            "required": ["action_id"],
-            "additionalProperties": True,
-        },
-        "read_only": False,
-        "placeholder": True,
-    },
-    "get_action_status": {
-        "name": "get_action_status",
-        "description": "Get status for a proposed/executed action. Disabled unless SPMS_MCP_ALLOW_WRITES=true.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action_id": {"type": "string", "description": "Action id."},
-            },
-            "required": ["action_id"],
-            "additionalProperties": True,
-        },
-        "read_only": False,
-        "placeholder": True,
-    },
-}
+# Write-tier action tools. These are never enabled by default.
+# ACTION_PLACEHOLDER_TOOLS keeps its public name as a generated view over
+# canonical MCP action specs (app_core.action_registry); the actions are implemented.
+from app_core import action_registry as _action_registry
+
+ACTION_PLACEHOLDER_TOOLS: dict[str, dict[str, Any]] = _action_registry.mcp_action_tools()
+
+# Generated canonical schemas exposed for MCP preview + execution consumers.
+GENERATED_SCHEMAS: dict[str, dict[str, Any]] = _action_registry.assistant_schemas()
+PREVIEW_SCHEMAS: dict[str, dict[str, Any]] = _action_registry.preview_schemas()
+PROPOSAL_SCHEMAS: dict[str, dict[str, Any]] = _action_registry.proposal_schemas()
+EXECUTION_SCHEMAS: dict[str, dict[str, Any]] = _action_registry.execution_schemas()
 
 
 def writes_enabled(env: dict[str, str] | None = None) -> bool:
@@ -198,7 +145,11 @@ class MCPServer:
                 return {"ok": False, "error": "missing_action_type", "message": "action_type is required"}
             meta = actions.get_action_metadata(action_type)
             if str(meta.get("tier", "read")) == "read" and not action_type.startswith("preview_"):
-                return {"ok": False, "error": "invalid_action_tier", "message": f"Action '{action_type}' is not a write action"}
+                return {
+                    "ok": False,
+                    "error": "invalid_action_tier",
+                    "message": f"Action '{action_type}' is not a write action",
+                }
             proposal = actions.create_proposal(
                 action_type,
                 args=action_args,
@@ -209,7 +160,12 @@ class MCPServer:
                 session_id=str(ctx.get("session_id") or ""),
                 actor=str(ctx.get("actor") or "mcp"),
             )
-            return {"ok": bool(proposal.get("ok", True)), "tool": name, "action": proposal, "action_id": proposal.get("action_id")}
+            return {
+                "ok": bool(proposal.get("ok", True)),
+                "tool": name,
+                "action": proposal,
+                "action_id": proposal.get("action_id"),
+            }
 
         if name == "get_action_status":
             action_id = str(args.get("action_id") or "").strip()
@@ -217,14 +173,21 @@ class MCPServer:
                 return {"ok": False, "error": "missing_action_id", "message": "action_id is required"}
             row = actions.get_pending_action(action_id)
             if not row:
-                return {"ok": False, "error": "not_found", "message": f"Action '{action_id}' not found", "action_id": action_id}
+                return {
+                    "ok": False,
+                    "error": "not_found",
+                    "message": f"Action '{action_id}' not found",
+                    "action_id": action_id,
+                }
             return {"ok": True, "tool": name, "action_id": action_id, "action": row}
 
         if name == "cancel_action":
             action_id = str(args.get("action_id") or "").strip()
             if not action_id:
                 return {"ok": False, "error": "missing_action_id", "message": "action_id is required"}
-            result = actions.cancel_pending_action_durable(action_id, reason=str(args.get("reason") or "cancelled_via_mcp"))
+            result = actions.cancel_pending_action_durable(
+                action_id, reason=str(args.get("reason") or "cancelled_via_mcp")
+            )
             return {"ok": bool(result.get("ok", False)), "tool": name, "action_id": action_id, "action": result}
 
         if name == "confirm_action":
@@ -233,7 +196,12 @@ class MCPServer:
                 return {"ok": False, "error": "missing_action_id", "message": "action_id is required"}
             row = actions.get_pending_action(action_id)
             if not row:
-                return {"ok": False, "error": "not_found", "message": f"Action '{action_id}' not found", "action_id": action_id}
+                return {
+                    "ok": False,
+                    "error": "not_found",
+                    "message": f"Action '{action_id}' not found",
+                    "action_id": action_id,
+                }
 
             proofs = args.get("proofs") if isinstance(args.get("proofs"), dict) else {}
             proofs = {**proofs, "confirmed": True, "ui_confirmed": True}
@@ -244,9 +212,18 @@ class MCPServer:
                 meta = actions.get_action_metadata(str(row.get("execute_action_type") or row.get("action_type") or ""))
             except Exception:
                 meta = {}
-            requires_unlock = bool(row.get("requires_unlock")) or bool(meta.get("requires_unlock")) or str(meta.get("tier")) == "critical_write"
+            requires_unlock = (
+                bool(row.get("requires_unlock"))
+                or bool(meta.get("requires_unlock"))
+                or str(meta.get("tier")) == "critical_write"
+            )
             if requires_unlock:
-                pw = proofs.get("password") or proofs.get("service_password") or proofs.get("proof_password") or args.get("password")
+                pw = (
+                    proofs.get("password")
+                    or proofs.get("service_password")
+                    or proofs.get("proof_password")
+                    or args.get("password")
+                )
                 if not pw:
                     return {
                         "ok": False,
@@ -257,6 +234,7 @@ class MCPServer:
                     }
                 try:
                     from app_core import services
+
                     if not services.verify_password(str(pw)):
                         return {
                             "ok": False,
@@ -282,14 +260,21 @@ class MCPServer:
                 source="mcp",
                 persist=True,
             )
-            return {"ok": bool(exec_result.get("ok", False)), "tool": name, "action_id": action_id, "result": exec_result}
+            return {
+                "ok": bool(exec_result.get("ok", False)),
+                "tool": name,
+                "action_id": action_id,
+                "result": exec_result,
+            }
 
         return {"ok": False, "error": "unknown_action_tool", "message": f"Unknown action tool '{name}'", "tool": name}
 
-    def call_tool(self, name: str, arguments: dict[str, Any] | None = None, *, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call_tool(
+        self, name: str, arguments: dict[str, Any] | None = None, *, ctx: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Call a tool by name through canonical registry/executor.
 
-        Write tools/placeholders are denied when writes are disabled.
+        Write tools are denied when writes are disabled.
         """
         args = dict(arguments or {})
         allow_writes = self._writes_enabled()
@@ -325,22 +310,13 @@ class MCPServer:
                 "ok": False,
                 "error": "writes_disabled",
                 "message": (
-                    f"Tool '{name}' is write-tier and disabled. "
-                    f"Set {WRITE_ENABLED_ENV}=true to enable write tools."
+                    f"Tool '{name}' is write-tier and disabled. Set {WRITE_ENABLED_ENV}=true to enable write tools."
                 ),
                 "tool": name,
                 "write_enabled": False,
             }
 
         if name in ACTION_PLACEHOLDER_TOOLS:
-            if not allow_writes:
-                return {  # defensive, should be caught above
-                    "ok": False,
-                    "error": "writes_disabled",
-                    "message": f"Tool '{name}' is disabled by default.",
-                    "tool": name,
-                    "write_enabled": False,
-                }
             return self._call_action_tool(name, args, ctx=dict(ctx or {}))
 
         # Canonical read/write execution path.
@@ -359,8 +335,41 @@ def list_tools() -> list[dict[str, Any]]:
     return _DEFAULT_SERVER.list_tools()
 
 
-def call_tool(name: str, arguments: dict[str, Any] | None = None, *, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
+def call_tool(
+    name: str, arguments: dict[str, Any] | None = None, *, ctx: dict[str, Any] | None = None
+) -> dict[str, Any]:
     return _DEFAULT_SERVER.call_tool(name, arguments, ctx=ctx)
+
+
+def _register_mcp_tool(mcp: Any, tool_name: str, description: str, handler) -> bool:
+    """Register with FastMCP by inspecting API shape, never by retrying TypeError."""
+    from app_core.signature_compat import accepts_keyword
+
+    # Canonical FastMCP `.tool(name=..., description=...)` decorator factory.
+    tool_factory = getattr(mcp, "tool", None)
+    if callable(tool_factory):
+        if accepts_keyword(tool_factory, "name") and accepts_keyword(tool_factory, "description"):
+            tool_factory(name=tool_name, description=description)(handler)
+            return True
+
+    # Explicit legacy adapter for FastMCP `.add_tool(fn, name=..., description=...)`.
+    add_tool = getattr(mcp, "add_tool", None)
+    if callable(add_tool):
+        kwargs: dict[str, Any] = {}
+        if accepts_keyword(add_tool, "name"):
+            kwargs["name"] = tool_name
+        if accepts_keyword(add_tool, "description"):
+            kwargs["description"] = description
+        add_tool(handler, **kwargs)
+        return True
+
+    # Explicit legacy adapter for bare `@mcp.tool` registration. Handler name
+    # and docstring carry name/description; no failed call is retried.
+    if callable(tool_factory):
+        tool_factory()(handler)
+        return True
+
+    return False
 
 
 def create_fastmcp_server(*, server_name: str = "spms-mcp-readonly"):
@@ -379,25 +388,17 @@ def create_fastmcp_server(*, server_name: str = "spms-mcp-readonly"):
 
     for tool in server.list_tools():
         tool_name = tool["name"]
-        description = tool.get("description", "")
+        description = str(tool.get("description", "") or "")
 
-        def _make(tool_name: str = tool_name):
+        def _make(tool_name: str = tool_name, description: str = description):
             def _call(arguments: dict[str, Any] | None = None) -> dict[str, Any]:
                 return server.call_tool(tool_name, arguments or {})
 
-            _call.__name__ = f"tool_{tool_name}"
+            _call.__name__ = tool_name
             _call.__doc__ = description
             return _call
 
-        # FastMCP APIs vary; register defensively.
-        try:
-            mcp.tool(name=tool_name, description=description)(_make())
-        except Exception:
-            try:
-                mcp.add_tool(_make(), name=tool_name, description=description)  # type: ignore[attr-defined]
-            except Exception:
-                # If FastMCP API shape is unknown, skip registration rather than failing import.
-                pass
+        _register_mcp_tool(mcp, tool_name, description, _make())
     return mcp
 
 
@@ -448,8 +449,12 @@ def create_fastapi_router(*, server: MCPServer | None = None, prefix: str = "/mc
             body = await request.json()
         except Exception:
             body = {}
-        args = body.get("arguments") if isinstance(body, dict) and isinstance(body.get("arguments"), dict) else (body if isinstance(body, dict) else {})
-        ctx = {**_ctx, "actor": f"mcp:http:{_ctx.get('client','')}"}
+        args = (
+            body.get("arguments")
+            if isinstance(body, dict) and isinstance(body.get("arguments"), dict)
+            else (body if isinstance(body, dict) else {})
+        )
+        ctx = {**_ctx, "actor": f"mcp:http:{_ctx.get('client', '')}"}
         result = srv.call_tool(name, args, ctx=ctx)
         if result.get("error") == "unknown_tool":
             raise HTTPException(status_code=404, detail=result)
@@ -464,7 +469,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--call", metavar="TOOL", help="Call a tool by name")
     p.add_argument("--args", default="{}", help="JSON arguments for --call")
     p.add_argument("--allow-writes", action="store_true", help="Override write gate for this process")
-    p.add_argument("--stdio", action="store_true", help="Run simple JSON-lines stdio loop (one request/response per line)")
+    p.add_argument(
+        "--stdio", action="store_true", help="Run simple JSON-lines stdio loop (one request/response per line)"
+    )
     return p
 
 
@@ -502,7 +509,11 @@ def main(argv: list[str] | None = None) -> int:
                     resp = {"ok": True, "tools": server.list_tools()}
                 elif method in {"call_tool", "tools/call"}:
                     name = str(req.get("name") or req.get("tool") or "").strip()
-                    arguments = req.get("arguments") if isinstance(req.get("arguments"), dict) else (req.get("args") if isinstance(req.get("args"), dict) else {})
+                    arguments = (
+                        req.get("arguments")
+                        if isinstance(req.get("arguments"), dict)
+                        else (req.get("args") if isinstance(req.get("args"), dict) else {})
+                    )
                     resp = {"ok": True, "result": server.call_tool(name, arguments)}
                 else:
                     # Convenience: treat {"name":...,"arguments":...} as call

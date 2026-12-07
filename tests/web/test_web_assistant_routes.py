@@ -125,7 +125,7 @@ def test_assistant_json_locked_and_chat_fallback(client, monkeypatch):
     assert j["ok"] is False
     assert any(a.get("type") == "navigate" for a in j.get("ui_actions") or [])
 
-    # unlocked: TypeError fallback to legacy chat signature and non-dict result normalization
+    # unlocked: explicit legacy chat signature adapter and non-dict result normalization
     token = set_session(client, unlocked=True)
 
     def legacy_chat(msg, history=None):

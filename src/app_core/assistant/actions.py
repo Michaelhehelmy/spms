@@ -25,137 +25,26 @@ from .. import db, services
 
 logger = logging.getLogger(__name__)
 
-PROPOSAL_ACTION_TYPES = set(getattr(av, "PROPOSAL_ACTION_TYPES", ())) or {
-    "preview_add_pos_item",
-    "propose_add_pos_item",
-    "propose_complete_walkin_sale",
-    "propose_record_payment",
-    "propose_book_activity",
-    "propose_create_reservation",
-}
+# Generated views over canonical write specs (no independent hardcoded lists).
+from .. import action_registry as _action_registry
 
-EXECUTE_ACTION_TYPES = set(getattr(av, "EXECUTE_ACTION_TYPES", ())) or {
-    "execute_add_pos_item",
-    "execute_complete_walkin_sale",
-    "execute_record_payment",
-    "execute_book_activity",
-    "execute_create_reservation",
-}
+PROPOSAL_ACTION_TYPES = set(getattr(av, "PROPOSAL_ACTION_TYPES", ()) or _action_registry.action_map().keys())
+EXECUTE_ACTION_TYPES = set(getattr(av, "EXECUTE_ACTION_TYPES", ()) or _action_registry.executor_keys())
 
 # Metadata only: callers/UI/web layers must enforce actual proofs.
-_REQUIRED_PROOFS_BASE = {
-    "propose_add_pos_item": ["ui_confirmation", "session_or_auth_context"],
-    "propose_complete_walkin_sale": ["ui_confirmation", "payment_confirmation", "session_or_auth_context"],
-    "propose_record_payment": ["ui_confirmation", "payment_confirmation", "session_or_auth_context"],
-    "propose_book_activity": ["ui_confirmation", "session_or_auth_context"],
-    "propose_create_reservation": ["ui_confirmation", "session_or_auth_context"],
-}
-REQUIRED_PROOFS = dict(_REQUIRED_PROOFS_BASE)
-REQUIRED_PROOFS.update({k.replace("propose_", "execute_"): v for k, v in _REQUIRED_PROOFS_BASE.items()})
+# REQUIRED_PROOFS is a generated view over canonical write specs.
+REQUIRED_PROOFS = _action_registry.required_proofs()
 
 
 # B1 canonical action metadata (proposal + execute write actions).
-ACTION_METADATA: dict[str, dict[str, Any]] = {
-    "preview_add_pos_item": {
-        "tier": "read",
-        "required_slots": ["reservation_id", "item_id", "qty"],
-        "optional_slots": ["price", "desc", "batch_id", "lot_code"],
-        "requires_confirmation": False,
-        "requires_unlock": False,
-        "idempotency_required": False,
-        "audit_action": "assistant.preview_add_pos_item",
-    },
-    "propose_add_pos_item": {
-        "tier": "safe_write",
-        "required_slots": ["reservation_id", "item_id", "qty"],
-        "optional_slots": ["price", "desc", "batch_id", "lot_code"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.propose_add_pos_item",
-    },
-    "execute_add_pos_item": {
-        "tier": "safe_write",
-        "required_slots": ["reservation_id", "item_id", "qty", "price", "desc"],
-        "optional_slots": ["batch_id", "lot_code"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.execute_add_pos_item",
-    },
-    "propose_complete_walkin_sale": {
-        "tier": "critical_write",
-        "required_slots": ["items", "method"],
-        "optional_slots": ["notes", "payment_type"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.propose_complete_walkin_sale",
-    },
-    "execute_complete_walkin_sale": {
-        "tier": "critical_write",
-        "required_slots": ["items", "method"],
-        "optional_slots": ["notes", "payment_type"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.execute_complete_walkin_sale",
-    },
-    "propose_record_payment": {
-        "tier": "critical_write",
-        "required_slots": ["reservation_id", "amount", "method"],
-        "optional_slots": ["notes", "payment_type"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.propose_record_payment",
-    },
-    "execute_record_payment": {
-        "tier": "critical_write",
-        "required_slots": ["reservation_id", "amount", "method"],
-        "optional_slots": ["notes", "payment_type"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.execute_record_payment",
-    },
-    "propose_book_activity": {
-        "tier": "safe_write",
-        "required_slots": ["reservation_id", "activity_id"],
-        "optional_slots": ["quantity", "scheduled_at", "notes"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.propose_book_activity",
-    },
-    "execute_book_activity": {
-        "tier": "safe_write",
-        "required_slots": ["reservation_id", "activity_id"],
-        "optional_slots": ["quantity", "scheduled_at", "notes"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.execute_book_activity",
-    },
-    "propose_create_reservation": {
-        "tier": "safe_write",
-        "required_slots": ["guest_name", "room_id", "check_in", "check_out", "rate"],
-        "optional_slots": ["guest_id", "source", "rate_plan_id", "deposit"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.propose_create_reservation",
-    },
-    "execute_create_reservation": {
-        "tier": "safe_write",
-        "required_slots": ["guest_name", "room_id", "check_in", "check_out", "rate"],
-        "optional_slots": ["guest_id", "source", "rate_plan_id", "deposit"],
-        "requires_confirmation": True,
-        "requires_unlock": False,
-        "idempotency_required": True,
-        "audit_action": "assistant.execute_create_reservation",
-    },
-}
+# ACTION_METADATA is a generated view over canonical write specs.
+ACTION_METADATA: dict[str, dict[str, Any]] = _action_registry.action_metadata()
+
+# Generated canonical schemas for model-facing preview + execution consumers.
+GENERATED_SCHEMAS: dict[str, dict[str, Any]] = _action_registry.assistant_schemas()
+PREVIEW_SCHEMAS: dict[str, dict[str, Any]] = _action_registry.preview_schemas()
+PROPOSAL_SCHEMAS: dict[str, dict[str, Any]] = _action_registry.proposal_schemas()
+EXECUTION_SCHEMAS: dict[str, dict[str, Any]] = _action_registry.execution_schemas()
 
 
 def get_action_metadata(action_type: str) -> dict[str, Any]:
@@ -296,7 +185,11 @@ def _iso_now() -> str:
 
 def _action_source(pending_action: Mapping[str, Any] | None = None, ui_context: Mapping[str, Any] | None = None) -> str:
     if isinstance(pending_action, Mapping):
-        src = _norm_str(pending_action.get("source") or (pending_action.get("ui_context") or {}).get("source") if isinstance(pending_action.get("ui_context"), Mapping) else pending_action.get("source"))
+        src = _norm_str(
+            pending_action.get("source") or (pending_action.get("ui_context") or {}).get("source")
+            if isinstance(pending_action.get("ui_context"), Mapping)
+            else pending_action.get("source")
+        )
         if src:
             return src
     if isinstance(ui_context, Mapping):
@@ -306,7 +199,9 @@ def _action_source(pending_action: Mapping[str, Any] | None = None, ui_context: 
     return ""
 
 
-def _idempotency_key_from(pending_action: Mapping[str, Any] | None = None, ui_context: Mapping[str, Any] | None = None, explicit: Any = None) -> str:
+def _idempotency_key_from(
+    pending_action: Mapping[str, Any] | None = None, ui_context: Mapping[str, Any] | None = None, explicit: Any = None
+) -> str:
     if explicit is not None and str(explicit).strip():
         return str(explicit).strip()
     if isinstance(pending_action, Mapping):
@@ -361,11 +256,15 @@ def _pending_row_to_dict(row: Any) -> dict[str, Any] | None:
         "actor": _norm_str(d.get("actor")),
         "source": _norm_str(d.get("source")),
         "session_id": _norm_str(d.get("session_id")),
-        "args": payload.get("args") if isinstance(payload, Mapping) and isinstance(payload.get("args"), Mapping) else (payload if isinstance(payload, Mapping) else {}),
+        "args": payload.get("args")
+        if isinstance(payload, Mapping) and isinstance(payload.get("args"), Mapping)
+        else (payload if isinstance(payload, Mapping) else {}),
         "payload": payload if isinstance(payload, Mapping) else {},
         "payload_hash": _norm_str(d.get("payload_hash")),
         "prechecks": prechecks if isinstance(prechecks, Mapping) else {},
-        "preview": (prechecks.get("preview") if isinstance(prechecks, Mapping) else None) or (payload.get("preview") if isinstance(payload, Mapping) else None) or {},
+        "preview": (prechecks.get("preview") if isinstance(prechecks, Mapping) else None)
+        or (payload.get("preview") if isinstance(payload, Mapping) else None)
+        or {},
         "resolved": (prechecks.get("resolved") if isinstance(prechecks, Mapping) else None) or {},
         "result": result if isinstance(result, Mapping) else {},
         "result_json": result if isinstance(result, Mapping) else {},
@@ -377,8 +276,15 @@ def _pending_row_to_dict(row: Any) -> dict[str, Any] | None:
         "created_at": _norm_str(d.get("created_at")),
         "updated_at": _norm_str(d.get("updated_at")),
         "executed_at": _norm_str(d.get("executed_at")),
-        "summary": (payload.get("summary") if isinstance(payload, Mapping) else "") or _summary_for(action_type, prechecks if isinstance(prechecks, Mapping) else {}, payload.get("args") if isinstance(payload, Mapping) and isinstance(payload.get("args"), Mapping) else {}),
-        "ui_context": payload.get("ui_context") if isinstance(payload, Mapping) and isinstance(payload.get("ui_context"), Mapping) else {},
+        "summary": (payload.get("summary") if isinstance(payload, Mapping) else "")
+        or _summary_for(
+            action_type,
+            prechecks if isinstance(prechecks, Mapping) else {},
+            payload.get("args") if isinstance(payload, Mapping) and isinstance(payload.get("args"), Mapping) else {},
+        ),
+        "ui_context": payload.get("ui_context")
+        if isinstance(payload, Mapping) and isinstance(payload.get("ui_context"), Mapping)
+        else {},
         "_durable": True,
     }
     if isinstance(payload, Mapping):
@@ -410,12 +316,20 @@ def save_pending_action(
     execute_type = _norm_str(a.get("execute_action_type")) or _map_propose_to_execute(action_type) or ""
     ctx = a.get("ui_context") if isinstance(a.get("ui_context"), Mapping) else {}
     src = _norm_str(source) if source is not None else (_norm_str(a.get("source")) or _action_source(a, ctx))
-    sid = _norm_str(session_id) if session_id is not None else (_norm_str(a.get("session_id")) or _norm_str(ctx.get("session_id")))
+    sid = (
+        _norm_str(session_id)
+        if session_id is not None
+        else (_norm_str(a.get("session_id")) or _norm_str(ctx.get("session_id")))
+    )
     actr = _norm_str(actor) if actor is not None else (_norm_str(a.get("actor")) or _norm_str(ctx.get("actor")))
     idem = _idempotency_key_from(a, ctx, idempotency_key)
     args = a.get("args") if isinstance(a.get("args"), Mapping) else {}
     prechecks = a.get("prechecks") if isinstance(a.get("prechecks"), Mapping) else {}
-    result = a.get("result_json") if isinstance(a.get("result_json"), Mapping) else (a.get("result") if isinstance(a.get("result"), Mapping) else {})
+    result = (
+        a.get("result_json")
+        if isinstance(a.get("result_json"), Mapping)
+        else (a.get("result") if isinstance(a.get("result"), Mapping) else {})
+    )
     payload = a.get("payload") if isinstance(a.get("payload"), Mapping) else {}
     payload_obj = {
         **dict(payload),
@@ -468,9 +382,26 @@ def save_pending_action(
             executed_at=COALESCE(excluded.executed_at, assistant_pending_actions.executed_at)
         """,
         (
-            action_id, action_type, execute_type, tier, status, actr, src, sid,
-            _json_dumps(payload_obj), payload_hash, _json_dumps(prechecks), _json_dumps(result),
-            error, idem, requires_confirmation, requires_unlock, expires_at, created_at, updated_at, executed_at,
+            action_id,
+            action_type,
+            execute_type,
+            tier,
+            status,
+            actr,
+            src,
+            sid,
+            _json_dumps(payload_obj),
+            payload_hash,
+            _json_dumps(prechecks),
+            _json_dumps(result),
+            error,
+            idem,
+            requires_confirmation,
+            requires_unlock,
+            expires_at,
+            created_at,
+            updated_at,
+            executed_at,
         ),
     )
     row = db.execute("SELECT * FROM assistant_pending_actions WHERE action_id=?", (action_id,)).fetchone()
@@ -555,7 +486,13 @@ def reserve_idempotency(
     at = _norm_str(action_type)
     key = _norm_str(idempotency_key)
     if not key:
-        return {"ok": False, "reserved": False, "existing": None, "record": None, "error": "idempotency_key is required"}
+        return {
+            "ok": False,
+            "reserved": False,
+            "existing": None,
+            "record": None,
+            "error": "idempotency_key is required",
+        }
     now = _iso_now()
     rec = {
         "source": src,
@@ -577,8 +514,16 @@ def reserve_idempotency(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                rec["source"], rec["action_type"], rec["idempotency_key"], rec["action_id"], rec["payload_hash"],
-                rec["status"], _json_dumps(rec["result_json"]), rec["error"], rec["created_at"], rec["updated_at"],
+                rec["source"],
+                rec["action_type"],
+                rec["idempotency_key"],
+                rec["action_id"],
+                rec["payload_hash"],
+                rec["status"],
+                _json_dumps(rec["result_json"]),
+                rec["error"],
+                rec["created_at"],
+                rec["updated_at"],
             ),
         )
         existing = get_execution_by_idempotency(src, at, key)
@@ -626,7 +571,9 @@ def mark_action_executed(
     at = _norm_str(action_type)
     src = _norm_str(source)
     if key and at:
-        ex_status = _norm_str(execution_status) or ("executed" if status == "executed" else ("failed" if status == "failed" else status))
+        ex_status = _norm_str(execution_status) or (
+            "executed" if status == "executed" else ("failed" if status == "failed" else status)
+        )
         db.execute(
             """
             INSERT INTO assistant_action_executions
@@ -641,7 +588,18 @@ def mark_action_executed(
                 error=excluded.error,
                 updated_at=excluded.updated_at
             """,
-            (src, at, key, aid, _norm_str(payload_hash), ex_status, _json_dumps(result_obj), _norm_str(error), now, now),
+            (
+                src,
+                at,
+                key,
+                aid,
+                _norm_str(payload_hash),
+                ex_status,
+                _json_dumps(result_obj),
+                _norm_str(error),
+                now,
+                now,
+            ),
         )
     row = db.execute("SELECT * FROM assistant_pending_actions WHERE action_id=?", (aid,)).fetchone() if aid else None
     return _pending_row_to_dict(row)
@@ -678,7 +636,11 @@ def create_proposal(
 
     prechecks = av.build_prechecks(action_type, normalized_args, ui_context=ui_ctx)
     if not prechecks.get("ok", False):
-        pol = ((prechecks.get("resolved") or {}).get("action_policy")) if isinstance(prechecks.get("resolved"), dict) else None
+        pol = (
+            ((prechecks.get("resolved") or {}).get("action_policy"))
+            if isinstance(prechecks.get("resolved"), dict)
+            else None
+        )
         out = {
             "ok": False,
             "status": "invalid",
@@ -699,6 +661,7 @@ def create_proposal(
     pol = {"effect": "allow", "reason": "", "matched_rule_id": "", "sensitive": True, "requires_confirmation": True}
     try:
         from . import policy as policy_engine
+
         _ameta = get_action_metadata(action_type)
         pol = policy_engine.evaluate(
             message=str(ui_ctx.get("message") or ""),
@@ -712,7 +675,8 @@ def create_proposal(
             metadata=_ameta,
         )
         policy_engine.log_decision(
-            pol, session_id=str(ui_ctx.get("session_id") or sid or ""),
+            pol,
+            session_id=str(ui_ctx.get("session_id") or sid or ""),
             actor=str(ui_ctx.get("actor") or actr or ""),
             actor_user_id=ui_ctx.get("actor_user_id"),
             actor_role=str(ui_ctx.get("actor_role") or ""),
@@ -773,6 +737,10 @@ def create_proposal(
         "session_id": sid,
         "actor": actr,
         "payload_hash": _payload_hash(execute_type or action_type, normalized_args),
+        # Generated canonical schemas; no per-workflow schema drift.
+        "schema": _action_registry.assistant_schema(action_type),
+        "preview_schema": _action_registry.preview_schema(action_type),
+        "execution_schema": _action_registry.execution_schema(action_type),
     }
     should_persist = bool(persist or ui_ctx.get("persist_pending_action") or ui_ctx.get("durable_actions"))
     if should_persist and proposal.get("action_id"):
@@ -812,178 +780,358 @@ def cancel_pending_action(pending_action: Mapping[str, Any] | None, reason: str 
     return out
 
 
-# ── Execution wrappers (call existing services) ───────────────────────────────
+# ── Execution wrappers (call the canonical command layer) ─────────────────────
+
+
+def _command_context(resolved: Mapping[str, Any]) -> Any:
+    """Build canonical context from assistant re-validation, without trusting model args."""
+    from ..commands import ActionContext
+
+    ui = resolved.get("ui_context") if isinstance(resolved.get("ui_context"), Mapping) else {}
+    ui = dict(ui or {})
+    proofs = ui.get("proofs") if isinstance(ui.get("proofs"), Mapping) else {}
+    return ActionContext(
+        source=str(ui.get("source") or "assistant"),
+        actor=str(ui.get("actor") or "manager"),
+        actor_user_id=ui.get("actor_user_id"),
+        actor_role=str(ui.get("actor_role") or ""),
+        tenant_id=str(ui.get("tenant_id") or "local-default"),
+        session_id=str(ui.get("session_id") or ""),
+        unlocked=bool(ui.get("unlocked")),
+        confirmed=True,  # execute_pending_action has already checked durable proofs
+        proofs=dict(proofs or {}),
+        request_id=str(ui.get("request_id") or ""),
+        idempotency_key=str(ui.get("idempotency_key") or ""),
+    )
+
+
+def _ar_keys(action_type: str, name: str, exclude: tuple[str, ...] = ()) -> list[str]:
+    """Canonical source key list for an input (name + aliases + command key), from generated schema."""
+    generated = []
+    try:
+        for inp in _action_registry.executor_argument_map(action_type):
+            if inp.get("name") == name or inp.get("command_key") == name:
+                generated = list(inp.get("source_keys") or [])
+                break
+    except Exception:
+        generated = []
+    if not generated:
+        try:
+            generated = list(_action_registry.source_keys(action_type, name))
+        except Exception:
+            generated = [name]
+    keys = [k for k in generated if k not in exclude]
+    return keys
+
+
+def _pick(args: Mapping[str, Any], keys: list[str]) -> Any:
+    """First truthy value among keys (matches existing `or`-chain semantics)."""
+    for k in keys:
+        v = args.get(k)
+        if v:
+            return v
+    return None
+
+
+def _pick_present(args: Mapping[str, Any], keys: list[str], default: Any = None) -> Any:
+    """First key with a non-None value (explicit falsey values win)."""
+    for k in keys:
+        if k in args and args.get(k) is not None:
+            return args[k]
+    return default
+
+
+def _first_present(args: Mapping[str, Any], keys: list[str]) -> Any:
+    """First key actually present (key-present-wins; matches `dict.get(k, default)` chains)."""
+    for k in keys:
+        if k in args:
+            return args[k]
+    return None
+
+
+def _resolve_fallback(resolved: Mapping[str, Any], action_type: str, name: str) -> Any:
+    """Resolve executor fallback chain from generated `resolved_fallbacks` metadata."""
+    generated: list[str] = []
+    for inp in _action_registry.executor_argument_map(action_type):
+        if inp.get("name") == name or inp.get("command_key") == name:
+            generated = list(inp.get("resolved_fallbacks") or [])
+            break
+    if not generated:
+        inp = _action_registry.input_spec(action_type, name)
+        generated = list(inp.resolved_fallbacks if inp else ())
+    for dotted in generated:
+        v = _action_registry.resolve_resolved_path(resolved, dotted)
+        if v:
+            return v
+    return None
 
 
 def _exec_add_pos_item(args: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
-    rid = _int(
-        args.get("reservation_id")
-        or ((resolved.get("reservation") or {}).get("id") if isinstance(resolved.get("reservation"), dict) else None)
-    )
+    """Thin assistant adapter; canonical execution lives in app_core.commands.
+
+    Argument mapping (canonical key, source aliases, resolved fallbacks,
+    defaults) is generated from the canonical registry schema for
+    ``execute_add_pos_item``; outputs are unchanged.
+    """
+    from ..commands import execute_action
+
     item = resolved.get("item") if isinstance(resolved.get("item"), dict) else {}
     batch = resolved.get("batch") if isinstance(resolved.get("batch"), dict) else {}
-    inv_id = _int(args.get("item_id") or args.get("inv_id") or item.get("id"))
-    desc = _norm_str(args.get("desc") or args.get("item_description") or item.get("item_name") or item.get("name"))
-    qty = _int(args.get("qty") or args.get("quantity"))
-    price = _float(args.get("price") if args.get("price") is not None else args.get("unit_price"))
-    if price is None and isinstance(item, dict):
-        price = _float(item.get("selling_price"))
-    batch_id = _int(args.get("batch_id") or batch.get("id"))
-    lot_code = _norm_str(args.get("lot_code") or batch.get("lot_code")) or None
-    if rid is None or inv_id is None or qty is None or price is None or not desc:
-        raise ValueError("Missing required add_pos_item args (reservation_id, inv_id/item_id, desc, qty, price)")
-    result = services.add_pos_item(
-        rid, desc, int(qty), float(price), inv_id=inv_id, batch_id=batch_id, lot_code=lot_code
+    reservation = resolved.get("reservation") if isinstance(resolved.get("reservation"), dict) else {}
+    canonical = dict(args)
+    # canonical executor argument mapping (source aliases + resolved fallbacks + defaults)
+    canonical.setdefault(
+        "reservation_id", _pick(args, _ar_keys("execute_add_pos_item", "reservation_id")) or reservation.get("id")
     )
-    affected: dict[str, Any] = {"reservation_id": rid, "inventory_item_id": inv_id}
-    if batch_id:
-        affected["batch_id"] = batch_id
-    if isinstance(result, dict):
-        if result.get("pos_id") is not None:
-            affected["pos_id"] = result.get("pos_id")
-        if result.get("pos_ids") is not None:
-            affected["pos_ids"] = result.get("pos_ids")
-    return {"result": result, "affected_ids": affected, "message": f"Added POS item to reservation #{rid}"}
+    canonical.setdefault(
+        "inventory_item_id",
+        _pick(args, _ar_keys("execute_add_pos_item", "item_id", exclude=("inventory_item_id",)))
+        or _resolve_fallback(resolved, "execute_add_pos_item", "item_id"),
+    )
+    canonical.setdefault(
+        "desc",
+        _pick(args, _ar_keys("execute_add_pos_item", "desc")) or item.get("item_name") or item.get("name"),
+    )
+    canonical.setdefault(
+        "price",
+        _pick_present(
+            args,
+            _ar_keys("execute_add_pos_item", "price"),
+            _resolve_fallback(resolved, "execute_add_pos_item", "price"),
+        ),
+    )
+    canonical.setdefault("batch_id", _pick(args, _ar_keys("execute_add_pos_item", "batch_id")) or batch.get("id"))
+    canonical.setdefault("lot_code", _pick(args, _ar_keys("execute_add_pos_item", "lot_code")) or batch.get("lot_code"))
+    outcome = execute_action("add_pos_item", canonical, _command_context(resolved))
+    if not outcome.ok:
+        raise ValueError(str(outcome.error))
+    result = outcome.data
+    rid = canonical.get("reservation_id") or reservation.get("id")
+    return {
+        "result": result,
+        "affected_ids": outcome.effects,
+        "message": f"Added POS item to reservation #{rid}" if rid is not None else "Added POS item",
+    }
 
 
 def _exec_complete_walkin_sale(args: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
-    items_in = args.get("items") or []
-    method = _norm_str(args.get("method") or args.get("payment_method"))
-    notes = _norm_str(args.get("notes"))
-    payment_type = _norm_str(args.get("payment_type")) or "Payment"
-    if not isinstance(items_in, list) or not items_in:
-        raise ValueError("items is required for complete_walkin_sale")
-    if not method:
-        raise ValueError("method is required for complete_walkin_sale")
+    """Thin assistant adapter over canonical walk-in execution."""
+    from ..commands import execute_action
 
-    payload_items = []
-    for it in items_in:
-        it = dict(it or {})
-        inv_id = _int(it.get("inv_id") or it.get("item_id") or it.get("inventory_item_id"))
-        desc = _norm_str(it.get("desc") or it.get("item_description") or it.get("item_name"))
-        qty = _int(it.get("qty") or it.get("quantity"))
-        price = _float(it.get("price") if it.get("price") is not None else it.get("unit_price"))
-        batch_id = _int(it.get("batch_id"))
-        lot_code = _norm_str(it.get("lot_code")) or None
-        if inv_id is None or not desc or qty is None or price is None:
-            raise ValueError("Each walk-in item requires inv_id/item_id, desc, qty, price")
-        payload_items.append(
-            {
-                "desc": desc,
-                "qty": int(qty),
-                "price": float(price),
-                "inv_id": inv_id,
-                "batch_id": batch_id,
-                "lot_code": lot_code,
-            }
-        )
-
-    result = services.complete_walkin_sale(payload_items, method, notes=notes, payment_type=payment_type)
-    affected: dict[str, Any] = {}
-    if isinstance(result, dict):
-        if result.get("payment_id") is not None:
-            affected["payment_id"] = result.get("payment_id")
-        if result.get("pos_ids") is not None:
-            affected["pos_ids"] = result.get("pos_ids")
-    return {"result": result, "affected_ids": affected, "message": f"Completed walk-in sale via {method}"}
+    # Keep legacy assistant contract: inventory name may be inferred, but price is explicit.
+    items = args.get("items")
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, Mapping) and item.get("price") is None and item.get("unit_price") is None:
+                raise ValueError("Each walk-in item requires explicit price/unit_price")
+    outcome = execute_action("complete_walkin_sale", args, _command_context(resolved))
+    if not outcome.ok:
+        raise ValueError(str(outcome.error))
+    method = _norm_str(_pick(args, _ar_keys("execute_complete_walkin_sale", "method")))
+    return {
+        "result": outcome.data,
+        "affected_ids": outcome.effects,
+        "message": f"Completed walk-in sale via {method}",
+    }
 
 
 def _exec_record_payment(args: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
-    rid = _int(
-        args.get("reservation_id")
-        or ((resolved.get("reservation") or {}).get("id") if isinstance(resolved.get("reservation"), dict) else None)
+    """Thin assistant adapter over canonical payment execution."""
+    from ..commands import execute_action
+
+    canonical = dict(args)
+    reservation = resolved.get("reservation") if isinstance(resolved.get("reservation"), dict) else {}
+    canonical.setdefault(
+        "reservation_id", _pick(args, _ar_keys("execute_record_payment", "reservation_id")) or reservation.get("id")
     )
-    amount = _float(args.get("amount"))
-    method = _norm_str(args.get("method") or args.get("payment_method"))
-    notes = _norm_str(args.get("notes"))
-    payment_type = _norm_str(args.get("payment_type")) or "Payment"
-    if rid is None or amount is None or not method:
-        raise ValueError("reservation_id, amount, and method are required for record_payment")
-    result = services.record_payment(rid, float(amount), method, notes=notes, payment_type=payment_type)
-    affected: dict[str, Any] = {"reservation_id": rid}
-    if isinstance(result, dict) and result.get("payment_id") is not None:
-        affected["payment_id"] = result.get("payment_id")
-    return {"result": result, "affected_ids": affected, "message": f"Recorded payment for reservation #{rid}"}
+    outcome = execute_action("record_payment", canonical, _command_context(resolved))
+    if not outcome.ok:
+        raise ValueError(str(outcome.error))
+    rid = canonical.get("reservation_id") or reservation.get("id")
+    message = f"Recorded payment for reservation #{rid}" if rid is not None else "Recorded walk-in payment"
+    return {"result": outcome.data, "affected_ids": outcome.effects, "message": message}
 
 
 def _exec_book_activity(args: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
-    rid = _int(
-        args.get("reservation_id")
-        or ((resolved.get("reservation") or {}).get("id") if isinstance(resolved.get("reservation"), dict) else None)
+    """Thin assistant adapter over canonical activity execution."""
+    from ..commands import execute_action
+
+    canonical = dict(args)
+    reservation = resolved.get("reservation") if isinstance(resolved.get("reservation"), dict) else {}
+    activity = resolved.get("activity") if isinstance(resolved.get("activity"), dict) else {}
+    canonical.setdefault(
+        "reservation_id", _pick(args, _ar_keys("execute_book_activity", "reservation_id")) or reservation.get("id")
     )
-    aid = _int(
-        args.get("activity_id")
-        or ((resolved.get("activity") or {}).get("id") if isinstance(resolved.get("activity"), dict) else None)
+    canonical.setdefault(
+        "activity_id", _pick(args, _ar_keys("execute_book_activity", "activity_id")) or activity.get("id")
     )
-    qty = _int(args.get("quantity") or args.get("qty") or 1) or 1
-    scheduled_at = args.get("scheduled_at")
-    notes = _norm_str(args.get("notes"))
-    if rid is None or aid is None:
-        raise ValueError("reservation_id and activity_id are required for book_activity")
-    result = services.book_activity(rid, aid, quantity=int(qty), scheduled_at=scheduled_at, notes=notes)
-    affected: dict[str, Any] = {"reservation_id": rid, "activity_id": aid}
-    if isinstance(result, dict):
-        if result.get("pos_id") is not None:
-            affected["pos_id"] = result.get("pos_id")
-        if result.get("pos_ids") is not None:
-            affected["pos_ids"] = result.get("pos_ids")
-    return {"result": result, "affected_ids": affected, "message": f"Booked activity #{aid} for reservation #{rid}"}
+    outcome = execute_action("book_activity", canonical, _command_context(resolved))
+    if not outcome.ok:
+        raise ValueError(str(outcome.error))
+    rid = canonical.get("reservation_id") or reservation.get("id")
+    aid = canonical.get("activity_id") or activity.get("id")
+    return {
+        "result": outcome.data,
+        "affected_ids": outcome.effects,
+        "message": f"Booked activity #{aid} for reservation #{rid}",
+    }
 
 
 def _exec_create_reservation(args: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
+    """Thin assistant adapter over canonical reservation execution."""
+    from ..commands import execute_action
+
     guest = resolved.get("guest") if isinstance(resolved.get("guest"), dict) else {}
     guest_res = resolved.get("guest_resolution") if isinstance(resolved.get("guest_resolution"), dict) else {}
     if not guest and isinstance(guest_res.get("guest"), dict):
         guest = guest_res.get("guest") or {}
     room = resolved.get("room") if isinstance(resolved.get("room"), dict) else {}
-
-    guest_id = _int(args.get("guest_id") or guest.get("id"))
-    guest_name = _norm_str(
-        args.get("guest_name") or args.get("name") or guest.get("canonical_name") or guest.get("name")
+    canonical = dict(args)
+    canonical.setdefault("guest_id", _pick(args, _ar_keys("execute_create_reservation", "guest_id")) or guest.get("id"))
+    canonical.setdefault(
+        "guest_name",
+        _pick(args, _ar_keys("execute_create_reservation", "guest_name"))
+        or guest.get("canonical_name")
+        or guest.get("name"),
     )
-    source = _norm_str(args.get("source")) or "Direct"
-    room_id = _int(args.get("room_id") or room.get("id"))
-    rate_plan_id = _int(args.get("rate_plan_id") or args.get("plan_id"))
-    rate = _float(args.get("rate") if args.get("rate") is not None else args.get("agreed_nightly_rate"))
-    if rate is None:
-        rate = _float(args.get("nightly_rate"))
-    if rate is None and isinstance(room, dict):
-        rate = _float(room.get("base_price"))
-    ci = _norm_str(args.get("check_in") or args.get("check_in_date"))
-    co = _norm_str(args.get("check_out") or args.get("check_out_date"))
-    deposit = _float(args.get("deposit") if args.get("deposit") is not None else args.get("deposit_amount"), 0.0) or 0.0
-
-    if not guest_name and not guest_id:
-        raise ValueError("guest_name or guest_id is required for create_reservation")
-    if room_id is None or rate is None or not ci or not co:
-        raise ValueError("room_id, rate/agreed_nightly_rate, check_in, check_out are required for create_reservation")
-
-    rid = services.create_reservation(
-        guest_name=guest_name or "",
-        source=source,
-        room_id=room_id,
-        rate_plan_id=rate_plan_id,
-        agreed_nightly_rate=float(rate),
-        ci=ci,
-        co=co,
-        deposit_amount=float(deposit),
-        guest_id=guest_id,
+    canonical.setdefault("room_id", _pick(args, _ar_keys("execute_create_reservation", "room_id")) or room.get("id"))
+    canonical.setdefault(
+        "room_number",
+        _pick(args, _ar_keys("execute_create_reservation", "room_number")) or room.get("room_number"),
     )
-    affected: dict[str, Any] = {"reservation_id": rid}
-    if room_id is not None:
-        affected["room_id"] = room_id
-    if guest_id is not None:
-        affected["guest_id"] = guest_id
-    return {"result": rid, "affected_ids": affected, "message": f"Created reservation #{rid}"}
+    canonical.setdefault("rate", _first_present(args, _ar_keys("execute_create_reservation", "rate")))
+    outcome = execute_action("create_reservation", canonical, _command_context(resolved))
+    if not outcome.ok:
+        raise ValueError(str(outcome.error))
+    rid = outcome.data
+    return {"result": rid, "affected_ids": outcome.effects, "message": f"Created reservation #{rid}"}
 
 
-_EXECUTORS: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]]] = {
-    "execute_add_pos_item": _exec_add_pos_item,
-    "execute_complete_walkin_sale": _exec_complete_walkin_sale,
-    "execute_record_payment": _exec_record_payment,
-    "execute_book_activity": _exec_book_activity,
-    "execute_create_reservation": _exec_create_reservation,
-}
+# _EXECUTORS is a generated view over canonical write specs (executor mapping).
+# Executor keys come from canonical `execute_*` workflow names; values are the
+# thin `_exec_*` adapters over `execute_action`.  The dict stays mutable for
+# backward-compatible patching.
+def _build_executors() -> dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]]]:
+    out: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]]] = {}
+    for _spec in _action_registry.CANONICAL_WRITES.values():
+        if not _spec.execute_type or not _spec.executor_ref:
+            continue
+        _fn = _action_registry.resolve_callable(_spec.executor_ref)
+        if _fn is None:
+            raise RuntimeError(f"canonical executor for '{_spec.execute_type}' is missing")
+        out[_spec.execute_type] = _fn  # type: ignore[assignment]
+    return out
+
+
+_EXECUTORS: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]]] = _build_executors()
+
+
+def _row_to_dict(row: Any) -> dict[str, Any]:
+    """Convert sqlite3.Row / mapping / row-like objects to a plain dict."""
+    if row is None:
+        return {}
+    if isinstance(row, Mapping):
+        return dict(row)
+    if isinstance(row, sqlite3.Row):
+        return {k: row[k] for k in row.keys()}
+    keys = getattr(row, "keys", None)
+    if callable(keys):
+        try:
+            return {k: row[k] for k in keys()}
+        except Exception:
+            pass
+    as_dict = getattr(row, "_asdict", None)
+    if callable(as_dict):
+        try:
+            return dict(as_dict())
+        except Exception:
+            pass
+    try:
+        return dict(row)
+    except Exception:
+        return {}
+
+
+def _row_get(row: Any, key: str, default: Any = None) -> Any:
+    data = _row_to_dict(row)
+    return data.get(key, default)
+
+
+def _num_or_none(value: Any) -> float | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _money_eq(a: Any, b: Any, *, tolerance: float = 0.005) -> bool:
+    fa = _num_or_none(a)
+    fb = _num_or_none(b)
+    if fa is None or fb is None:
+        return False
+    return abs(fa - fb) <= tolerance
+
+
+def _id_list(*values: Any) -> list[int]:
+    out: list[int] = []
+    for value in values:
+        if value is None or value == "":
+            continue
+        if isinstance(value, (list, tuple, set)):
+            for item in value:
+                iv = _int(item, default=None)
+                if iv:
+                    out.append(iv)
+        else:
+            iv = _int(value, default=None)
+            if iv:
+                out.append(iv)
+    return list(dict.fromkeys(out))
+
+
+def _ledger_matches(ref_type: str, ref_id: int | None, entry_type: str, *, limit: int = 500) -> list[dict[str, Any]]:
+    """Return recent committed ledger rows matching ref/type; read-only."""
+    ref_id_int = _safe_int(ref_id)
+    if ref_id_int is None:
+        return []
+    rows = services.get_recent_ledger(limit=limit) or []
+    matches: list[dict[str, Any]] = []
+    for row in rows:
+        data = _row_to_dict(row)
+        if _norm_str(data.get("ref_type")).upper() != ref_type.upper():
+            continue
+        if _safe_int(data.get("ref_id")) != ref_id_int:
+            continue
+        if _norm_str(data.get("entry_type")).upper() != entry_type.upper():
+            continue
+        matches.append(data)
+    return matches
+
+
+def _ledger_has(ref_type: str, ref_id: int | None, entry_type: str, *, gross: float | None = None) -> bool:
+    matches = _ledger_matches(ref_type, ref_id, entry_type)
+    if gross is None:
+        return bool(matches)
+    return any(_money_eq(row.get("gross"), gross) for row in matches)
+
+
+def _pos_charge_rows(rid: int | None, pos_ids: list[int], *, walkin: bool) -> list[dict[str, Any]]:
+    """Read committed POS rows for the returned ids; no state changes."""
+    if not pos_ids:
+        return []
+    if walkin:
+        rows = services.list_walkin_pos(limit=max(50, len(pos_ids))) or []
+        rows = [_row_to_dict(r) for r in rows]
+        # Walk-in listing includes voided rows for management; verification checks active committed rows.
+        rows = [r for r in rows if not r.get("voided_at")]
+    elif rid:
+        rows = [_row_to_dict(r) for r in (services.get_pos_items(rid) or [])]
+    else:
+        rows = []
+    wanted = set(pos_ids)
+    return [r for r in rows if _int(r.get("id"), default=None) in wanted]
 
 
 def _best_effort_verification(
@@ -991,106 +1139,469 @@ def _best_effort_verification(
 ) -> dict[str, Any]:
     """Best-effort, read-only post-execution verification (V1 safety/UX).
 
-    Never raises; never mutates state. Returns a compact status object.
+    Never raises; never mutates state. Returns a compact status object.  Checks
+    compare independently read committed database state against ids, counts,
+    fields, totals, or ledger entries returned/requested for the write; no check
+    merely restates a value returned by the same execution.  Conditions that
+    cannot be checked safely are reported under ``unverified``.
     """
-    out: dict[str, Any] = {"ok": True, "checked": False, "checks": [], "message": ""}
+    out: dict[str, Any] = {"ok": True, "checked": False, "checks": [], "unverified": [], "message": ""}
     try:
+        raw_args = dict(args or {})
         affected = exec_out.get("affected_ids") if isinstance(exec_out, Mapping) else {}
         affected = dict(affected or {})
         result = exec_out.get("result") if isinstance(exec_out, Mapping) else None
+        result_map: Mapping[str, Any] = result if isinstance(result, Mapping) else {}
 
         def _check(name: str, ok: bool, detail: str = "") -> None:
             out["checks"].append({"name": name, "ok": bool(ok), "detail": detail})
             if not ok:
                 out["ok"] = False
 
+        def _unverified(name: str, reason: str = "") -> None:
+            out["unverified"].append({"name": name, "detail": reason})
+
         if execute_type == "execute_add_pos_item":
-            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))
-            pos_id = _int(affected.get("pos_id"))
-            pos_ids = affected.get("pos_ids") if isinstance(affected.get("pos_ids"), list) else []
-            if rid:
-                charges = services.get_pos_charges(rid) or []
-                out["checked"] = True
-                if pos_id:
-                    found = any(_int(getattr(r, "id", None) if not isinstance(r, dict) else r.get("id")) == pos_id for r in charges)
-                    _check("pos_charge_present", found, f"pos_id={pos_id}")
-                elif pos_ids:
-                    ids = {_int(x) for x in pos_ids}
-                    found_any = any(_int(getattr(r, "id", None) if not isinstance(r, dict) else r.get("id")) in ids for r in charges)
-                    _check("pos_charges_present", found_any, f"pos_ids={sorted([i for i in ids if i])[:10]}")
+            raw_rid = affected.get("reservation_id")
+            if raw_rid is None:
+                raw_rid = raw_args.get("reservation_id")
+            rid = _int(raw_rid, default=None)
+            walkin = rid in (None, 0)
+            pos_ids = _id_list(affected.get("pos_id"), affected.get("pos_ids"))
+            out["checked"] = True
+            if pos_ids:
+                found = _pos_charge_rows(rid, pos_ids, walkin=walkin)
+                found_ids = {_int(r.get("id"), default=None) for r in found}
+                found_ids.discard(None)
+                wanted_ids = set(pos_ids)
+                checked_qty = sum((_int(r.get("quantity"), default=0) or 0) for r in found)
+                _check(
+                    "pos_charge_present",
+                    wanted_ids.issubset(found_ids),
+                    f"pos_ids={sorted(wanted_ids)[:10]} found={sorted(found_ids)[:10]}",
+                )
+                _check(
+                    "pos_ledger_charge",
+                    all(_ledger_has("POS", pid, "CHARGE") for pid in pos_ids),
+                    f"pos_ids={sorted(wanted_ids)[:10]}",
+                )
+                requested_qty = _safe_int(
+                    raw_args.get("qty") if raw_args.get("qty") is not None else raw_args.get("quantity")
+                )
+                if requested_qty:
+                    _check(
+                        "pos_quantity", checked_qty == requested_qty, f"expected={requested_qty} actual={checked_qty}"
+                    )
                 else:
-                    _check("reservation_charges_readable", True, f"rows={len(charges)}")
+                    _unverified("pos_quantity", "No quantity argument available for comparison.")
+                requested_price_value = raw_args.get("price")
+                if requested_price_value is None:
+                    requested_price_value = raw_args.get("unit_price")
+                requested_price = _num_or_none(requested_price_value)
+                if requested_price is not None:
+                    _check(
+                        "pos_unit_price",
+                        bool(found) and all(_money_eq(r.get("unit_price"), requested_price) for r in found),
+                        f"expected={requested_price}",
+                    )
+                else:
+                    _unverified("pos_unit_price", "No explicit/inferred unit price available for comparison.")
             else:
-                out["message"] = "No reservation_id available for verification"
+                _unverified("pos_charge_present", "No pos_id/pos_ids returned for verification.")
+                _unverified("pos_ledger_charge", "No pos_id/pos_ids returned for ledger verification.")
+                _unverified("pos_quantity", "No pos_id/pos_ids returned for quantity verification.")
+                _unverified("pos_unit_price", "No pos_id/pos_ids returned for unit-price verification.")
+                if rid is None:
+                    out["message"] = "No reservation_id or pos ids available for verification"
         elif execute_type == "execute_complete_walkin_sale":
-            pay_id = _int(affected.get("payment_id") or (result.get("payment_id") if isinstance(result, dict) else None))
-            pos_ids = affected.get("pos_ids") or (result.get("pos_ids") if isinstance(result, dict) else None)
+            pay_id = _int(affected.get("payment_id"), default=None)
+            if pay_id is None:
+                pay_id = _int(result_map.get("payment_id"), default=None)
+            pos_ids = _id_list(affected.get("pos_ids"), result_map.get("pos_ids"))
             if pay_id or pos_ids:
                 out["checked"] = True
                 if pay_id:
-                    row = services.get_payment(pay_id) if hasattr(services, "get_payment") else None
-                    if row is not None:
-                        _check("payment_present", True, f"payment_id={pay_id}")
+                    payment = services.get_payment(pay_id)
+                    if payment is None:
+                        recent = services.get_recent_payments(limit=50) or []
+                        for row in recent:
+                            if _int(_row_get(row, "id"), default=None) == pay_id:
+                                payment = _row_to_dict(row)
+                                break
+                    payment = _row_to_dict(payment) if payment else None
+                    _check("payment_present", payment is not None, f"payment_id={pay_id}")
+                    if payment:
+                        _check("payment_not_voided", not payment.get("voided_at"), f"payment_id={pay_id}")
+                        _check(
+                            "payment_walkin",
+                            payment.get("reservation_id") in (None, "", 0),
+                            f"reservation_id={payment.get('reservation_id')}",
+                        )
+                        if result_map.get("total_gross") is not None:
+                            _check(
+                                "payment_amount",
+                                _money_eq(payment.get("amount"), result_map.get("total_gross")),
+                                f"amount={payment.get('amount')}",
+                            )
+                        else:
+                            _unverified("payment_amount", "No total_gross returned; payment amount cannot be compared.")
+                        method = _norm_str(
+                            result_map.get("method") or raw_args.get("method") or raw_args.get("payment_method")
+                        )
+                        if method:
+                            _check(
+                                "payment_method",
+                                _norm_str(payment.get("method")) == method,
+                                f"method={payment.get('method')}",
+                            )
+                        expected_type = _norm_str(raw_args.get("payment_type") or "Payment")
+                        _check(
+                            "payment_type",
+                            _norm_str(payment.get("payment_type")) == expected_type,
+                            f"payment_type={payment.get('payment_type')}",
+                        )
+                        pay_ref_type = "WALKIN_PAY"
+                        _check("payment_ledger", _ledger_has(pay_ref_type, pay_id, "PAYMENT"), f"payment_id={pay_id}")
+                        _check(
+                            "payment_ledger_gross",
+                            _ledger_has(pay_ref_type, pay_id, "PAYMENT", gross=_num_or_none(payment.get("amount"))),
+                            f"payment_id={pay_id}",
+                        )
                     else:
-                        # fallback read-only probe
-                        recent = services.get_recent_payments(limit=50) if hasattr(services, "get_recent_payments") else []
-                        found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pay_id for r in (recent or []))
-                        _check("payment_present", bool(found) or not recent, f"payment_id={pay_id}")
-                if isinstance(pos_ids, list) and pos_ids:
-                    _check("pos_ids_returned", True, f"count={len(pos_ids)}")
+                        _check("payment_not_voided", False, "payment row not found")
+                        _check("payment_walkin", False, "payment row not found")
+                        _check("payment_ledger", False, "payment row not found")
+                        _check("payment_ledger_gross", False, "payment row not found")
+                        _unverified("payment_amount", "Payment row not found; total cannot be compared.")
+                        _unverified("payment_method", "Payment row not found; method cannot be compared.")
+                        _unverified("payment_type", "Payment row not found; payment type cannot be compared.")
+                else:
+                    _unverified("payment_present", "No payment_id returned for verification.")
+                    _unverified("payment_ledger", "No payment_id returned for ledger verification.")
+                if pos_ids:
+                    found = _pos_charge_rows(None, pos_ids, walkin=True)
+                    found_ids = {_int(r.get("id"), default=None) for r in found}
+                    found_ids.discard(None)
+                    wanted_ids = set(pos_ids)
+                    _check(
+                        "walkin_pos_present",
+                        wanted_ids.issubset(found_ids),
+                        f"pos_ids={sorted(wanted_ids)[:10]} found={sorted(found_ids)[:10]}",
+                    )
+                    _check(
+                        "walkin_pos_ledger",
+                        all(_ledger_has("POS", pid, "CHARGE") for pid in pos_ids),
+                        f"pos_ids={sorted(wanted_ids)[:10]}",
+                    )
+                    checked_qty = sum((_int(r.get("quantity"), default=0) or 0) for r in found)
+                    items = raw_args.get("items") if isinstance(raw_args.get("items"), list) else []
+                    expected_qty = 0
+                    for item in items:
+                        if isinstance(item, Mapping):
+                            expected_qty += _safe_int(item.get("qty") or item.get("quantity")) or 0
+                    if expected_qty:
+                        _check(
+                            "walkin_pos_quantity",
+                            checked_qty == expected_qty,
+                            f"expected={expected_qty} actual={checked_qty}",
+                        )
+                    else:
+                        _unverified("walkin_pos_quantity", "No requested item quantities available for comparison.")
+                else:
+                    _unverified("walkin_pos_present", "No pos_ids returned for verification.")
+                    _unverified("walkin_pos_ledger", "No pos_ids returned for ledger verification.")
+                # Receipt rendering/saving is outside the DB transaction and not canonical committed-state proof.
+                if result_map.get("receipt_path"):
+                    _unverified(
+                        "receipt_file",
+                        "Receipt file saving is best-effort outside DB transaction; not verified as committed DB state.",
+                    )
+                else:
+                    _unverified("receipt_file", "No receipt_path returned; receipt saving cannot be verified.")
             else:
                 out["message"] = "No payment/pos IDs returned for verification"
+                _unverified("payment_present", "No payment_id returned for verification.")
+                _unverified("walkin_pos_present", "No pos_ids returned for verification.")
+                _unverified("payment_ledger", "No payment_id returned for ledger verification.")
+                _unverified("walkin_pos_ledger", "No pos_ids returned for ledger verification.")
         elif execute_type == "execute_record_payment":
-            pay_id = _int(affected.get("payment_id") or (result.get("payment_id") if isinstance(result, dict) else None))
-            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))
-            if pay_id and hasattr(services, "get_payment"):
-                row = services.get_payment(pay_id)
+            pay_id = _int(affected.get("payment_id"), default=None)
+            if pay_id is None:
+                pay_id = _int(result_map.get("payment_id"), default=None)
+            raw_rid = affected.get("reservation_id")
+            if raw_rid is None:
+                raw_rid = raw_args.get("reservation_id")
+            rid = _int(raw_rid, default=None)
+            if pay_id:
+                payment = services.get_payment(pay_id)
+                payment = _row_to_dict(payment) if payment else None
+                if payment is None and rid:
+                    for row in services.get_payments_for_reservation(rid) or []:
+                        if _int(_row_get(row, "id"), default=None) == pay_id:
+                            payment = _row_to_dict(row)
+                            break
                 out["checked"] = True
-                _check("payment_present", bool(row), f"payment_id={pay_id}")
-            elif pay_id and rid and hasattr(services, "get_payments_for_reservation"):
-                rows = services.get_payments_for_reservation(rid) or []
-                out["checked"] = True
-                found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pay_id for r in rows)
-                _check("payment_present", found, f"payment_id={pay_id}")
-            elif rid and hasattr(services, "get_payments_for_reservation"):
-                rows = services.get_payments_for_reservation(rid) or []
-                out["checked"] = True
-                _check("payments_readable", True, f"rows={len(rows)}")
+                _check("payment_present", payment is not None, f"payment_id={pay_id}")
+                if payment:
+                    _check("payment_not_voided", not payment.get("voided_at"), f"payment_id={pay_id}")
+                    pay_reservation_id = _safe_int(payment.get("reservation_id"))
+                    if rid:
+                        _check(
+                            "payment_reservation",
+                            pay_reservation_id == rid,
+                            f"expected={rid} actual={pay_reservation_id}",
+                        )
+                    else:
+                        _check(
+                            "payment_walkin",
+                            payment.get("reservation_id") in (None, "", 0),
+                            f"reservation_id={payment.get('reservation_id')}",
+                        )
+                    amount = _num_or_none(raw_args.get("amount"))
+                    if amount is not None:
+                        _check(
+                            "payment_amount",
+                            _money_eq(payment.get("amount"), amount),
+                            f"expected={amount} actual={payment.get('amount')}",
+                        )
+                    else:
+                        _unverified("payment_amount", "No amount argument available for comparison.")
+                    method = _norm_str(raw_args.get("method") or raw_args.get("payment_method"))
+                    if method:
+                        _check(
+                            "payment_method",
+                            _norm_str(payment.get("method")) == method,
+                            f"method={payment.get('method')}",
+                        )
+                    expected_type = _norm_str(raw_args.get("payment_type") or "Payment")
+                    _check(
+                        "payment_type",
+                        _norm_str(payment.get("payment_type")) == expected_type,
+                        f"payment_type={payment.get('payment_type')}",
+                    )
+                    reference = _norm_str(raw_args.get("reference"))
+                    if reference:
+                        _check(
+                            "payment_reference",
+                            _norm_str(payment.get("reference")) == reference,
+                            f"reference={payment.get('reference')}",
+                        )
+                    notes = _norm_str(raw_args.get("notes"))
+                    if notes:
+                        _check("payment_notes", _norm_str(payment.get("notes")) == notes, "notes match")
+                    shift_id = _int(raw_args.get("shift_id"), default=None)
+                    if shift_id:
+                        _check("payment_shift", _safe_int(payment.get("shift_id")) == shift_id, f"shift_id={shift_id}")
+                    idempotency_key = _norm_str(raw_args.get("idempotency_key"))
+                    if idempotency_key:
+                        _check(
+                            "payment_idempotency",
+                            _norm_str(payment.get("idempotency_key")) == idempotency_key,
+                            "idempotency_key match",
+                        )
+                    ledger_ref_type = "PAY" if rid else "WALKIN_PAY"
+                    _check("payment_ledger", _ledger_has(ledger_ref_type, pay_id, "PAYMENT"), f"payment_id={pay_id}")
+                    _check(
+                        "payment_ledger_gross",
+                        _ledger_has(ledger_ref_type, pay_id, "PAYMENT", gross=_num_or_none(payment.get("amount"))),
+                        f"payment_id={pay_id}",
+                    )
+                else:
+                    _check("payment_ledger", False, "payment row not found")
+                    _check("payment_ledger_gross", False, "payment row not found")
+                    _unverified("payment_details", "Payment row not found; committed fields cannot be compared.")
             else:
                 out["message"] = "No payment verification source available"
+                _unverified("payment_present", "No payment_id returned for verification.")
+                _unverified("payment_ledger", "No payment_id returned for ledger verification.")
         elif execute_type == "execute_book_activity":
-            rid = _int(affected.get("reservation_id") or args.get("reservation_id"))
-            pos_id = _int(affected.get("pos_id"))
+            raw_rid = affected.get("reservation_id")
+            if raw_rid is None:
+                raw_rid = raw_args.get("reservation_id")
+            rid = _int(raw_rid, default=None)
+            pos_ids = _id_list(affected.get("pos_id"), affected.get("pos_ids"))
+            activity_id = _int(affected.get("activity_id"), default=None)
+            if activity_id is None:
+                activity_id = _int(raw_args.get("activity_id"), default=None)
             if rid:
-                charges = services.get_pos_charges(rid) or []
+                charges = [_row_to_dict(r) for r in (services.get_pos_items(rid) or [])]
                 out["checked"] = True
-                if pos_id:
-                    found = any(_int((r.get("id") if isinstance(r, dict) else getattr(r, "id", None))) == pos_id for r in charges)
-                    _check("activity_charge_present", found, f"pos_id={pos_id}")
+                if pos_ids:
+                    wanted_ids = set(pos_ids)
+                    found = [r for r in charges if _int(r.get("id"), default=None) in wanted_ids]
+                    found_ids = {_int(r.get("id"), default=None) for r in found}
+                    found_ids.discard(None)
+                    _check(
+                        "activity_charge_present", wanted_ids.issubset(found_ids), f"pos_ids={sorted(wanted_ids)[:10]}"
+                    )
+                    _check(
+                        "activity_pos_ledger",
+                        all(_ledger_has("POS", pid, "CHARGE") for pid in pos_ids),
+                        f"pos_ids={sorted(wanted_ids)[:10]}",
+                    )
+                    if activity_id:
+                        _check(
+                            "activity_link",
+                            bool(found) and all(_int(r.get("activity_id"), default=None) == activity_id for r in found),
+                            f"activity_id={activity_id}",
+                        )
+                        _check(
+                            "activity_booking_listed",
+                            wanted_ids.issubset(
+                                {
+                                    _int(_row_get(r, "pos_id"), default=None)
+                                    for r in (
+                                        services.list_activity_bookings(
+                                            activity_id=activity_id, reservation_id=rid, limit=500
+                                        )
+                                        or []
+                                    )
+                                }
+                            ),
+                            f"activity_id={activity_id} reservation_id={rid}",
+                        )
+                        activity = services.get_activity(activity_id) or {}
+                        if activity:
+                            _check(
+                                "activity_unit_price",
+                                bool(found)
+                                and all(_money_eq(r.get("unit_price"), activity.get("unit_price")) for r in found),
+                                f"expected={activity.get('unit_price')}",
+                            )
+                        requested_qty = _safe_int(raw_args.get("quantity") or raw_args.get("qty") or 1) or 1
+                        checked_qty = sum((_int(r.get("quantity"), default=0) or 0) for r in found)
+                        _check(
+                            "activity_quantity",
+                            checked_qty == requested_qty,
+                            f"expected={requested_qty} actual={checked_qty}",
+                        )
+                        scheduled_at = raw_args.get("scheduled_at")
+                        if scheduled_at:
+                            scheduled_text = str(scheduled_at)
+                            _check(
+                                "activity_scheduled_at",
+                                any(scheduled_text in str(r.get("item_description") or "") for r in found),
+                                "scheduled_at rendered in item_description",
+                            )
+                        else:
+                            _unverified(
+                                "activity_scheduled_at", "No scheduled_at supplied; no scheduling time to verify."
+                            )
+                        _unverified(
+                            "activity_scheduled_at_structured",
+                            "book_activity renders scheduled_at into item_description; no separate scheduled_at column exists.",
+                        )
+                        notes = _norm_str(raw_args.get("notes"))
+                        if notes:
+                            note_prefix = notes.strip()[:80]
+                            _check(
+                                "activity_notes",
+                                any(note_prefix in str(r.get("item_description") or "") for r in found),
+                                "notes rendered in item_description",
+                            )
+                    else:
+                        _unverified("activity_link", "No activity_id available for verification.")
                 else:
-                    _check("reservation_charges_readable", True, f"rows={len(charges)}")
+                    _unverified("activity_charge_present", "No pos_id/pos_ids returned for verification.")
+                    _unverified("activity_pos_ledger", "No pos_id/pos_ids returned for ledger verification.")
+                    _unverified("activity_link", "No pos_id/pos_ids returned for activity-link verification.")
+                    _unverified("activity_quantity", "No pos_id/pos_ids returned for quantity verification.")
+                    # Readable reservation charges alone cannot prove a new activity was added.
             else:
                 out["message"] = "No reservation_id available for verification"
+                _unverified("activity_charge_present", "No reservation_id available for verification.")
+                _unverified("activity_pos_ledger", "No reservation_id available for ledger verification.")
+                _unverified("activity_link", "No reservation_id available for activity-link verification.")
+                _unverified("activity_quantity", "No reservation_id available for quantity verification.")
         elif execute_type == "execute_create_reservation":
-            rid = _int(affected.get("reservation_id") or result)
+            rid = _int(affected.get("reservation_id"), default=None)
+            if rid is None:
+                rid = _int(result, default=None)
             if rid:
                 row = services.get_reservation(rid)
                 out["checked"] = True
                 _check("reservation_exists", bool(row), f"reservation_id={rid}")
-                if isinstance(row, dict):
-                    st = _norm_str(row.get("status"))
-                    if st:
-                        _check("reservation_status_present", True, st)
+                if row:
+                    data = _row_to_dict(row)
+                    committed_id = _int(data.get("id"), default=None)
+                    _check("reservation_id", committed_id == rid, f"expected={rid} actual={committed_id}")
+                    st = _norm_str(data.get("status"))
+                    _check("reservation_status_present", bool(st), st)
+                    _check("reservation_status_reserved", st == "Reserved", st)
+                    room_id = _int(raw_args.get("room_id"), default=None)
+                    if room_id:
+                        _check(
+                            "reservation_room", _int(data.get("room_id"), default=None) == room_id, f"room_id={room_id}"
+                        )
+                    check_in = _norm_str(raw_args.get("check_in") or raw_args.get("check_in_date"))
+                    if check_in:
+                        _check("reservation_check_in", _norm_str(data.get("check_in_date")) == check_in, check_in)
+                    check_out = _norm_str(raw_args.get("check_out") or raw_args.get("check_out_date"))
+                    if check_out:
+                        _check("reservation_check_out", _norm_str(data.get("check_out_date")) == check_out, check_out)
+                    rate_value = raw_args.get("rate")
+                    if rate_value is None:
+                        rate_value = raw_args.get("agreed_nightly_rate")
+                    rate = _num_or_none(rate_value)
+                    if rate is not None:
+                        _check("reservation_rate", _money_eq(data.get("agreed_nightly_rate"), rate), f"rate={rate}")
+                    guest_id = _int(raw_args.get("guest_id"), default=None)
+                    if guest_id:
+                        _check(
+                            "reservation_guest_id",
+                            _int(data.get("guest_id"), default=None) == guest_id,
+                            f"guest_id={guest_id}",
+                        )
+                    source = _norm_str(raw_args.get("source"))
+                    if source:
+                        _check("reservation_source", _norm_str(data.get("source")) == source, source)
+                    _check("reservation_ledger_charge", _ledger_has("RES", rid, "CHARGE"), f"reservation_id={rid}")
+                    deposit_value = raw_args.get("deposit")
+                    if deposit_value is None:
+                        deposit_value = raw_args.get("deposit_amount")
+                    deposit = _num_or_none(deposit_value) or 0.0
+                    if deposit > 0:
+                        payments = services.get_payments_for_reservation(rid) or []
+                        matching_deposit = [
+                            _row_to_dict(p)
+                            for p in payments
+                            if _norm_str(_row_get(p, "payment_type")).lower() == "deposit"
+                            and not _row_get(p, "voided_at")
+                            and _money_eq(_row_get(p, "amount"), deposit)
+                        ]
+                        _check("deposit_payment_present", bool(matching_deposit), f"deposit={deposit}")
+                        _check(
+                            "deposit_payment_ledger",
+                            any(
+                                _ledger_has("PAY", _safe_int(p.get("id")), "PAYMENT", gross=deposit)
+                                for p in matching_deposit
+                            ),
+                            f"deposit={deposit}",
+                        )
+                else:
+                    _check("reservation_status_present", False, "reservation row not found")
+                    _check("reservation_ledger_charge", False, "reservation row not found")
+                    _unverified("reservation_fields", "Reservation row not found; committed fields cannot be compared.")
             else:
                 out["message"] = "No reservation_id returned for verification"
+                _unverified("reservation_exists", "No reservation_id returned for verification.")
+                _unverified("reservation_ledger_charge", "No reservation_id returned for ledger verification.")
 
         if out["checked"] and not out["message"]:
-            out["message"] = "Verified by read-only check" if out["ok"] else "Verification found a mismatch"
+            if out["ok"] and not out["unverified"]:
+                out["message"] = "Verified by read-only check"
+            elif out["ok"]:
+                out["message"] = "Verified checks; some checks cannot be verified"
+            else:
+                out["message"] = "Verification found a mismatch"
+            if out["unverified"]:
+                out["message"] += f"; {len(out['unverified'])} check(s) cannot be verified"
         elif not out["checked"] and not out["message"]:
             out["message"] = "Verification skipped (no suitable read-only check)"
     except Exception as e:
         logger.debug("best-effort verification failed for %s", execute_type, exc_info=True)
         out.update({"ok": False, "checked": False, "message": f"Verification error: {e}"})
+        out.setdefault("unverified", []).append({"name": "verification", "detail": str(e)})
     return out
 
 
@@ -1182,7 +1693,9 @@ def execute_pending_action(
         merged_ctx.update(dict(ui_context))
     source = _norm_str(explicit_source) if explicit_source is not None else _action_source(pending_action, merged_ctx)
     idem_key = _idempotency_key_from(pending_action, merged_ctx, explicit_idempotency_key)
-    payload_hash = _norm_str(pending_action.get("payload_hash")) or _payload_hash(execute_type, pending_action.get("args") or {})
+    payload_hash = _norm_str(pending_action.get("payload_hash")) or _payload_hash(
+        execute_type, pending_action.get("args") or {}
+    )
     action_id = _norm_str(pending_action.get("action_id") or pending_action.get("id"))
 
     # Durable idempotency replay: if same key was already executed safely, return prior result.
@@ -1317,8 +1830,12 @@ def execute_pending_action(
     if idem_key:
         try:
             resv = reserve_idempotency(
-                source, execute_type, idem_key,
-                action_id=action_id, payload_hash=payload_hash, status="reserved",
+                source,
+                execute_type,
+                idem_key,
+                action_id=action_id,
+                payload_hash=payload_hash,
+                status="reserved",
             )
             if not resv.get("reserved"):
                 existing = resv.get("existing") or {}
@@ -1366,7 +1883,12 @@ def execute_pending_action(
         except Exception:
             logger.debug("idempotency reservation failed; continuing without durable reservation", exc_info=True)
 
-    should_persist = bool(persist or pending_action.get("_durable") or merged_ctx.get("persist_pending_action") or merged_ctx.get("durable_actions"))
+    should_persist = bool(
+        persist
+        or pending_action.get("_durable")
+        or merged_ctx.get("persist_pending_action")
+        or merged_ctx.get("durable_actions")
+    )
     try:
         exec_out = _EXECUTORS[execute_type](normalized_args, resolved)
         verification = _best_effort_verification(execute_type, normalized_args, exec_out)

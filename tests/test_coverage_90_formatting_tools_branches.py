@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from types import SimpleNamespace
 
 import pytest
@@ -1022,12 +1023,16 @@ def test_tools_branches(monkeypatch):
     # Try calling many tool functions by conventional names
     def call(fn, *args):
         try:
-            return fn(*args)
-        except TypeError:
-            try:
-                return fn({})
-            except Exception:
-                return None
+            if args:
+                return fn(*args)
+            params = list(inspect.signature(fn).parameters.values())
+            positional = [
+                param
+                for param in params
+                if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            first_required = bool(positional and positional[0].default is inspect.Parameter.empty)
+            return fn({}) if first_required else fn()
         except Exception:
             return None
 

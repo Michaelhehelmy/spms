@@ -216,7 +216,9 @@ def verify_backup_file(backup_path: str | Path) -> dict[str, Any]:
 
 def restore_precheck(backup_path: str | Path) -> dict[str, Any]:
     """Read-only restore precheck: verify candidate backup and report target readiness (no writes)."""
-    verify = verify_backup_file(backup_path)
+    from .commands import execute_action
+
+    verify = execute_action("verify_backup", {"path": str(backup_path)}).unwrap()
     target_db = Path(paths.DB_PATH)
     try:
         perm = paths.check_runtime_permissions() if hasattr(paths, "check_runtime_permissions") else {}
@@ -802,6 +804,30 @@ def format_health_report(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _cli_context(*, action: str):
+    """Trusted canonical context for the local CLI adapter.
+
+    The CLI runs in-process for the local operator; it asserts confirmation +
+    unlock + permission explicitly here so canonical policy in
+    app_core.commands.execute_action evaluates exactly once.  No model-supplied
+    data is involved; CLI arguments are local-operator input, not proofs.
+    """
+    from .commands import ActionContext
+
+    perms = frozenset({"*"})
+    return ActionContext(
+        source="cli",
+        actor="cli",
+        actor_role="admin",
+        session_id="cli",
+        unlocked=True,
+        confirmed=True,
+        proofs={"ui_confirmation": True, "session_or_auth_context": True},
+        permissions=perms,
+        request_id=f"cli:{action}",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m app_core.doctor", description="SPMS health/doctor checks and safe backup helpers"
@@ -821,7 +847,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if args.verify_backup:
-        result = verify_backup_file(args.verify_backup)
+        from .commands import execute_action
+
+        result = execute_action(
+            "verify_backup", {"path": args.verify_backup}, _cli_context(action="verify_backup")
+        ).unwrap()
         if args.json:
             print(json.dumps(result, indent=2, default=str))
         else:
@@ -839,7 +869,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result.get("ok") else 1
 
     if args.backup or args.backup_to:
-        result = create_backup(args.backup_to)
+        from .commands import execute_action
+
+        result = execute_action(
+            "create_backup",
+            {"backup_to": args.backup_to},
+            _cli_context(action="create_backup"),
+        ).unwrap()
         if args.json:
             print(json.dumps(result, indent=2, default=str))
         else:
@@ -855,7 +891,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  - verified_ok: {v.get('ok')}")
         return 0 if result.get("ok") else 1
 
-    report = collect_health(check_updates=bool(args.check_updates))
+    from .commands import execute_action
+
+    report = execute_action(
+        "get_health_diagnostics",
+        {"check_updates": bool(args.check_updates)},
+        _cli_context(action="get_health_diagnostics"),
+    ).unwrap()
     if args.json:
         print(json.dumps(report, indent=2, default=str))
     else:

@@ -123,12 +123,64 @@ def test_settings_pages_and_actions(client, monkeypatch):
 
     # backup
     token = set_session(client, unlocked=True)
-    monkeypatch.setattr(sbr.services, "backup_now", lambda: "/tmp/bak.db")
+    import app_core.commands as commands
+
+    backup_calls = []
+
+    def fake_create_backup(name, raw_input=None, context=None, *, service_provider=None):
+        backup_calls.append({"name": name, "raw_input": raw_input, "context": context})
+        assert name == "create_backup"
+        return commands.ActionResult(
+            ok=True,
+            status="executed",
+            action="create_backup",
+            data={
+                "ok": True,
+                "source": "/tmp/src.db",
+                "backup_path": "/tmp/bak.db",
+                "verified": {"ok": True},
+            },
+        )
+
+    monkeypatch.setattr(commands, "execute_action", fake_create_backup)
     r = client.post("/settings/backup", data={"csrf": token}, follow_redirects=True)
     assert r.status_code == 200
-    monkeypatch.setattr(sbr.services, "backup_now", lambda: (_ for _ in ()).throw(ValueError("x")))
+    assert "Backup: bak.db" in r.text
+    create_backup_calls = [c for c in backup_calls if c["name"] == "create_backup"]
+    assert create_backup_calls
+    assert create_backup_calls[-1]["raw_input"] == {}
+    ctx = create_backup_calls[-1]["context"]
+    assert ctx.source == "web"
+    assert ctx.confirmed is True
+    assert ctx.unlocked is True
+    assert ctx.actor_role == "manager"
+    assert "settings.manage" in (ctx.permissions or frozenset())
+
+    def fake_create_backup_failure(name, raw_input=None, context=None, *, service_provider=None):
+        return commands.ActionResult(
+            ok=False,
+            status="failed",
+            action="create_backup",
+            error=commands.ActionError("x"),
+        )
+
+    monkeypatch.setattr(commands, "execute_action", fake_create_backup_failure)
     r = client.post("/settings/backup", data={"csrf": token}, follow_redirects=True)
     assert r.status_code == 200
+    assert 'class="flash error">x' in r.text
+
+    def fake_create_backup_inner_failure(name, raw_input=None, context=None, *, service_provider=None):
+        return commands.ActionResult(
+            ok=True,
+            status="executed",
+            action="create_backup",
+            data={"ok": False, "error": "backup failed", "source": "/tmp/src.db"},
+        )
+
+    monkeypatch.setattr(commands, "execute_action", fake_create_backup_inner_failure)
+    r = client.post("/settings/backup", data={"csrf": token}, follow_redirects=True)
+    assert r.status_code == 200
+    assert 'class="flash error">backup failed' in r.text
 
     # demo preset requires unlock
     token_locked = set_session(client, unlocked=False)
@@ -265,20 +317,29 @@ def test_data_contribution_dismiss_and_bundle_select(client, monkeypatch):
     import ui.web.routes.settings_branding as sbr
 
     token = set_session(client, unlocked=False)
-    r = client.post("/settings/data-contribution/dismiss", data={"csrf": token, "next": "/settings"}, follow_redirects=False)
+    r = client.post(
+        "/settings/data-contribution/dismiss", data={"csrf": token, "next": "/settings"}, follow_redirects=False
+    )
     assert r.status_code in (302, 303)
 
     token = set_session(client, unlocked=True)
     monkeypatch.setattr(sbr.services, "set_setting", lambda k, v: None)
+
     # mock bundles
     class B:
         name = "Co-Camp"
+
     import app_core.assistant.bundles as bundles
     import app_core.assistant.brain as brain
     import app_core.assistant.feedback as feedback
+
     monkeypatch.setattr(bundles, "discover_bundles", lambda: {"cocamp": B()})
     monkeypatch.setattr(bundles, "get_active_bundle_id", lambda: "cocamp")
     monkeypatch.setattr(brain, "load_brain", lambda force=True: None)
     monkeypatch.setattr(feedback, "clear_ml_caches", lambda: None)
-    r = client.post("/settings/assistant-bundle/select", data={"csrf": token, "bundle_id": "cocamp", "password": "testpass"}, follow_redirects=True)
+    r = client.post(
+        "/settings/assistant-bundle/select",
+        data={"csrf": token, "bundle_id": "cocamp", "password": "testpass"},
+        follow_redirects=True,
+    )
     assert r.status_code == 200

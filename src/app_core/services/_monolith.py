@@ -617,6 +617,7 @@ def _audit(action, target_type="", target_id="", details="", actor="manager", ac
         tenant_id = "local-default"
         try:
             from app_core.tenant import get_current_tenant_id
+
             tenant_id = get_current_tenant_id() or "local-default"
         except Exception:
             pass
@@ -624,7 +625,16 @@ def _audit(action, target_type="", target_id="", details="", actor="manager", ac
             try:
                 conn.execute(
                     "INSERT INTO audit_log (action, target_type, target_id, details, actor, actor_user_id, actor_role, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (action, target_type, str(target_id), details, actor or "manager", actor_user_id, actor_role or "", tenant_id),
+                    (
+                        action,
+                        target_type,
+                        str(target_id),
+                        details,
+                        actor or "manager",
+                        actor_user_id,
+                        actor_role or "",
+                        tenant_id,
+                    ),
                 )
             except Exception:
                 conn.execute(
@@ -933,34 +943,9 @@ def _ledger_scalar(conn, expr, where, params=()):
 
 
 def _reservation_charge_net(conn, rid):
-    """Net accommodation + POS + extra service + discount adjustment gross for a reservation (includes VOID_*)."""
-    types = _net_types(("CHARGE",))
-    ph = ",".join("?" * len(types))
-    accom = _ledger_scalar(
-        conn,
-        "SUM(gross)",
-        f"ref_type='RES' AND ref_id=? AND entry_type IN ({ph})",
-        (rid, *types),
-    )
-    pos = _ledger_scalar(
-        conn,
-        "SUM(gross)",
-        f"ref_type='POS' AND ref_id IN (SELECT id FROM pos_tabs WHERE reservation_id=?) AND entry_type IN ({ph})",
-        (rid, *types),
-    )
-    svc = _ledger_scalar(
-        conn,
-        "SUM(gross)",
-        f"ref_type='RSVC' AND ref_id IN (SELECT id FROM reservation_services WHERE reservation_id=?) AND entry_type IN ({ph})",
-        (rid, *types),
-    )
-    disc = _ledger_scalar(
-        conn,
-        "SUM(gross)",
-        f"ref_type='DISC' AND ref_id IN (SELECT id FROM reservation_discounts WHERE reservation_id=?) AND entry_type IN ({ph})",
-        (rid, *types),
-    )
-    return round((accom or 0) + (pos or 0) + (svc or 0) + (disc or 0), 2)
+    """Net accommodation + POS + extra service + discount adjustment gross for a reservation."""
+    # Compatibility wrapper; balance + folio shared reads use _reservation_balance_query.
+    return round(float(_reservation_charge_components(conn, rid).get("total_charges") or 0), 2)
 
 
 def _reservation_charge_components(conn, rid):
@@ -1582,6 +1567,7 @@ def get_guest_portfolio(guest_id):
 def _current_tenant_id_safe() -> str:
     try:
         from app_core.tenant import get_current_tenant_id
+
         return get_current_tenant_id() or "local-default"
     except Exception:
         return "local-default"
@@ -2390,26 +2376,17 @@ def create_reservation(
             f"Accommodation Res #{rid} - {canon}",
         )
         if deposit_amount > 0:
-            # consistent deposit posting/allocation metadata (best-effort, within reservation transaction)
-            dep_alloc = _normalize_payment_allocation(
-                {"accommodation": round(float(deposit_amount), 2)}, deposit_amount, allow_empty=True
-            )
-            dep_shift_id = None
-            try:
-                s = get_open_cash_shift()
-                if s and str((s.get("status") if isinstance(s, dict) else "") or "open").lower() == "open":
-                    dep_shift_id = int(s.get("id")) if isinstance(s, dict) else int(s["id"])
-            except Exception:
-                dep_shift_id = None
-            conn.execute(
-                """INSERT INTO payments
-                (reservation_id, amount, method, payment_type, notes, idempotency_key, allocation_json, reference, shift_id)
-                VALUES (?, ?, 'Cash', 'Deposit', 'Deposit at booking', '', ?, '', ?)""",
-                (rid, deposit_amount, dep_alloc, dep_shift_id),
-            )
-            pid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-            _post(
-                cur, "PAY", pid, "PAYMENT", "", 0, 0, 0, 0, "Cash", f"Deposit Res #{rid}", gross_override=deposit_amount
+            # Atomic reservation + deposit + ledger share the canonical payment transaction.
+            _record_payment_tx(
+                conn,
+                rid,
+                deposit_amount,
+                "Cash",
+                notes="Deposit at booking",
+                payment_type="Deposit",
+                allocation_json={"accommodation": round(float(deposit_amount), 2)},
+                check_reservation=False,
+                ledger_description=f"Deposit Res #{rid}",
             )
     _audit("reservation_create", "reservation", rid, canon)
     return rid
@@ -2572,14 +2549,19 @@ def _terminate_reservation_with_policy(
         _reverse_reservation_services(cur, rid)
         _reverse_reservation_discounts(cur, rid)
         if refund > 0:
-            conn.execute(
-                """INSERT INTO payments
-                (reservation_id, amount, method, payment_type, notes)
-                VALUES (?, ?, 'Cash', 'Refund', ?)""",
-                (rid, -refund, f"{refund_note_prefix}: {policy}"),
+            _record_refund_tx(
+                conn,
+                rid,
+                refund,
+                "Cash",
+                notes=f"{refund_note_prefix}: {policy}",
+                allocation_json="{}",
+                shift_id=None,
+                check_paid=False,
+                ledger_description=f"Refund Res #{rid}",
+                ledger_ref_type="PAY",
+                normalize_allocation=False,
             )
-            pid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-            _post(cur, "PAY", pid, "REFUND", "", 0, 0, 0, 0, "Cash", f"Refund Res #{rid}", gross_override=-refund)
         conn.execute("UPDATE reservations SET status=? WHERE id=?", (target_status, rid))
         conn.execute(
             "UPDATE rooms SET housekeeping_status='Dirty' WHERE id=(SELECT room_id FROM reservations WHERE id=?)",
@@ -4219,7 +4201,7 @@ def _add_pos_item_tx(
         inv = conn.execute("SELECT * FROM inventory WHERE id=?", (inv_id,)).fetchone()
         if not inv or not inv["active"]:
             raise ValueError("Inventory item not found or inactive.")
-        allow_neg = get_setting("allow_negative_stock", "true") == "true"
+        allow_neg = get_setting("allow_negative_stock", "false") == "true"
         recipe = _recipe_components(conn, inv_id)
         # Determine batch tracking: explicit batch, tracked item, or existing active batches
         has_batches = bool(batch_id or lot_code)
@@ -4711,7 +4693,6 @@ def complete_walkin_sale(items, method, notes="", payment_type="Payment"):
     if not isinstance(method, str) or not method.strip():
         raise ValueError("Select a payment method.")
     with db.transaction() as conn:
-        cur = conn.cursor()
         pos_ids = []
         total_gross = 0.0
         for it in items:
@@ -4732,25 +4713,15 @@ def complete_walkin_sale(items, method, notes="", payment_type="Payment"):
         total_gross = _round_money(total_gross)
         if total_gross <= 0:
             raise ValueError("Sale total must be positive.")
-        conn.execute(
-            """INSERT INTO payments
-            (reservation_id, amount, method, payment_type, notes) VALUES (NULL, ?, ?, ?, ?)""",
-            (total_gross, method, payment_type or "Payment", notes or "Walk-in sale"),
-        )
-        pid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        _svc_attr("_post", _post)(
-            cur,
-            "WALKIN_PAY",
-            pid,
-            "PAYMENT",
-            "",
-            0,
-            0,
-            0,
-            0,
+        pid, _created = _record_payment_tx(
+            conn,
+            None,
+            total_gross,
             method,
-            f"{payment_type or 'Payment'} via {method} (walk-in)",
-            gross_override=total_gross,
+            notes=notes or "Walk-in sale",
+            payment_type=payment_type or "Payment",
+            auto_link_cash_shift=False,
+            check_reservation=False,
         )
         _audit("walkin_sale", "payment", pid, f"{total_gross} via {method} items={len(pos_ids)}")
 
@@ -4835,9 +4806,16 @@ def void_pos_item(pos_id, password):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def search_inventory(query="", category="", stock_filter=""):
+def search_inventory(query="", category="", stock_filter="", limit=None):
     # Enhanced to include SKU/barcode search and extra fields (keeps compat)
-    return get_inventory_items(query=query, category=category, stock_filter=stock_filter, include_inactive=False)
+    from app_core import services
+
+    rows = services.get_inventory_items(
+        query=query, category=category, stock_filter=stock_filter, include_inactive=False
+    )
+    if limit is not None:
+        rows = rows[: max(1, int(limit))]
+    return rows
 
 
 def get_inventory_categories():
@@ -4934,6 +4912,7 @@ def add_inventory_item(
     tenant_id = "local-default"
     try:
         from app_core.tenant import get_current_tenant_id
+
         tenant_id = get_current_tenant_id() or "local-default"
     except Exception:
         pass
@@ -5495,6 +5474,205 @@ def _normalize_payment_allocation(allocation_json, amount, *, allow_empty=True):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+def _insert_payment_ledger_tx(
+    conn,
+    reservation_id,
+    *,
+    payment_amount,
+    ledger_gross,
+    method,
+    payment_type="Payment",
+    notes="",
+    idempotency_key="",
+    allocation_json="{}",
+    reference="",
+    shift_id=None,
+    ledger_ref_type=None,
+    ledger_entry_type="PAYMENT",
+    ledger_description="",
+):
+    """Insert one payment row and its ledger posting inside an existing transaction."""
+    conn.execute(
+        """INSERT INTO payments
+        (reservation_id, amount, method, payment_type, notes, idempotency_key, allocation_json, reference, shift_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            reservation_id,
+            payment_amount,
+            method,
+            payment_type,
+            notes,
+            idempotency_key,
+            allocation_json,
+            reference,
+            shift_id,
+        ),
+    )
+    pid = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+    ref_type = ledger_ref_type or ("PAY" if reservation_id else "WALKIN_PAY")
+    _svc_attr("_post", _post)(
+        conn.cursor(),
+        ref_type,
+        pid,
+        ledger_entry_type,
+        "",
+        0,
+        0,
+        0,
+        0,
+        method,
+        ledger_description,
+        gross_override=ledger_gross,
+    )
+    return pid
+
+
+def _payment_idempotency_replay(conn, reservation_id, idempotency_key):
+    if not idempotency_key:
+        return None
+    existing = conn.execute(
+        "SELECT id FROM payments WHERE idempotency_key=? AND COALESCE(reservation_id,0)=COALESCE(?,0) AND voided_at IS NULL LIMIT 1",
+        (idempotency_key, reservation_id),
+    ).fetchone()
+    if existing:
+        return int(existing["id"])
+    return None
+
+
+def _payment_shift_id(method, shift_id, auto_link_cash_shift=True):
+    if shift_id in ("", 0):
+        shift_id = None
+    if shift_id is None and auto_link_cash_shift:
+        try:
+            if str(method or "").strip().lower() == "cash":
+                shift = get_open_cash_shift()
+                if shift:
+                    shift_id = int(shift["id"])
+        except Exception:
+            shift_id = None
+    return shift_id
+
+
+def _record_payment_tx(
+    conn,
+    reservation_id,
+    amount,
+    method,
+    notes="",
+    payment_type="Payment",
+    idempotency_key="",
+    reference="",
+    allocation_json="{}",
+    shift_id=None,
+    auto_link_cash_shift=True,
+    check_reservation=True,
+    ledger_description=None,
+):
+    """Insert payment + ledger inside an existing transaction.
+
+    Returns ``(payment_id, created)``.  ``created=False`` is durable payment
+    idempotency replay; callers must not post side effects or audit a second time.
+    """
+    amount = float(amount)
+    if amount <= 0:
+        raise ValueError("Payment amount must be positive.")
+    if reservation_id is not None and not isinstance(reservation_id, int):
+        raise ValueError("Invalid reservation ID.")
+    idempotency_key = (idempotency_key or "").strip()
+    reference = (reference or "").strip()
+    normalized_allocation = _normalize_payment_allocation(allocation_json, amount, allow_empty=True)
+    shift_id = _payment_shift_id(method, shift_id, auto_link_cash_shift)
+    replay_id = _payment_idempotency_replay(conn, reservation_id, idempotency_key)
+    if replay_id is not None:
+        return replay_id, False
+    if check_reservation and reservation_id is not None:
+        row = conn.execute("SELECT status FROM reservations WHERE id=?", (reservation_id,)).fetchone()
+        if not row:
+            raise ValueError("Reservation not found.")
+        if row["status"] in ("Cancelled", "No-Show", "Deleted", "Checked Out"):
+            raise ValueError(f"Cannot record payment on a '{row['status']}' reservation.")
+    pid = _insert_payment_ledger_tx(
+        conn,
+        reservation_id,
+        payment_amount=amount,
+        ledger_gross=amount,
+        method=method,
+        payment_type=payment_type,
+        notes=notes,
+        idempotency_key=idempotency_key,
+        allocation_json=normalized_allocation,
+        reference=reference,
+        shift_id=shift_id,
+        ledger_entry_type="PAYMENT",
+        ledger_description=ledger_description
+        or (f"{payment_type} via {method}" + (f" Res #{reservation_id}" if reservation_id else " (walk-in)")),
+    )
+    return pid, True
+
+
+def _record_refund_tx(
+    conn,
+    reservation_id,
+    amount,
+    method,
+    notes="",
+    idempotency_key="",
+    reference="",
+    allocation_json="{}",
+    shift_id=None,
+    check_paid=True,
+    ledger_description=None,
+    ledger_ref_type="PAY",
+    normalize_allocation=True,
+):
+    """Insert a negative refund + REFUND ledger posting inside an existing transaction.
+
+    Returns ``(payment_id, created)``; replayed idempotency keys return the
+    original active payment id and ``created=False``.
+    """
+    amount = float(amount)
+    if amount <= 0:
+        raise ValueError("Refund amount must be positive.")
+    idempotency_key = (idempotency_key or "").strip()
+    reference = (reference or "").strip()
+    if normalize_allocation:
+        normalized_allocation = _normalize_payment_allocation(allocation_json, amount, allow_empty=True)
+    else:
+        normalized_allocation = allocation_json or "{}"
+    if shift_id in ("", 0):
+        shift_id = None
+    replay_id = _payment_idempotency_replay(conn, reservation_id, idempotency_key)
+    if replay_id is not None:
+        return replay_id, False
+    if check_paid:
+        paid = (
+            conn.execute(
+                "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE reservation_id=? AND voided_at IS NULL",
+                (reservation_id,),
+            ).fetchone()[0]
+            or 0
+        )
+        if amount > paid:
+            raise ValueError(f"Refund exceeds paid amount ({paid:.2f}).")
+    pid = _insert_payment_ledger_tx(
+        conn,
+        reservation_id,
+        payment_amount=-amount,
+        ledger_gross=-amount,
+        method=method,
+        payment_type="Refund",
+        notes=notes,
+        idempotency_key=idempotency_key,
+        allocation_json=normalized_allocation,
+        reference=reference,
+        shift_id=shift_id,
+        ledger_ref_type=ledger_ref_type,
+        ledger_entry_type="REFUND",
+        ledger_description=ledger_description or f"Refund via {method} Res #{reservation_id}: {notes}",
+    )
+    return pid, True
+
+
 def record_payment(
     reservation_id,
     amount,
@@ -5506,73 +5684,70 @@ def record_payment(
     allocation_json="{}",
     shift_id=None,
 ):
-    if amount <= 0:
-        raise ValueError("Payment amount must be positive.")
-    if reservation_id is not None and not isinstance(reservation_id, int):
-        raise ValueError("Invalid reservation ID.")
-    idempotency_key = (idempotency_key or "").strip()
-    reference = (reference or "").strip()
-    allocation_json = _normalize_payment_allocation(allocation_json, amount, allow_empty=True)
-    # P4 groundwork: auto-link to open cash shift for cash payments when not specified
-    if shift_id in ("", 0):
-        shift_id = None
-    if shift_id is None:
-        try:
-            if str(method or "").strip().lower() == "cash":
-                s = get_open_cash_shift()
-                if s:
-                    shift_id = int(s["id"])
-        except Exception:
-            shift_id = None
     with db.transaction() as conn:
-        cur = conn.cursor()
-        if idempotency_key:
-            existing = conn.execute(
-                "SELECT id FROM payments WHERE idempotency_key=? AND COALESCE(reservation_id,0)=COALESCE(?,0) AND voided_at IS NULL LIMIT 1",
-                (idempotency_key, reservation_id),
-            ).fetchone()
-            if existing:
-                return existing["id"]
-        if reservation_id is not None:
-            r = conn.execute("SELECT status FROM reservations WHERE id=?", (reservation_id,)).fetchone()
-            if not r:
-                raise ValueError("Reservation not found.")
-            if r["status"] in ("Cancelled", "No-Show", "Deleted", "Checked Out"):
-                raise ValueError(f"Cannot record payment on a '{r['status']}' reservation.")
-        conn.execute(
-            """INSERT INTO payments
-            (reservation_id, amount, method, payment_type, notes, idempotency_key, allocation_json, reference, shift_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                reservation_id,
-                amount,
-                method,
-                payment_type,
-                notes,
-                idempotency_key,
-                allocation_json,
-                reference,
-                shift_id,
-            ),
-        )
-        pid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        ref_type = "PAY" if reservation_id else "WALKIN_PAY"
-        _post(
-            cur,
-            ref_type,
-            pid,
-            "PAYMENT",
-            "",
-            0,
-            0,
-            0,
-            0,
+        pid, created = _record_payment_tx(
+            conn,
+            reservation_id,
+            amount,
             method,
-            f"{payment_type} via {method}" + (f" Res #{reservation_id}" if reservation_id else " (walk-in)"),
-            gross_override=amount,
+            notes=notes,
+            payment_type=payment_type,
+            idempotency_key=idempotency_key,
+            reference=reference,
+            allocation_json=allocation_json,
+            shift_id=shift_id,
         )
-    _audit("payment_record", "payment", pid, f"{amount} via {method}" + (f" shift={shift_id}" if shift_id else ""))
+    if created:
+        _audit("payment_record", "payment", pid, f"{amount} via {method}")
     return pid
+
+
+def get_payment(payment_id):
+    """Return one committed payment/refund row by id, including voided rows, or ``None``.
+
+    Read-only helper for canonical read-back verification.  ``payments`` holds both
+    payments and refunds; callers inspect ``payment_type``, ``amount`` and
+    ``voided_at`` on the returned row.
+    """
+    if payment_id is None or payment_id == "":
+        return None
+    try:
+        pid = int(payment_id)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid payment ID.") from exc
+    row = db.connect().execute("SELECT * FROM payments WHERE id=?", (pid,)).fetchone()
+    return {k: row[k] for k in row.keys()} if row else None
+
+
+def get_payments_for_reservation(reservation_id):
+    """Return all committed payment/refund rows for one reservation, ordered by id.
+
+    Voided rows are included; verification can distinguish active committed state
+    with ``voided_at``.  Walk-in payments are not returned because they have no
+    reservation id.
+    """
+    if reservation_id is None or reservation_id == "":
+        return []
+    try:
+        rid = int(reservation_id)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid reservation ID.") from exc
+    rows = db.connect().execute("SELECT * FROM payments WHERE reservation_id=? ORDER BY id", (rid,)).fetchall()
+    return [{k: r[k] for k in r.keys()} for r in rows]
+
+
+def get_recent_payments(limit=50):
+    """Return recent committed payments/refunds, newest first, including voided rows."""
+    if limit is None or limit == "":
+        limit = 50
+    try:
+        n = int(limit)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("limit must be an integer.") from exc
+    if n <= 0:
+        return []
+    rows = db.connect().execute("SELECT * FROM payments ORDER BY id DESC LIMIT ?", (n,)).fetchall()
+    return [{k: r[k] for k in r.keys()} for r in rows]
 
 
 def _summarize_payment_allocations(reservation_id):
@@ -5668,60 +5843,47 @@ def record_refund(
     _require_super_password(password)
     if amount <= 0:
         raise ValueError("Refund amount must be positive.")
-    idempotency_key = (idempotency_key or "").strip()
-    reference = (reference or "").strip()
-    allocation_json = _normalize_payment_allocation(allocation_json, amount, allow_empty=True)
-    if shift_id in ("", 0):
-        shift_id = None
-    if shift_id is None:
-        try:
-            if str(method or "").strip().lower() == "cash":
-                s = get_open_cash_shift()
-                if s:
-                    shift_id = int(s["id"])
-        except Exception:
-            shift_id = None
+    shift_id = _payment_shift_id(method, shift_id, auto_link_cash_shift=True)
     with db.transaction() as conn:
-        cur = conn.cursor()
-        if idempotency_key:
-            existing = conn.execute(
-                "SELECT id FROM payments WHERE idempotency_key=? AND COALESCE(reservation_id,0)=COALESCE(?,0) AND voided_at IS NULL LIMIT 1",
-                (idempotency_key, reservation_id),
-            ).fetchone()
-            if existing:
-                return existing["id"]
-        paid = (
-            conn.execute(
-                "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE reservation_id=? AND voided_at IS NULL",
-                (reservation_id,),
-            ).fetchone()[0]
-            or 0
-        )
-        if amount > paid:
-            raise ValueError(f"Refund exceeds paid amount ({paid:.2f}).")
-        conn.execute(
-            """INSERT INTO payments
-            (reservation_id, amount, method, payment_type, notes, idempotency_key, allocation_json, reference, shift_id)
-            VALUES (?, ?, ?, 'Refund', ?, ?, ?, ?, ?)""",
-            (reservation_id, -amount, method, notes, idempotency_key, allocation_json, reference, shift_id),
-        )
-        pid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        _post(
-            cur,
-            "PAY",
-            pid,
-            "REFUND",
-            "",
-            0,
-            0,
-            0,
-            0,
+        pid, created = _record_refund_tx(
+            conn,
+            reservation_id,
+            amount,
             method,
-            f"Refund via {method} Res #{reservation_id}: {notes}",
-            gross_override=-amount,
+            notes=notes,
+            idempotency_key=idempotency_key,
+            reference=reference,
+            allocation_json=allocation_json,
+            shift_id=shift_id,
+            check_paid=True,
+            ledger_ref_type="PAY",
         )
-    _audit("refund", "payment", pid, f"{amount} via {method}" + (f" shift={shift_id}" if shift_id else ""))
+    if created:
+        _audit("refund", "payment", pid, f"{amount} via {method}" + (f" shift={shift_id}" if shift_id else ""))
     return pid
+
+
+def _void_payment_tx(conn, payment_id):
+    """Reverse and mark a payment/refund void inside an existing transaction.
+
+    Returns ``(payment_id, row, changed)``.  Replaying an already-voided
+    payment is a no-op and does not emit duplicate reversal postings.
+    """
+    pid = int(payment_id)
+    row = conn.execute("SELECT * FROM payments WHERE id=?", (pid,)).fetchone()
+    if not row:
+        raise ValueError("Payment not found.")
+    if row["voided_at"]:
+        return pid, row, False
+    cur = conn.cursor()
+    is_refund = (str(row["payment_type"] or "").strip().lower() == "refund") or (float(row["amount"] or 0) < 0)
+    if is_refund:
+        _reverse(cur, "PAY", pid, entry_type_filter=("REFUND",))
+    else:
+        ref_type = "WALKIN_PAY" if row["reservation_id"] is None else "PAY"
+        _reverse(cur, ref_type, pid, entry_type_filter=("PAYMENT",))
+    conn.execute("UPDATE payments SET voided_at=datetime('now','localtime') WHERE id=?", (pid,))
+    return pid, row, True
 
 
 def void_payment(payment_id, password=None):
@@ -5729,20 +5891,9 @@ def void_payment(payment_id, password=None):
     _require_super_password(password)
     pid = int(payment_id)
     with db.transaction() as conn:
-        row = conn.execute("SELECT * FROM payments WHERE id=?", (pid,)).fetchone()
-        if not row:
-            raise ValueError("Payment not found.")
-        if row["voided_at"]:
-            return pid
-        cur = conn.cursor()
-        is_refund = (str(row["payment_type"] or "").strip().lower() == "refund") or (float(row["amount"] or 0) < 0)
-        if is_refund:
-            ref_type = "PAY"
-            _reverse(cur, ref_type, pid, entry_type_filter=("REFUND",))
-        else:
-            ref_type = "WALKIN_PAY" if row["reservation_id"] is None else "PAY"
-            _reverse(cur, ref_type, pid, entry_type_filter=("PAYMENT",))
-        conn.execute("UPDATE payments SET voided_at=datetime('now','localtime') WHERE id=?", (pid,))
+        pid, row, changed = _void_payment_tx(conn, pid)
+    if not changed:
+        return pid
     _audit(
         "payment_void", "payment", pid, f"type={row['payment_type']} amount={row['amount']} res={row['reservation_id']}"
     )
@@ -5758,6 +5909,33 @@ def get_expense_categories():
     return db.connect().execute("SELECT id, category_name FROM expense_categories ORDER BY category_name").fetchall()
 
 
+def _record_operational_expense_tx(conn, cat_id, param, amount, tax_amount=0.0, notes="", method="Cash"):
+    """Insert an operational expense + EXPENSE ledger posting in an existing transaction."""
+    cur = conn.cursor()
+    conn.execute(
+        """INSERT INTO operational_expenses
+        (category_id, parameter_name, net_amount, vat_amount, method, notes)
+        VALUES (?, ?, ?, ?, ?, ?)""",
+        (cat_id, param, amount, tax_amount, method, notes),
+    )
+    eid = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+    _svc_attr("_post", _post)(
+        cur,
+        "EXP",
+        eid,
+        "EXPENSE",
+        "Operating",
+        amount,
+        0,
+        tax_amount,
+        0,
+        method,
+        f"Expense: {param} - {notes}",
+        gross_override=-(amount + tax_amount),
+    )
+    return eid
+
+
 def record_operational_expense(cat_id, param, amount, tax_amount=0.0, notes="", method="Cash"):
     if amount <= 0:
         raise ValueError("Amount must be positive.")
@@ -5766,45 +5944,28 @@ def record_operational_expense(cat_id, param, amount, tax_amount=0.0, notes="", 
     if not isinstance(cat_id, int):
         raise ValueError("Invalid category.")
     with db.transaction() as conn:
-        cur = conn.cursor()
-        conn.execute(
-            """INSERT INTO operational_expenses
-            (category_id, parameter_name, net_amount, vat_amount, method, notes)
-            VALUES (?, ?, ?, ?, ?, ?)""",
-            (cat_id, param, amount, tax_amount, method, notes),
-        )
-        eid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        _post(
-            cur,
-            "EXP",
-            eid,
-            "EXPENSE",
-            "Operating",
-            amount,
-            0,
-            tax_amount,
-            0,
-            method,
-            f"Expense: {param} - {notes}",
-            gross_override=-(amount + tax_amount),
-        )
+        eid = _record_operational_expense_tx(conn, cat_id, param, amount, tax_amount, notes, method)
     _audit("expense_add", "expense", eid, f"{param} {amount}")
+
+
+def _void_expense_tx(conn, expense_id):
+    """Reverse and mark an operational expense void inside an existing transaction."""
+    eid = int(expense_id)
+    row = conn.execute("SELECT * FROM operational_expenses WHERE id=? AND voided_at IS NULL", (eid,)).fetchone()
+    if not row:
+        raise ValueError("Expense not found or already voided.")
+    cur = conn.cursor()
+    _reverse(cur, "EXP", eid, entry_type_filter=("EXPENSE",))
+    conn.execute("UPDATE operational_expenses SET voided_at=datetime('now','localtime') WHERE id=?", (eid,))
+    return eid, row
 
 
 def void_expense(expense_id, password):
     _require_super_password(password)
-    row = (
-        db.connect()
-        .execute("SELECT * FROM operational_expenses WHERE id=? AND voided_at IS NULL", (expense_id,))
-        .fetchone()
-    )
-    if not row:
-        raise ValueError("Expense not found or already voided.")
+    eid = int(expense_id)
     with db.transaction() as conn:
-        cur = conn.cursor()
-        _reverse(cur, "EXP", expense_id, entry_type_filter=("EXPENSE",))
-        conn.execute("UPDATE operational_expenses SET voided_at=datetime('now','localtime') WHERE id=?", (expense_id,))
-    _audit("expense_void", "expense", expense_id, "")
+        eid, _row = _void_expense_tx(conn, eid)
+    _audit("expense_void", "expense", eid, "")
 
 
 def get_recent_expenses(limit=50):
@@ -6040,19 +6201,36 @@ def get_activity_stats(activity_id=None):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+def _reservation_balance_query(conn, rid):
+    """One shared query result for reservation charges and paid totals."""
+    components = _reservation_charge_components(conn, rid)
+    pay_row = conn.execute(
+        """SELECT COALESCE(SUM(amount), 0) AS total_paid,
+                  COALESCE(SUM(CASE WHEN payment_type='Deposit' THEN amount ELSE 0 END), 0) AS deposits,
+                  COALESCE(SUM(CASE WHEN payment_type='Refund' THEN amount ELSE 0 END), 0) AS refunds
+           FROM payments WHERE reservation_id=? AND voided_at IS NULL""",
+        (rid,),
+    ).fetchone()
+    paid = (pay_row["total_paid"] if pay_row else 0) or 0
+    deposits = (pay_row["deposits"] if pay_row else 0) or 0
+    refunds = (pay_row["refunds"] if pay_row else 0) or 0
+    total_charges = round(float(components.get("total_charges") or 0), 2)
+    return {
+        "components": components,
+        "total_charges": total_charges,
+        "total_paid": paid,
+        "deposits": deposits,
+        "refunds": refunds,
+    }
+
+
 def calculate_guest_balance(rid):
     conn = db.connect()
     r = conn.execute("SELECT status FROM reservations WHERE id=?", (rid,)).fetchone()
     if not r or r["status"] in ("Cancelled", "No-Show", "Deleted"):
         return 0.0
-    charges = _reservation_charge_net(conn, rid)
-    paid = (
-        conn.execute(
-            "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE reservation_id=? AND voided_at IS NULL", (rid,)
-        ).fetchone()[0]
-        or 0
-    )
-    return round(charges - paid, 2)
+    balance = _reservation_balance_query(conn, rid)
+    return round(balance["total_charges"] - balance["total_paid"], 2)
 
 
 def get_balance_breakdown(rid):
@@ -6079,18 +6257,10 @@ def get_balance_breakdown(rid):
             "discounts_tax": 0,
             "discounts_gross": 0,
         }
-    comp = _reservation_charge_components(conn, rid)
-    pay_row = conn.execute(
-        """SELECT COALESCE(SUM(amount), 0) AS total_paid,
-                  COALESCE(SUM(CASE WHEN payment_type='Deposit' THEN amount ELSE 0 END), 0) AS deposits,
-                  COALESCE(SUM(CASE WHEN payment_type='Refund' THEN amount ELSE 0 END), 0) AS refunds
-           FROM payments WHERE reservation_id=? AND voided_at IS NULL""",
-        (rid,),
-    ).fetchone()
-    paid = (pay_row["total_paid"] if pay_row else 0) or 0
-    deposits = (pay_row["deposits"] if pay_row else 0) or 0
-    refunds = (pay_row["refunds"] if pay_row else 0) or 0
-    total_charges = comp["total_charges"]
+    balance = _reservation_balance_query(conn, rid)
+    comp = balance["components"]
+    paid = balance["total_paid"]
+    total_charges = balance["total_charges"]
     alloc_summary = {}
     try:
         alloc_summary = _summarize_payment_allocations(rid)
@@ -6104,8 +6274,8 @@ def get_balance_breakdown(rid):
     return {
         "total_charges": round(total_charges, 2),
         "total_paid": round(paid, 2),
-        "deposits": round(deposits, 2),
-        "refunds": round(refunds, 2),
+        "deposits": round(balance["deposits"], 2),
+        "refunds": round(balance["refunds"], 2),
         "net_paid": round(paid, 2),
         "balance_due": round(total_charges - paid, 2),
         "accommodation_net": comp["accommodation_net"],
@@ -7392,6 +7562,7 @@ def backup_now():
     dst.close()
     try:
         from app_core import storage as _storage
+
         _storage.mirror_local_file_to_storage(dst_path)
     except Exception:
         pass
@@ -8059,6 +8230,7 @@ def export_analytics_preset(preset, start, end, formats=None):
     # Best-effort mirror to configured storage backend (e.g. R2 in cloud mode)
     try:
         from app_core import storage as _storage
+
         for _k, _v in (outputs or {}).items():
             if isinstance(_v, list):
                 for _p in _v:
@@ -8461,6 +8633,7 @@ def export_seed_config():
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     try:
         from app_core import storage as _storage
+
         _storage.mirror_local_file_to_storage(path)
     except Exception:
         pass
@@ -8989,6 +9162,7 @@ def add_room(room_number, room_type, base_price, housekeeping_status="Clean"):
     tenant_id = "local-default"
     try:
         from app_core.tenant import get_current_tenant_id
+
         tenant_id = get_current_tenant_id() or "local-default"
     except Exception:
         pass
@@ -9460,6 +9634,7 @@ def create_user(username, display_name="", role="staff", password="", active=Tru
     tenant_id = "local-default"
     try:
         from app_core.tenant import get_current_tenant_id
+
         tenant_id = get_current_tenant_id() or "local-default"
     except Exception:
         pass

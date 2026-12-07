@@ -6,7 +6,17 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app_core import services
-from app_core.support import DEFAULT_REPO, collect_support_diagnostics, record_support_report, upload_support_report, list_support_reports, delete_support_report, clear_support_reports, cleanup_support_reports
+from app_core.commands import read_service
+from app_core.support import (
+    DEFAULT_REPO,
+    collect_support_diagnostics,
+    record_support_report,
+    upload_support_report,
+    list_support_reports,
+    delete_support_report,
+    clear_support_reports,
+    cleanup_support_reports,
+)
 from ui.web import deps
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect
@@ -53,9 +63,12 @@ def support_report(request: Request):
     diagnostics = collect_support_diagnostics(context=context, include_update_check=False)
     # Safe JSON for embedding in <script type="application/json">
     diagnostics_json = json.dumps(diagnostics, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    data_contribution_enabled = (str(services.get_setting("app_data_contribution_enabled", "false")).lower() == "true" or str(services.get_setting("assistant_training_share_enabled", "false")).lower() == "true")
+    data_contribution_enabled = (
+        str(read_service("get_setting", "app_data_contribution_enabled", "false")).lower() == "true"
+        or str(read_service("get_setting", "assistant_training_share_enabled", "false")).lower() == "true"
+    )
     try:
-        retention_days = int(services.get_setting("support_report_retention_days", "90") or "90")
+        retention_days = int(read_service("get_setting", "support_report_retention_days", "90") or "90")
     except Exception:
         retention_days = 90
     try:
@@ -105,11 +118,16 @@ async def support_report_send(request: Request):
             action="support_report",
         )
     except HTTPException as e:
-        return JSONResponse({"ok": False, "error": str(getattr(e, "detail", "Bot verification failed."))}, status_code=e.status_code)
+        return JSONResponse(
+            {"ok": False, "error": str(getattr(e, "detail", "Bot verification failed."))}, status_code=e.status_code
+        )
     report = body.get("report") if isinstance(body.get("report"), dict) else body
     share = bool(body.get("share") or body.get("contribute") or body.get("upload"))
     # global opt-in allows sending; per-request share is explicit consent for this report
-    global_opt_in = (str(services.get_setting("app_data_contribution_enabled", "false")).lower() == "true" or str(services.get_setting("assistant_training_share_enabled", "false")).lower() == "true")
+    global_opt_in = (
+        str(read_service("get_setting", "app_data_contribution_enabled", "false")).lower() == "true"
+        or str(read_service("get_setting", "assistant_training_share_enabled", "false")).lower() == "true"
+    )
     if share and not global_opt_in:
         # allow explicit per-report share even if global setting off? safer to require explicit intent in request;
         # but honor "checked the data contribution..." - we require share flag from user action.
@@ -127,6 +145,7 @@ async def support_report_send(request: Request):
     if share:
         try:
             from app_core import entitlements as _entitlements
+
             _ent = _entitlements.check_limit("uploads", requested=1)
             if not _ent.get("allowed", True):
                 result["ok"] = bool(result["recorded"])
@@ -135,7 +154,7 @@ async def support_report_send(request: Request):
                 return JSONResponse(result, status_code=403)
         except Exception:
             pass
-        upload_url = str(services.get_setting("support_report_upload_url", "") or "").strip() or None
+        upload_url = str(read_service("get_setting", "support_report_upload_url", "") or "").strip() or None
         up = upload_support_report(report, upload_url=upload_url)
         result["uploaded"] = bool(up.get("ok"))
         result["upload"] = up
@@ -148,7 +167,12 @@ async def support_report_delete(request: Request):
     form = await deps.get_form(request)
     name = str(form.get("name") or "")
     ok = delete_support_report(name)
-    return flash_redirect(request, "/support/report", "Support report deleted." if ok else "Report not found.", "success" if ok else "error")
+    return flash_redirect(
+        request,
+        "/support/report",
+        "Support report deleted." if ok else "Report not found.",
+        "success" if ok else "error",
+    )
 
 
 @router.post("/support/report/clear")

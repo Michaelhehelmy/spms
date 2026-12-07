@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import inspect
 from types import SimpleNamespace
 
 import pytest
@@ -321,12 +322,16 @@ def test_tools_more_branches(monkeypatch):
         fn = reg.get(name) if isinstance(reg, dict) else None
         if callable(fn):
             try:
-                out = fn()
-            except TypeError:
-                try:
-                    out = fn({})
-                except Exception:
-                    out = None
+                params = list(inspect.signature(fn).parameters.values())
+                positional = [
+                    param
+                    for param in params
+                    if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                ]
+                first_required = bool(positional and positional[0].default is inspect.Parameter.empty)
+                out = fn({}) if first_required else fn()
+            except Exception:
+                out = None
             assert out is None or isinstance(out, dict)
     # direct helper branches
     if hasattr(tools, "_safe_float"):

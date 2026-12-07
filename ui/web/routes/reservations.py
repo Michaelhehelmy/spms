@@ -5,6 +5,7 @@ from pathlib import Path
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Form, Request
 from app_core import barcodes, services
+from app_core.commands import read_service
 from app_core.db import connect
 from ui.web import deps
 from ui.web.rendering import render
@@ -19,7 +20,7 @@ def _enrich_pos_rows(rows):
     out = []
     warn = 7
     try:
-        warn = int(services.get_setting("expiry_warn_days", "7") or 7)
+        warn = int(read_service("get_setting", "expiry_warn_days", "7") or 7)
     except Exception:
         logger.debug("web.reservations: failed to read expiry_warn_days, using default", exc_info=True)
     batch_ids = {r["batch_id"] for r in rows if r["batch_id"]}
@@ -56,33 +57,33 @@ def _enrich_pos_rows(rows):
 
 
 def _rooms():
-    return connect().execute("SELECT id, room_number, room_type, base_price FROM rooms ORDER BY room_number").fetchall()
+    from app_core.commands import read_service
+
+    return read_service("get_all_rooms")
 
 
 def _plans():
-    return connect().execute("SELECT id, name, price_modifier FROM rate_plans ORDER BY name").fetchall()
+    from app_core.commands import ActionContext, execute_action
+
+    return (
+        execute_action("list_rate_plans", {"include_usage": False}, ActionContext(source="web"))
+        .unwrap()
+        .get("rate_plans", [])
+    )
 
 
 @router.get("/reservations")
 def list_res(request: Request, q: str = "", source: str = "", segment: str = "", tab: str = "list"):
-    ql = f"%{q}%" if q else "%"
-    sl = f"%{source}%" if source else "%"
-    ml = f"%{segment}%" if segment else "%"
+    from app_core.commands import ActionContext, execute_action
+
     rows = (
-        connect()
-        .execute(
-            """
-        SELECT r.*, rm.room_number, rp.name as rate_plan_name
-        FROM reservations r LEFT JOIN rooms rm ON r.room_id=rm.id
-        LEFT JOIN rate_plans rp ON r.rate_plan_id=rp.id
-        WHERE r.status NOT IN ('Deleted')
-          AND (? = '' OR r.guest_name LIKE ? OR CAST(r.id AS TEXT) LIKE ? OR rm.room_number LIKE ? OR COALESCE(r.source,'') LIKE ? OR COALESCE(r.source_detail,'') LIKE ? OR COALESCE(r.market_segment,'') LIKE ?)
-          AND (? = '' OR COALESCE(r.source,'') LIKE ?)
-          AND (? = '' OR COALESCE(r.market_segment,'') LIKE ?)
-        ORDER BY r.id DESC LIMIT 200""",
-            (q, ql, ql, ql, ql, ql, ql, source, sl, segment, ml),
+        execute_action(
+            "search_reservations",
+            {"query": q, "source": source, "market_segment": segment, "limit": 200, "order": "id_desc"},
+            ActionContext(source="web"),
         )
-        .fetchall()
+        .unwrap()
+        .get("reservations", [])
     )
     now = datetime.now()
     allowed = {"list", "create"}
@@ -209,19 +210,26 @@ async def quote(request: Request):
 async def create(request: Request):
     form = await deps.get_form(request)
     try:
-        rid = services.create_reservation(
-            form.get("guest_name", ""),
-            form.get("source", "Direct"),
-            int(form.get("room_id")),
-            int(form["rate_plan_id"]) if form.get("rate_plan_id") else None,
-            float(form.get("rate") or 0),
-            form.get("check_in", ""),
-            form.get("check_out", ""),
-            float(form.get("deposit") or 0),
-            source_detail=form.get("source_detail", ""),
-            market_segment=form.get("market_segment", ""),
-            booking_notes=form.get("booking_notes", ""),
+        from app_core.commands import ActionContext, execute_action
+
+        outcome = execute_action(
+            "create_reservation",
+            {
+                "guest_name": form.get("guest_name", ""),
+                "source": form.get("source", "Direct"),
+                "room_id": form.get("room_id"),
+                "rate_plan_id": form.get("rate_plan_id"),
+                "rate": form.get("rate"),
+                "check_in": form.get("check_in", ""),
+                "check_out": form.get("check_out", ""),
+                "deposit": form.get("deposit") or 0,
+                "source_detail": form.get("source_detail", ""),
+                "market_segment": form.get("market_segment", ""),
+                "booking_notes": form.get("booking_notes", ""),
+            },
+            ActionContext(source="web", unlocked=deps.is_unlocked(request), confirmed=True, actor_role="manager"),
         )
+        rid = outcome.unwrap()
         return flash_redirect(request, "/reservations?tab=list", f"Reservation #{rid} created", "success")
     except Exception as e:
         return flash_redirect(request, "/reservations?tab=create", str(e), "error")
@@ -231,7 +239,7 @@ async def create(request: Request):
 @router.get("/reservations/groups")
 def groups(request: Request):
     try:
-        groups = services.list_reservation_groups(status="")
+        groups = read_service("list_reservation_groups", status="")
     except Exception:
         groups = []
     recent = (
@@ -319,7 +327,7 @@ async def group_record_payment(gid: int, request: Request):
         notes = form.get("notes", "")
         reference = (form.get("reference") or "").strip()
         # ensure member belongs to group (coordinated action safety)
-        g = services.get_reservation_group(gid)
+        g = read_service("get_reservation_group", gid)
         if not g:
             raise ValueError("Reservation group not found.")
         member_ids = {
@@ -327,16 +335,23 @@ async def group_record_payment(gid: int, request: Request):
         }
         if rid not in member_ids:
             raise ValueError("Selected reservation is not a member of this group.")
-        pid = services.record_payment(
-            rid,
-            amount,
-            method,
-            notes,
-            payment_type=payment_type,
-            idempotency_key=(form.get("idempotency_key") or "").strip(),
-            reference=reference,
-            allocation_json=(form.get("allocation_json") or "{}"),
+        from app_core.commands import ActionContext, execute_action
+
+        outcome = execute_action(
+            "record_payment",
+            {
+                "reservation_id": rid,
+                "amount": amount,
+                "method": method,
+                "notes": notes,
+                "payment_type": payment_type,
+                "idempotency_key": (form.get("idempotency_key") or "").strip(),
+                "reference": reference,
+                "allocation_json": (form.get("allocation_json") or "{}"),
+            },
+            ActionContext(source="web", unlocked=deps.is_unlocked(request), confirmed=True, actor_role="manager"),
         )
+        pid = outcome.unwrap()
         deps.add_flash(request, f"Payment recorded for reservation #{rid} (payment #{pid}).", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -348,11 +363,11 @@ async def group_record_payment(gid: int, request: Request):
 @router.get("/reservations/groups/{gid}/folio")
 def group_folio(gid: int, request: Request):
     try:
-        g = services.get_reservation_group(gid)
+        g = read_service("get_reservation_group", gid)
         if not g:
             deps.add_flash(request, "Group not found", "error")
             return deps.redirect("/reservations/groups")
-        text = services.report_reservation_group_folio(gid)
+        text = read_service("report_reservation_group_folio", gid)
         return render(
             request,
             "reports/view.html",
@@ -370,11 +385,11 @@ def group_folio(gid: int, request: Request):
 
 @router.get("/reservations/{rid}")
 def detail(rid: int, request: Request):
-    res = services.get_reservation(rid)
+    res = read_service("get_reservation", rid)
     if not res:
         deps.add_flash(request, "Not found", "error")
         return deps.redirect("/reservations?tab=list")
-    folio = services.get_balance_breakdown(rid) or {}
+    folio = read_service("get_balance_breakdown", rid) or {}
     pos = (
         connect()
         .execute(
@@ -390,45 +405,45 @@ def detail(rid: int, request: Request):
     pos = _enrich_pos_rows(pos)
     pays = connect().execute("SELECT * FROM payments WHERE reservation_id=? ORDER BY id DESC", (rid,)).fetchall()
     try:
-        activities = services.list_activities(active_only=True)
+        activities = read_service("list_activities", active_only=True)
     except Exception:
         logger.exception("web.reservations: failed to load active activities")
         activities = []
     try:
-        inventory = services.get_inventory_items("")
+        inventory = read_service("get_inventory_items", "")
     except Exception:
         logger.exception("web.reservations: failed to load inventory items")
         inventory = []
     try:
-        active_batches = services.list_inventory_batches(include_depleted=False)
+        active_batches = read_service("list_inventory_batches", include_depleted=False)
     except Exception:
         logger.exception("web.reservations: failed to load active batches")
         active_batches = []
     try:
-        reservation_services = services.list_reservation_services(rid)
+        reservation_services = read_service("list_reservation_services", rid)
     except Exception:
         logger.exception("web.reservations: failed to load reservation services")
         reservation_services = []
     try:
-        service_catalog = services.list_service_catalog(active_only=True)
+        service_catalog = read_service("list_service_catalog", active_only=True)
     except Exception:
         logger.exception("web.reservations: failed to load service catalog")
         service_catalog = []
     try:
-        reservation_discounts = services.list_reservation_discounts(rid)
+        reservation_discounts = read_service("list_reservation_discounts", rid)
     except Exception:
         logger.exception("web.reservations: failed to load reservation discounts")
         reservation_discounts = []
     try:
-        packages = services.list_packages(active_only=True)
+        packages = read_service("list_packages", active_only=True)
     except Exception:
         packages = []
     try:
-        reservation_packages = services.list_reservation_packages(rid)
+        reservation_packages = read_service("list_reservation_packages", rid)
     except Exception:
         reservation_packages = []
     try:
-        reservation_group = services.get_reservation_group_membership(rid)
+        reservation_group = read_service("get_reservation_group_membership", rid)
     except Exception:
         reservation_group = None
     modify_quote = None
@@ -576,7 +591,7 @@ async def quote_modify(rid: int, request: Request):
         rate = float(rate_in) if rate_in not in (None, "") else None
         # use existing reservation rate_plan if available
         try:
-            res = services.get_reservation(rid)
+            res = read_service("get_reservation", rid)
         except Exception:
             res = None
         rate_plan_id = None
@@ -659,16 +674,23 @@ async def modify(rid: int, request: Request):
 async def pay(rid: int, request: Request):
     form = await deps.get_form(request)
     try:
-        services.record_payment(
-            rid,
-            float(form.get("amount") or 0),
-            form.get("method", "Cash"),
-            form.get("notes", ""),
-            form.get("payment_type", "Payment"),
-            idempotency_key=(form.get("idempotency_key") or "").strip(),
-            reference=(form.get("reference") or "").strip(),
-            allocation_json=(form.get("allocation_json") or "{}"),
+        from app_core.commands import ActionContext, execute_action
+
+        outcome = execute_action(
+            "record_payment",
+            {
+                "reservation_id": rid,
+                "amount": form.get("amount"),
+                "method": form.get("method", "Cash"),
+                "notes": form.get("notes", ""),
+                "payment_type": form.get("payment_type", "Payment"),
+                "idempotency_key": (form.get("idempotency_key") or "").strip(),
+                "reference": (form.get("reference") or "").strip(),
+                "allocation_json": (form.get("allocation_json") or "{}"),
+            },
+            ActionContext(source="web", unlocked=deps.is_unlocked(request), confirmed=True, actor_role="manager"),
         )
+        outcome.unwrap()
         deps.add_flash(request, "Payment recorded", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -742,7 +764,20 @@ async def book_activity(rid: int, request: Request):
         qty = int(form.get("qty") or 1)
         scheduled_at = (form.get("scheduled_at") or "").strip() or None
         notes = (form.get("notes") or "").strip()
-        res = services.book_activity(rid, act_id, qty, scheduled_at=scheduled_at, notes=notes)
+        from app_core.commands import ActionContext, execute_action
+
+        outcome = execute_action(
+            "book_activity",
+            {
+                "reservation_id": rid,
+                "activity_id": act_id,
+                "quantity": qty,
+                "scheduled_at": scheduled_at,
+                "notes": notes,
+            },
+            ActionContext(source="web", unlocked=deps.is_unlocked(request), confirmed=True, actor_role="manager"),
+        )
+        res = outcome.unwrap()
         deps.add_flash(
             request,
             f"Activity/trip booked (POS #{res.get('pos_id')}) — added to reservation folio & invoice",

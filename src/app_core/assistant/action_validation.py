@@ -11,8 +11,20 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Mapping
 
-from .common import _parse_iso, _safe_int
-from .. import services
+from .common import _parse_iso
+from .. import services  # noqa: F401  # transports/tests patch the shared services facade here
+
+
+def _read(service: str, *args, **kwargs):
+    """Route assistant validation reads through the canonical execute_action."""
+    from ..commands import ActionContext, execute_action
+
+    return execute_action(
+        "service_read",
+        {"service": service, "args": list(args), "kwargs": kwargs},
+        ActionContext(source="assistant"),
+    ).unwrap()
+
 
 logger = logging.getLogger(__name__)
 
@@ -21,17 +33,20 @@ ALLOWED_RES_STATUSES_FOR_POSTING = {"Reserved", "Checked In"}
 ALLOWED_PAYMENT_METHODS = {"Cash", "Visa", "Bank", "Other"}
 
 # (proposal_action_type) -> (preview_type, execute_type)
-ACTION_MAP = {
-    "preview_add_pos_item": ("preview_add_pos_item", None),
-    "propose_add_pos_item": ("preview_add_pos_item", "execute_add_pos_item"),
-    "propose_complete_walkin_sale": ("preview_complete_walkin_sale", "execute_complete_walkin_sale"),
-    "propose_record_payment": ("preview_record_payment", "execute_record_payment"),
-    "propose_book_activity": ("preview_book_activity", "execute_book_activity"),
-    "propose_create_reservation": ("preview_create_reservation", "execute_create_reservation"),
-}
+# ACTION_MAP is a generated view over canonical write specs.
+from .. import action_registry as _action_registry
+
+ACTION_MAP = _action_registry.action_map()
 
 PROPOSAL_ACTION_TYPES = set(ACTION_MAP.keys())
 EXECUTE_ACTION_TYPES = {v[1] for v in ACTION_MAP.values() if v[1]}
+
+# Generated canonical schemas for read-only preview + execution workflows.
+# Consumers read these generated views instead of maintaining parallel schemas.
+GENERATED_SCHEMAS = _action_registry.assistant_schemas()
+PREVIEW_SCHEMAS = _action_registry.preview_schemas()
+PROPOSAL_SCHEMAS = _action_registry.proposal_schemas()
+EXECUTION_SCHEMAS = _action_registry.execution_schemas()
 
 
 def _ok_base(preview_type: str, args: dict | None = None) -> dict[str, Any]:
@@ -81,7 +96,18 @@ def _float_or_none(v: Any) -> float | None:
 
 
 def _int_or_none(v: Any) -> int | None:
-    return _safe_int(v)
+    """Strict integer conversion; invalid input is never silently truncated."""
+    if v is None or v == "" or isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        return int(v) if v.is_integer() else None
+    if isinstance(v, str):
+        s = v.strip()
+        digits = s[1:] if s.startswith(("+", "-")) and len(s) > 1 else s
+        return int(s) if digits.isdigit() else None
+    return None
 
 
 def _bool(v: Any) -> bool:
@@ -105,6 +131,15 @@ def _get(args: Mapping[str, Any] | None, *keys: str, default: Any = None) -> Any
         if k in args and args[k] is not None:
             return args[k]
     return default
+
+
+def _keys(action_type: str, name: str, *extra: str) -> tuple[str, ...]:
+    """Canonical source key list for an input (name + aliases), from the registry."""
+    keys = list(_action_registry.source_keys(action_type, name))
+    for k in extra:
+        if k not in keys:
+            keys.append(k)
+    return tuple(keys)
 
 
 def _now_utc() -> datetime:
@@ -156,7 +191,7 @@ def resolve_reservation(args: Mapping[str, Any] | None, *, for_posting: bool = F
         return out
     _check(out, "reservation_id_present", True, str(rid))
     try:
-        row = services.get_reservation(rid)
+        row = _read("get_reservation", rid)
     except Exception as e:
         logger.debug("resolve_reservation failed rid=%s", rid, exc_info=True)
         _add_error(out, f"Unable to load reservation #{rid}: {e}")
@@ -187,7 +222,7 @@ def resolve_guest(args: Mapping[str, Any] | None) -> dict[str, Any]:
     name = _norm_str(_get(args, "guest_name", "name", "query"))
     if gid and gid > 0:
         try:
-            guest = _row_to_dict(services.get_guest_by_id(gid))
+            guest = _row_to_dict(_read("get_guest_by_id", gid))
         except Exception as e:
             logger.debug("resolve_guest get_by_id failed gid=%s", gid, exc_info=True)
             _add_error(out, f"Unable to load guest #{gid}: {e}")
@@ -209,7 +244,7 @@ def resolve_guest(args: Mapping[str, Any] | None) -> dict[str, Any]:
         return out
 
     try:
-        guests = services.assistant_find_guests(name, limit=8) or []
+        guests = _read("assistant_find_guests", name, limit=8) or []
     except Exception as e:
         logger.debug("resolve_guest search failed name=%r", name, exc_info=True)
         _add_warning(out, f"Guest lookup failed for '{name}': {e}")
@@ -258,13 +293,13 @@ def resolve_inventory_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
 
     try:
         if item_id:
-            row = services.get_inventory_item(item_id)
+            row = _read("get_inventory_item", item_id)
             item = _row_to_dict(row)
             _check(out, "item_lookup_by_id", bool(item), str(item_id))
             if not item:
                 _add_error(out, f"Inventory item #{item_id} not found")
         elif code:
-            resolved = services.resolve_barcode(code) or {}
+            resolved = _read("resolve_barcode", code) or {}
             if resolved.get("type") == "item" and resolved.get("item"):
                 item = _row_to_dict(resolved.get("item"))
             elif resolved.get("type") == "batch" and resolved.get("item"):
@@ -278,10 +313,10 @@ def resolve_inventory_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
         elif name:
             candidates = []
             try:
-                candidates = services.search_inventory(query=name) or []
+                candidates = _read("search_inventory", query=name) or []
             except Exception:
                 try:
-                    candidates = services.get_inventory_items(query=name) or []
+                    candidates = _read("get_inventory_items", query=name) or []
                 except Exception:
                     candidates = []
             normed = [_row_to_dict(c) for c in candidates if c]
@@ -328,7 +363,7 @@ def resolve_batch_or_lot(item: Mapping[str, Any] | None, args: Mapping[str, Any]
     batch = None
     try:
         if batch_id:
-            b = _row_to_dict(services.get_inventory_batch(batch_id))
+            b = _row_to_dict(_read("get_inventory_batch", batch_id))
             if not b:
                 _add_error(out, f"Batch #{batch_id} not found")
                 _check(out, "batch_exists", False)
@@ -336,7 +371,7 @@ def resolve_batch_or_lot(item: Mapping[str, Any] | None, args: Mapping[str, Any]
             batch = b
             _check(out, "batch_exists", True, str(batch_id))
         elif lot_code:
-            resolved = services.resolve_barcode(lot_code) or {}
+            resolved = _read("resolve_barcode", lot_code) or {}
             b = _row_to_dict(resolved.get("batch")) if resolved.get("type") == "batch" else None
             if b:
                 batch = b
@@ -387,7 +422,7 @@ def resolve_room(args: Mapping[str, Any] | None) -> dict[str, Any]:
     room_query = _norm_str(_get(args, "room", "room_number", "room_query"))
     try:
         if room_id:
-            room = _row_to_dict(services.get_room(room_id))
+            room = _row_to_dict(_read("get_room", room_id))
             if not room:
                 _add_error(out, f"Room #{room_id} not found")
                 _check(out, "room_exists", False)
@@ -396,7 +431,7 @@ def resolve_room(args: Mapping[str, Any] | None) -> dict[str, Any]:
                 _check(out, "room_exists", True, str(room_id))
             return out
         if room_query:
-            rooms = [_row_to_dict(r) for r in (services.get_all_rooms() or []) if r]
+            rooms = [_row_to_dict(r) for r in (_read("get_all_rooms") or []) if r]
             matches = [r for r in rooms if _norm_str(r.get("room_number")).lower() == room_query.lower()]
             if not matches:
                 matches = [r for r in rooms if room_query.lower() in _norm_str(r.get("room_number")).lower()]
@@ -423,7 +458,7 @@ def resolve_rate_plan(args: Mapping[str, Any] | None) -> dict[str, Any]:
     out = {"ok": True, "errors": [], "warnings": [], "checks": [], "resolved": {}, "preview": {}}
     rate_plan_id = _int_or_none(_get(args, "rate_plan_id", "plan_id"))
     try:
-        plans = [_row_to_dict(p) for p in (services.get_all_rate_plans() or []) if p]
+        plans = [_row_to_dict(p) for p in (_read("get_all_rate_plans") or []) if p]
         out["resolved"]["rate_plans_count"] = len(plans)
         if rate_plan_id is None:
             _check(out, "rate_plan_optional", True, "none provided")
@@ -449,7 +484,7 @@ def resolve_activity(args: Mapping[str, Any] | None) -> dict[str, Any]:
         _check(out, "activity_id_present", False)
         return out
     try:
-        act = _row_to_dict(services.get_activity(aid))
+        act = _row_to_dict(_read("get_activity", aid))
         if not act:
             _add_error(out, f"Activity #{aid} not found")
             _check(out, "activity_exists", False)
@@ -489,12 +524,12 @@ def check_availability(args: Mapping[str, Any] | None, room_id: int | None = Non
     out["preview"] = {"nights": nights}
     _check(out, "dates_order", True, f"{nights} night(s)")
     try:
-        available = bool(services.check_room_availability(rid, ci, co, exclude_res_id=exclude_res_id))
+        available = bool(_read("check_room_availability", rid, ci, co, exclude_res_id=exclude_res_id))
         _check(out, "room_available", available)
         if not available:
             _add_error(out, f"Room #{rid} is not available for {ci} to {co}")
         try:
-            avail_rooms = services.get_rooms_available_between(ci, co) or []
+            avail_rooms = _read("get_rooms_available_between", ci, co) or []
             avail_ids = {
                 _int_or_none((r["id"] if hasattr(r, "keys") else r.get("id")))
                 for r in [_row_to_dict(x) for x in avail_rooms]
@@ -549,10 +584,11 @@ def _money_round(v: float | None) -> float | None:
 def preview_add_pos_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
     args = dict(args or {})
     out = _ok_base("preview_add_pos_item", args)
-    rid = _int_or_none(_get(args, "reservation_id", "rid", "res_id"))
-    qty = _float_or_none(_get(args, "qty", "quantity"))
-    price_arg = _float_or_none(_get(args, "price", "unit_price", "selling_price"))
-    desc = _norm_str(_get(args, "desc", "item_description", "description", "item_name", "name"))
+    _at = "preview_add_pos_item"
+    rid = _int_or_none(_get(args, *_keys(_at, "reservation_id")))
+    qty = _float_or_none(_get(args, *_keys(_at, "qty")))
+    price_arg = _float_or_none(_get(args, *_keys(_at, "price")))
+    desc = _norm_str(_get(args, *_keys(_at, "desc")))
 
     res = resolve_reservation({"reservation_id": rid}, for_posting=True)
     _merge_child(out, res)
@@ -562,16 +598,16 @@ def preview_add_pos_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
     batch_res = resolve_batch_or_lot(item or {}, args)
     _merge_child(out, batch_res)
 
-    if qty is None or qty <= 0:
-        _add_error(out, "qty must be a positive number")
+    if qty is None or qty <= 0 or not float(qty).is_integer():
+        _add_error(out, "qty must be a positive integer")
         _check(out, "qty_positive", False)
     else:
-        _check(out, "qty_positive", True, str(qty))
+        _check(out, "qty_positive", True, str(int(qty)))
 
     allow_negative = False
     stock_qty = None
     try:
-        allow_negative = str(services.get_setting("allow_negative_stock", "false")).lower() == "true"
+        allow_negative = str(_read("get_setting", "allow_negative_stock", "false")).lower() == "true"
     except Exception:
         logger.debug("preview_add_pos_item: failed to read allow_negative_stock", exc_info=True)
     if isinstance(item, dict):
@@ -598,6 +634,11 @@ def preview_add_pos_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
         else:
             _check(out, "stock_sufficient", True, f"available={stock_qty}")
 
+    if price_arg is not None and price_arg < 0:
+        _add_error(out, "price cannot be negative")
+        _check(out, "price_nonnegative", False)
+    else:
+        _check(out, "price_nonnegative", True)
     subtotal = None
     if qty is not None and price_arg is not None:
         try:
@@ -608,7 +649,7 @@ def preview_add_pos_item(args: Mapping[str, Any] | None) -> dict[str, Any]:
     tax_preview = None
     if subtotal is not None:
         try:
-            t = services.calculate_tax(subtotal, 0)
+            t = _read("calculate_tax", subtotal, 0)
             if isinstance(t, dict):
                 tax_preview = {
                     "net": _money_round(_float_or_none(t.get("net"))),
@@ -648,9 +689,11 @@ def preview_complete_walkin_sale(args: Mapping[str, Any] | None) -> dict[str, An
     args = dict(args or {})
     out = _ok_base("preview_complete_walkin_sale", args)
     items = _get(args, "items") or []
-    method = _norm_str(_get(args, "method", "payment_method"))
-    notes = _norm_str(_get(args, "notes"))
-    payment_type = _norm_str(_get(args, "payment_type")) or "Payment"
+    method = _norm_str(_get(args, *_keys("preview_complete_walkin_sale", "method")))
+    notes = _norm_str(_get(args, *_keys("preview_complete_walkin_sale", "notes")))
+    payment_type = _norm_str(
+        _get(args, *_keys("preview_complete_walkin_sale", "payment_type"))
+    ) or _action_registry.input_default("preview_complete_walkin_sale", "payment_type", "Payment")
     if not isinstance(items, list) or not items:
         _add_error(out, "items must be a non-empty list")
         _check(out, "items_present", False)
@@ -669,10 +712,12 @@ def preview_complete_walkin_sale(args: Mapping[str, Any] | None) -> dict[str, An
     total = 0.0
     for idx, it in enumerate(items):
         it = dict(it or {})
+        item_id_value = _get(it, "inv_id", "item_id", "inventory_item_id")
+        item_name_value = _get(it, "desc", "item_description", "item_name", "name", "description")
         it_args = {
-            "item_id": _get(it, "inv_id", "item_id", "inventory_item_id"),
+            "item_id": item_id_value,
             "barcode": _get(it, "barcode", "sku"),
-            "item_name": _get(it, "desc", "item_name", "name"),
+            "item_name": item_name_value,
             "batch_id": _get(it, "batch_id"),
             "lot_code": _get(it, "lot_code"),
             "qty": _get(it, "qty", "quantity"),
@@ -685,14 +730,14 @@ def preview_complete_walkin_sale(args: Mapping[str, Any] | None) -> dict[str, An
         _merge_child(child, batch_res)
         qty = _float_or_none(_get(it, "qty", "quantity"))
         price = _float_or_none(_get(it, "price", "unit_price"))
-        desc = _norm_str(_get(it, "desc", "description"))
+        desc = _norm_str(item_name_value)
         if isinstance(item, dict):
             if not desc:
-                desc = _norm_str(item.get("item_name"))
+                desc = _norm_str(item.get("item_name") or item.get("name"))
             if price is None:
                 price = _float_or_none(item.get("selling_price"))
-        if qty is None or qty <= 0:
-            _add_error(child, f"Item {idx + 1}: qty must be positive")
+        if qty is None or qty <= 0 or not float(qty).is_integer():
+            _add_error(child, f"Item {idx + 1}: qty must be a positive integer")
         if not desc:
             _add_error(child, f"Item {idx + 1}: desc is required")
         if price is None or price < 0:
@@ -750,11 +795,13 @@ def preview_complete_walkin_sale(args: Mapping[str, Any] | None) -> dict[str, An
 def preview_record_payment(args: Mapping[str, Any] | None) -> dict[str, Any]:
     args = dict(args or {})
     out = _ok_base("preview_record_payment", args)
-    rid = _int_or_none(_get(args, "reservation_id", "rid", "res_id"))
-    amount = _float_or_none(_get(args, "amount"))
-    method = _norm_str(_get(args, "method", "payment_method"))
-    notes = _norm_str(_get(args, "notes"))
-    payment_type = _norm_str(_get(args, "payment_type")) or "Payment"
+    rid = _int_or_none(_get(args, *_keys("preview_record_payment", "reservation_id")))
+    amount = _float_or_none(_get(args, *_keys("preview_record_payment", "amount")))
+    method = _norm_str(_get(args, *_keys("preview_record_payment", "method")))
+    notes = _norm_str(_get(args, *_keys("preview_record_payment", "notes")))
+    payment_type = _norm_str(
+        _get(args, *_keys("preview_record_payment", "payment_type"))
+    ) or _action_registry.input_default("preview_record_payment", "payment_type", "Payment")
 
     res = resolve_reservation({"reservation_id": rid}, for_posting=True)
     _merge_child(out, res)
@@ -772,7 +819,7 @@ def preview_record_payment(args: Mapping[str, Any] | None) -> dict[str, Any]:
     balance = None
     try:
         if rid:
-            bd = services.get_balance_breakdown(rid)
+            bd = _read("get_balance_breakdown", rid)
             if isinstance(bd, dict):
                 balance = _float_or_none(
                     bd.get("balance_due") if bd.get("balance_due") is not None else bd.get("balance")
@@ -782,7 +829,7 @@ def preview_record_payment(args: Mapping[str, Any] | None) -> dict[str, Any]:
     except Exception:
         try:
             if rid:
-                balance = _float_or_none(services.calculate_guest_balance(rid))
+                balance = _float_or_none(_read("calculate_guest_balance", rid))
         except Exception:
             logger.debug("preview_record_payment: balance lookup failed rid=%s", rid, exc_info=True)
     if amount is not None and balance is not None and amount - balance > 0.01:
@@ -806,25 +853,30 @@ def preview_record_payment(args: Mapping[str, Any] | None) -> dict[str, Any]:
 def preview_book_activity(args: Mapping[str, Any] | None) -> dict[str, Any]:
     args = dict(args or {})
     out = _ok_base("preview_book_activity", args)
-    rid = _int_or_none(_get(args, "reservation_id", "rid", "res_id"))
-    aid = _int_or_none(_get(args, "activity_id", "id"))
-    qty = _int_or_none(_get(args, "quantity", "qty")) or 1
-    scheduled_at = _norm_str(_get(args, "scheduled_at"))
-    notes = _norm_str(_get(args, "notes"))
+    rid = _int_or_none(_get(args, *_keys("preview_book_activity", "reservation_id")))
+    aid = _int_or_none(_get(args, *_keys("preview_book_activity", "activity_id")))
+    raw_qty = _get(args, *_keys("preview_book_activity", "quantity"), default=None)
+    qty = (
+        _action_registry.input_default("preview_book_activity", "quantity", 1)
+        if raw_qty is None or raw_qty == ""
+        else _int_or_none(raw_qty)
+    )
+    scheduled_at = _norm_str(_get(args, *_keys("preview_book_activity", "scheduled_at")))
+    notes = _norm_str(_get(args, *_keys("preview_book_activity", "notes")))
 
     res = resolve_reservation({"reservation_id": rid}, for_posting=True)
     _merge_child(out, res)
     act_res = resolve_activity({"activity_id": aid})
     _merge_child(out, act_res)
-    if qty <= 0:
-        _add_error(out, "quantity must be positive")
+    if qty is None or qty <= 0:
+        _add_error(out, "quantity must be positive integer")
         _check(out, "quantity_positive", False)
     else:
         _check(out, "quantity_positive", True, str(qty))
 
     activity = (act_res.get("resolved") or {}).get("activity") if isinstance(act_res.get("resolved"), dict) else None
     unit_price = _float_or_none(activity.get("unit_price")) if isinstance(activity, dict) else None
-    est = _money_round(unit_price * qty) if unit_price is not None else None
+    est = _money_round(unit_price * qty) if unit_price is not None and qty is not None and qty > 0 else None
     out["preview"] = {
         "type": "preview_book_activity",
         "reservation_id": rid,
@@ -842,15 +894,16 @@ def preview_book_activity(args: Mapping[str, Any] | None) -> dict[str, Any]:
 def preview_create_reservation(args: Mapping[str, Any] | None) -> dict[str, Any]:
     args = dict(args or {})
     out = _ok_base("preview_create_reservation", args)
-    guest_name = _norm_str(_get(args, "guest_name", "name"))
-    guest_id = _int_or_none(_get(args, "guest_id"))
-    source = _norm_str(_get(args, "source")) or "Direct"
-    room_id = _int_or_none(_get(args, "room_id"))
-    rate_plan_id = _int_or_none(_get(args, "rate_plan_id"))
-    rate = _float_or_none(_get(args, "rate", "agreed_nightly_rate", "nightly_rate"))
-    ci = _norm_str(_get(args, "check_in", "check_in_date"))
-    co = _norm_str(_get(args, "check_out", "check_out_date"))
-    deposit = _float_or_none(_get(args, "deposit", "deposit_amount")) or 0.0
+    _at = "preview_create_reservation"
+    guest_name = _norm_str(_get(args, *_keys(_at, "guest_name")))
+    guest_id = _int_or_none(_get(args, *_keys(_at, "guest_id")))
+    source = _norm_str(_get(args, *_keys(_at, "source"))) or _action_registry.input_default(_at, "source", "Direct")
+    room_id = _int_or_none(_get(args, *_keys(_at, "room_id")))
+    rate_plan_id = _int_or_none(_get(args, *_keys(_at, "rate_plan_id")))
+    rate = _float_or_none(_get(args, *_keys(_at, "rate")))
+    ci = _norm_str(_get(args, *_keys(_at, "check_in")))
+    co = _norm_str(_get(args, *_keys(_at, "check_out")))
+    deposit = _float_or_none(_get(args, *_keys(_at, "deposit"))) or _action_registry.input_default(_at, "deposit", 0.0)
 
     if not guest_name and not guest_id:
         _add_error(out, "guest_name or guest_id is required")
@@ -859,7 +912,7 @@ def preview_create_reservation(args: Mapping[str, Any] | None) -> dict[str, Any]
         _check(out, "guest_identifier_present", True)
         _merge_child(out, resolve_guest({"guest_id": guest_id, "guest_name": guest_name}), namespace="guest_resolution")
 
-    room_res = resolve_room({"room_id": room_id, "room_number": _get(args, "room_number", "room")})
+    room_res = resolve_room({"room_id": room_id, "room_number": _get(args, *_keys(_at, "room_number"))})
     _merge_child(out, room_res)
     resolved_room = (room_res.get("resolved") or {}).get("room") if isinstance(room_res.get("resolved"), dict) else None
     if resolved_room and not room_id:
@@ -915,23 +968,25 @@ def preview_create_reservation(args: Mapping[str, Any] | None) -> dict[str, Any]
     return out
 
 
-_PREVIEW_BUILDERS = {
-    "preview_add_pos_item": preview_add_pos_item,
-    "propose_add_pos_item": preview_add_pos_item,
-    "execute_add_pos_item": preview_add_pos_item,
-    "preview_complete_walkin_sale": preview_complete_walkin_sale,
-    "propose_complete_walkin_sale": preview_complete_walkin_sale,
-    "execute_complete_walkin_sale": preview_complete_walkin_sale,
-    "preview_record_payment": preview_record_payment,
-    "propose_record_payment": preview_record_payment,
-    "execute_record_payment": preview_record_payment,
-    "preview_book_activity": preview_book_activity,
-    "propose_book_activity": preview_book_activity,
-    "execute_book_activity": preview_book_activity,
-    "preview_create_reservation": preview_create_reservation,
-    "propose_create_reservation": preview_create_reservation,
-    "execute_create_reservation": preview_create_reservation,
-}
+# _PREVIEW_BUILDERS is a generated view over canonical write specs:
+# keys (preview_/propose_/execute_ workflow names) come from canonical specs,
+# values are the `preview_*` builders.  The dict stays mutable for
+# backward-compatible patching.
+def _build_preview_builders() -> dict[str, Any]:
+    from .. import action_registry
+
+    out: dict[str, Any] = {}
+    for _spec in action_registry.CANONICAL_WRITES.values():
+        _builder = action_registry.resolve_callable(_spec.preview_builder_ref)
+        if _builder is None:
+            raise RuntimeError(f"canonical preview builder for '{_spec.name}' is missing")
+        for _key in (_spec.preview_type, _spec.proposal_type, _spec.execute_type):
+            if _key and _key in action_registry.preview_builder_keys():
+                out[_key] = _builder
+    return out
+
+
+_PREVIEW_BUILDERS = _build_preview_builders()
 
 
 def build_prechecks(
@@ -967,9 +1022,69 @@ def build_prechecks(
     if ui_context:
         out["resolved"]["ui_context"] = dict(ui_context)
 
+    # Canonical generated schema checks (same `inputs` used to generate
+    # preview/execution schemas).  Merge without duplicating errors already
+    # reported by a specific read-only preview builder.  Domain checks above
+    # remain authoritative; `execute_action` re-checks invariants inside its
+    # transaction boundary.
+    try:
+        # Run generated checks against canonical args plus read-only inference
+        # already performed by this preview builder (inventory name, room
+        # base_price, etc.).  A generated schema check must not contradict a
+        # canonical fallback that `execute_action` also permits.
+        schema_args = dict(args)
+        preview = out.get("preview") if isinstance(out.get("preview"), Mapping) else {}
+        resolved = out.get("resolved") if isinstance(out.get("resolved"), Mapping) else {}
+        for canonical in _action_registry.canonical_inputs(action_type):
+            if _action_registry.pick_input(schema_args, action_type, canonical.name, default=None) is not None:
+                continue
+            candidates = [preview.get(canonical.name), resolved.get(canonical.name)]
+            for dotted in canonical.resolved_fallbacks:
+                candidates.append(_action_registry.resolve_resolved_path(resolved, dotted))
+            if canonical.name == "desc":
+                candidates.extend([preview.get("description"), preview.get("item_name")])
+            if canonical.name == "item_id":
+                candidates.extend([preview.get("item_id")])
+            if canonical.name == "room_id":
+                candidates.extend([preview.get("room_id"), resolved.get("room_id")])
+            if canonical.name == "guest_name":
+                candidates.extend([preview.get("guest_name")])
+            if canonical.name == "guest_id":
+                candidates.extend([preview.get("guest_id")])
+            if canonical.name == "rate":
+                candidates.extend([preview.get("rate")])
+            if canonical.name == "check_in":
+                candidates.extend([preview.get("check_in")])
+            if canonical.name == "check_out":
+                candidates.extend([preview.get("check_out")])
+            if canonical.name == "source":
+                candidates.extend([preview.get("source")])
+            for value in candidates:
+                if value not in (None, ""):
+                    schema_args[canonical.name] = value
+                    break
+        schema_errors = list(_action_registry.validate_action_inputs(action_type, schema_args))
+        out["schema_errors"] = schema_errors
+        if schema_errors:
+            out["ok"] = False
+            for err in schema_errors:
+                msg = str(err)
+                if msg not in (out.get("errors") or []):
+                    out["errors"].append(msg)
+        out.setdefault("checks", []).append(
+            {
+                "name": "generated_schema",
+                "ok": not schema_errors,
+                "detail": "canonical generated preview/execution schema",
+            }
+        )
+    except Exception:
+        logger.debug("build_prechecks: generated schema validation failed", exc_info=True)
+
     # Policy gate (deterministic, V1/V2) - attach decision to prechecks.
     try:
         from . import policy as policy_engine
+
         pol = policy_engine.evaluate(
             message=str((ui_context or {}).get("message") or ""),
             intent=str((ui_context or {}).get("intent") or ""),
@@ -1013,36 +1128,71 @@ def build_prechecks(
 
 
 def normalize_action_args(action_type: str, args: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Best-effort normalization for common arg aliases (non-destructive)."""
+    """Best-effort normalization for common arg aliases (non-destructive).
+
+    Alias/default metadata is sourced from the canonical action registry schema
+    (``app_core.action_registry``); outputs are identical to the historical
+    hand-written normalization.  Pure data transformation: no reads, no
+    mutation of application state.
+    """
     a = dict(args or {})
     at = _norm_str(action_type)
+    ar = _action_registry
+    canonical = ar.canonical_action_name(at)
+
+    # reservation_id alias normalization applies to every action type.
+    rid_aliases = ar.input_aliases(at, "reservation_id") or ("rid", "res_id")
     if "reservation_id" not in a:
-        for k in ("rid", "res_id"):
+        for k in rid_aliases:
             if a.get(k) is not None:
                 a["reservation_id"] = _int_or_none(a.get(k)) or a.get(k)
                 break
-    if (
-        "guest_id" not in a
-        and a.get("id") is not None
-        and at in {"propose_create_reservation", "preview_create_reservation"}
-    ):
+
+    # `id` alias for guest_id on create_reservation proposal/preview only.
+    _guest_inp = ar.input_spec(at, "guest_id")
+    _guest_workflows = set(getattr(_guest_inp, "applies_to", ()) or ()) if _guest_inp else set()
+    _guest_workflows |= {"propose_create_reservation", "preview_create_reservation"}
+    if "guest_id" not in a and a.get("id") is not None and at in _guest_workflows:
         a["guest_id"] = _int_or_none(a.get("id")) or a.get("id")
+
+    def _fill_from_aliases(canonical_key: str, name: str, *, truthy: bool) -> None:
+        if canonical_key in a:
+            return
+        inp = ar.input_spec(at, name)
+        aliases = ar.normalize_aliases(at, name)
+        if not aliases and inp is not None:
+            aliases = tuple(inp.aliases or ())
+        for k in aliases:
+            v = a.get(k)
+            ok = bool(v) if truthy else v is not None
+            if ok:
+                if inp is not None and inp.normalize_int:
+                    v = _int_or_none(v) or v
+                a[canonical_key] = v
+                break
+
+    # add_pos_item canonical alias normalization (workflows are canonical).
     if at in {"propose_add_pos_item", "preview_add_pos_item", "execute_add_pos_item"}:
-        if "item_id" not in a and a.get("inv_id") is not None:
-            a["item_id"] = _int_or_none(a.get("inv_id")) or a.get("inv_id")
-        if "desc" not in a:
-            for k in ("item_description", "description", "item_name", "name"):
-                if a.get(k):
-                    a["desc"] = a.get(k)
-                    break
-        if "qty" not in a and a.get("quantity") is not None:
-            a["qty"] = a.get("quantity")
-    if at in {"propose_record_payment", "execute_record_payment"}:
-        if "payment_type" not in a or not a.get("payment_type"):
-            a["payment_type"] = "Payment"
+        _fill_from_aliases("item_id", "item_id", truthy=False)
+        _fill_from_aliases("desc", "desc", truthy=True)
+        _fill_from_aliases("qty", "qty", truthy=False)
+
+    def _apply_canonical_default(name: str) -> None:
+        inp = ar.input_spec(at, name)
+        if inp is None or not inp.has_default:
+            return
+        restriction = inp.normalize_applies_to if inp.normalize_applies_to is not None else inp.applies_to
+        if restriction:
+            phase = ar.workflow_phase(at)
+            if not (at in restriction or phase in restriction or canonical in restriction):
+                return
+        if name not in a or not a.get(name):  # current contract: fill when missing OR falsy
+            a[name] = inp.default
+
+    _apply_canonical_default("payment_type")
+
+    # complete_walkin_sale nested item normalization (propose/execute only).
     if at in {"propose_complete_walkin_sale", "execute_complete_walkin_sale"}:
-        if "payment_type" not in a or not a.get("payment_type"):
-            a["payment_type"] = "Payment"
         items = a.get("items")
         if isinstance(items, list):
             norm_items = []

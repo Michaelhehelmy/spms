@@ -15,10 +15,23 @@ from .common import (
     _today,
 )
 from .. import services
+from ..commands import ActionContext
 
 logger = logging.getLogger(__name__)
 
 # ── Read-only tools (grounded) ───────────────────────────────────────────────
+
+
+def _read(service: str, *args, **kwargs):
+    """Route any assistant read through the canonical execute_action layer."""
+    from ..commands import execute_action
+
+    return execute_action(
+        "service_read",
+        {"service": service, "args": list(args), "kwargs": kwargs},
+        ActionContext(source="assistant"),
+        service_provider=services,
+    ).unwrap()
 
 
 def tool_list_capabilities(args=None):
@@ -39,7 +52,7 @@ def tool_list_capabilities(args=None):
             import os
             from . import tool_registry
 
-            all_tools = tool_registry.REGISTRY.list_enabled() if hasattr(tool_registry, "REGISTRY") else []
+            all_tools = tool_registry.REGISTRY.list_enabled()
             if not all_tools:
                 try:
                     _tools = TOOLS if isinstance(TOOLS, dict) else {}
@@ -48,16 +61,25 @@ def tool_list_capabilities(args=None):
                     all_tools = tool_registry.REGISTRY.list_enabled()
                 except Exception:
                     all_tools = []
-            read_count = sum(1 for t in all_tools if str((getattr(t, "meta", None) or {}).get("tier", "read")) == "read")
-            write_count = sum(1 for t in all_tools if str((getattr(t, "meta", None) or {}).get("tier", "read")) != "read")
-            writes_enabled = str(os.getenv("SPMS_MCP_ALLOW_WRITES", "false")).strip().lower() in {"1", "true", "yes", "on"}
+            read_count = sum(
+                1 for t in all_tools if str((getattr(t, "meta", None) or {}).get("tier", "read")) == "read"
+            )
+            write_count = sum(
+                1 for t in all_tools if str((getattr(t, "meta", None) or {}).get("tier", "read")) != "read"
+            )
+            writes_enabled = str(os.getenv("SPMS_MCP_ALLOW_WRITES", "false")).strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
             mcp_status = {
                 "available": True,
                 "writes_enabled": writes_enabled,
                 "default_mode": "read_only" if not writes_enabled else "writes_enabled",
                 "read_tools_registered": read_count,
                 "write_tools_registered": write_count,
-                "action_tools": ["propose_action", "confirm_action", "cancel_action", "get_action_status"],
+                "action_tools": sorted(_action_registry.mcp_action_tools().keys()),
             }
         except Exception:
             mcp_status = {"available": False}
@@ -81,17 +103,17 @@ def tool_list_capabilities(args=None):
 
 def tool_search_guests(args):
     q = (args or {}).get("query") or (args or {}).get("q") or ""
-    return {"query": q, "guests": services.assistant_find_guests(q, limit=(args or {}).get("limit") or 10)}
+    return {"query": q, "guests": _read("assistant_find_guests", q, limit=(args or {}).get("limit") or 10)}
 
 
 def tool_get_guest_profile(args):
     gid = _safe_int((args or {}).get("guest_id") or (args or {}).get("id"))
     if not gid:
         return {"error": "guest_id is required"}
-    guest = services.get_guest_by_id(gid)
+    guest = _read("get_guest_by_id", gid)
     if not guest:
         return {"error": f"Guest #{gid} not found"}
-    history = services.get_guest_history_by_id(gid)
+    history = _read("get_guest_history_by_id", gid)
     hist = [{k: r[k] for k in r.keys()} for r in history[:10]]
     return {"guest": guest, "recent_reservations": hist, "reservation_count_shown": len(hist)}
 
@@ -100,28 +122,28 @@ def tool_get_guest_last_visit(args):
     gid = _safe_int((args or {}).get("guest_id") or (args or {}).get("id"))
     if not gid:
         return {"error": "guest_id is required"}
-    return services.assistant_get_guest_last_visit(gid)
+    return _read("assistant_get_guest_last_visit", gid)
 
 
 def tool_get_guest_top_items_last_visit(args):
     gid = _safe_int((args or {}).get("guest_id") or (args or {}).get("id"))
     if not gid:
         return {"error": "guest_id is required"}
-    return services.assistant_get_top_items_last_visit(gid, limit=(args or {}).get("limit") or 5)
+    return _read("assistant_get_top_items_last_visit", gid, limit=(args or {}).get("limit") or 5)
 
 
 def tool_get_guest_last_visit_spend(args):
     gid = _safe_int((args or {}).get("guest_id") or (args or {}).get("id"))
     if not gid:
         return {"error": "guest_id is required"}
-    visit = services.assistant_get_guest_last_visit(gid)
+    visit = _read("assistant_get_guest_last_visit", gid)
     lv = visit.get("last_visit") or {}
     rid = lv.get("reservation_id") or lv.get("id")
     if not rid:
         return {**visit, "spend": None}
     try:
-        bd = services.get_balance_breakdown(rid)
-        items = services.assistant_get_top_items_for_reservation(rid, limit=10)
+        bd = _read("get_balance_breakdown", rid)
+        items = _read("assistant_get_top_items_for_reservation", rid, limit=10)
         return {**visit, "balance_breakdown": bd, "top_items": items}
     except Exception as e:
         return {**visit, "spend_error": str(e)}
@@ -132,7 +154,7 @@ def tool_get_guest_portfolio(args):
     if not gid:
         return {"error": "guest_id is required"}
     try:
-        p = services.get_guest_portfolio(gid)
+        p = _read("get_guest_portfolio", gid)
         if not p:
             return {"error": f"Guest #{gid} not found"}
         return p
@@ -143,7 +165,7 @@ def tool_get_guest_portfolio(args):
 def tool_list_activities(args=None):
     try:
         active_only = bool((args or {}).get("active_only", False))
-        items = services.list_activities(active_only=active_only)
+        items = _read("list_activities", active_only=active_only)
         return {"activities": items, "count": len(items)}
     except Exception as e:
         return {"error": str(e)}
@@ -152,7 +174,7 @@ def tool_list_activities(args=None):
 def tool_get_activity_stats(args=None):
     try:
         aid = _safe_int((args or {}).get("activity_id"))
-        stats = services.get_activity_stats(activity_id=aid)
+        stats = _read("get_activity_stats", activity_id=aid)
         return {"activity_stats": stats}
     except Exception as e:
         return {"error": str(e)}
@@ -164,7 +186,7 @@ def tool_list_activity_bookings(args=None):
         rid = _safe_int((args or {}).get("reservation_id"))
         gid = _safe_int((args or {}).get("guest_id"))
         limit = int((args or {}).get("limit") or 100)
-        bookings = services.list_activity_bookings(activity_id=aid, reservation_id=rid, guest_id=gid, limit=limit)
+        bookings = _read("list_activity_bookings", activity_id=aid, reservation_id=rid, guest_id=gid, limit=limit)
         return {"bookings": bookings, "count": len(bookings)}
     except Exception as e:
         return {"error": str(e)}
@@ -174,7 +196,7 @@ def tool_get_reservation_summary(args):
     rid = _safe_int((args or {}).get("reservation_id") or (args or {}).get("id"))
     if not rid:
         return {"error": "reservation_id is required"}
-    return services.assistant_reservation_summary(rid) or {"error": f"Reservation #{rid} not found"}
+    return _read("assistant_reservation_summary", rid) or {"error": f"Reservation #{rid} not found"}
 
 
 def tool_get_guest_balance(args):
@@ -184,8 +206,8 @@ def tool_get_guest_balance(args):
     try:
         return {
             "reservation_id": rid,
-            "balance": services.calculate_guest_balance(rid),
-            "breakdown": services.get_balance_breakdown(rid),
+            "balance": _read("calculate_guest_balance", rid),
+            "breakdown": _read("get_balance_breakdown", rid),
         }
     except Exception as e:
         return {"reservation_id": rid, "error": str(e)}
@@ -198,23 +220,23 @@ def tool_get_report(args):
         start, end = _parse_date_range((args or {}).get("range") or "")
     try:
         if kind in ("pl", "pnl", "profit", "profit_and_loss"):
-            return {"kind": "pl", "start": start, "end": end, "report": services.report_pl_statement(start, end)}
+            return {"kind": "pl", "start": start, "end": end, "report": _read("report_pl_statement", start, end)}
         if kind in ("cash", "cash_flow", "cashflow"):
-            return {"kind": "cash_flow", "start": start, "end": end, "report": services.report_cash_flow(start, end)}
+            return {"kind": "cash_flow", "start": start, "end": end, "report": _read("report_cash_flow", start, end)}
         if kind in ("vat", "tax"):
-            return {"kind": "vat", "start": start, "end": end, "report": services.report_vat(start, end)}
+            return {"kind": "vat", "start": start, "end": end, "report": _read("report_vat", start, end)}
         if kind in ("payment_methods", "payments"):
             return {
                 "kind": "payment_methods",
                 "start": start,
                 "end": end,
-                "report": services.report_payment_methods(start, end),
+                "report": _read("report_payment_methods", start, end),
             }
         if kind in ("occupancy", "occ"):
-            return {"kind": "occupancy", "start": start, "end": end, "report": services.report_occupancy(start, end)}
+            return {"kind": "occupancy", "start": start, "end": end, "report": _read("report_occupancy", start, end)}
         if kind in ("daily_ops", "daily", "ops"):
             day = end or start
-            return {"kind": "daily_ops", "date": day, "report": services.report_daily_ops(day)}
+            return {"kind": "daily_ops", "date": day, "report": _read("report_daily_ops", day)}
         return {"error": f"Unknown report kind '{kind}'"}
     except Exception as e:
         return {"kind": kind, "start": start, "end": end, "error": str(e)}
@@ -228,8 +250,8 @@ def tool_get_decision_support(args):
         return {
             "start": start,
             "end": end,
-            "decision_support": services.dataset_decision_support_v1(start, end),
-            "financial_summary": services.dataset_financial_summary(start, end),
+            "decision_support": _read("dataset_decision_support_v1", start, end),
+            "financial_summary": _read("dataset_financial_summary", start, end),
         }
     except Exception as e:
         return {"start": start, "end": end, "error": str(e)}
@@ -237,20 +259,11 @@ def tool_get_decision_support(args):
 
 def tool_list_rate_plans(args=None):
     try:
-        plans = []
-        for p in services.get_all_rate_plans():
-            d = {k: p[k] for k in p.keys()}
-            try:
-                d["reservations_using_plan"] = services.count_reservations_using_plan(p["id"])
-            except Exception:
-                logger.debug(
-                    "assistant.tool_list_rate_plans: failed to count reservations for plan_id=%s",
-                    p["id"],
-                    exc_info=True,
-                )
-                d["reservations_using_plan"] = None
-            plans.append(d)
-        return {"rate_plans": plans}
+        from ..commands import execute_action
+
+        args = args or {}
+        payload = {"include_usage": bool(args.get("include_usage", True))}
+        return execute_action("list_rate_plans", payload, ActionContext(source="assistant")).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
@@ -260,81 +273,51 @@ def tool_get_occupancy_summary(args):
     if not start or not end:
         start, end = _parse_date_range((args or {}).get("range") or "")
     try:
-        return {"start": start, "end": end, "occupancy": services.get_occupancy_for_window(start, end)}
+        return {"start": start, "end": end, "occupancy": _read("get_occupancy_for_window", start, end)}
     except Exception as e:
         return {"start": start, "end": end, "error": str(e)}
 
 
 def tool_verify_ledger_integrity(args=None):
     try:
-        return services.verify_ledger_integrity()
+        from ..commands import execute_action
+
+        return execute_action("verify_ledger_integrity", args or {}).unwrap()
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
 
 def tool_get_property_stats(args=None):
     try:
-        from ..db import connect
+        from ..commands import execute_action
 
-        c = connect()
-        stats = {}
-        stats["guests_total"] = c.execute("SELECT COUNT(*) AS n FROM guests").fetchone()["n"]
-        stats["rooms_total"] = c.execute("SELECT COUNT(*) AS n FROM rooms").fetchone()["n"]
-        rows = c.execute("SELECT status, COUNT(*) AS n FROM reservations GROUP BY status").fetchall()
-        stats["reservations_by_status"] = {r["status"]: r["n"] for r in rows}
-        stats["reservations_total"] = sum(stats["reservations_by_status"].values())
-        stats["in_house"] = stats["reservations_by_status"].get("Checked In", 0)
-        today = _iso(_today())
-        stats["arrivals_today"] = c.execute(
-            "SELECT COUNT(*) AS n FROM reservations WHERE check_in_date=? AND status IN ('Reserved','Checked In')",
-            (today,),
-        ).fetchone()["n"]
-        stats["departures_today"] = c.execute(
-            "SELECT COUNT(*) AS n FROM reservations WHERE check_out_date=? AND status IN ('Reserved','Checked In')",
-            (today,),
-        ).fetchone()["n"]
-        return {"stats": stats, "as_of": today}
+        return execute_action("get_property_stats", args or {}, ActionContext(source="assistant")).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
 
 def tool_get_today_ops(args=None):
     try:
+        from ..commands import execute_action
+
         day = None
         if isinstance(args, dict):
             day = args.get("date") or args.get("day")
-        day = day or _iso(_today())
-        ops_obj = None
-        ops_text = None
-        try:
-            if hasattr(services, "get_front_desk_ops"):
-                ops_obj = services.get_front_desk_ops(day)
-        except Exception:
-            logger.debug("assistant.tool_get_today_ops: front desk ops unavailable", exc_info=True)
-            ops_obj = None
-        try:
-            ops_text = services.report_daily_ops(day)
-        except Exception:
-            ops_text = None
-        fd = (ops_obj or {}).get("summary") if isinstance(ops_obj, dict) else None
-        if fd is None:
-            try:
-                fd = services.get_front_desk_summary()
-            except Exception:
-                fd = None
-        hk = tool_get_housekeeping_summary({}).get("summary")
-        return {"date": day, "daily_ops": ops_text, "ops": ops_obj, "front_desk": fd, "housekeeping": hk}
+        out = execute_action("get_today_ops", {"day": day} if day else {}, ActionContext(source="assistant")).unwrap()
+        # Compatibility seam: callers may override the shared housekeeping read.
+        out["housekeeping"] = tool_get_housekeeping_summary({}).get("summary")
+        return out
     except Exception as e:
         return {"error": str(e)}
 
 
 def tool_get_front_desk_ops(args=None):
     try:
+        from ..commands import execute_action
+
         args = args or {}
         day = args.get("date") or args.get("day") or _iso(_today())
-        if not hasattr(services, "get_front_desk_ops"):
-            return {"error": "Front desk ops not available"}
-        return services.get_front_desk_ops(day)
+        return execute_action("get_front_desk_ops", {"day": day}, ActionContext(source="assistant")).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
@@ -343,9 +326,8 @@ def tool_get_front_desk_arrivals(args=None):
     try:
         args = args or {}
         day = args.get("date") or args.get("day") or _iso(_today())
-        if not hasattr(services, "get_front_desk_arrivals"):
-            return {"error": "Front desk arrivals not available"}
-        rows = services.get_front_desk_arrivals(day)
+
+        rows = _read("get_front_desk_arrivals", day)
         return {"date": day, "arrivals": rows, "count": len(rows)}
     except Exception as e:
         return {"error": str(e)}
@@ -355,9 +337,8 @@ def tool_get_front_desk_in_house(args=None):
     try:
         args = args or {}
         day = args.get("date") or args.get("day") or _iso(_today())
-        if not hasattr(services, "get_front_desk_in_house"):
-            return {"error": "Front desk in-house view not available"}
-        rows = services.get_front_desk_in_house(day)
+
+        rows = _read("get_front_desk_in_house", day)
         return {"date": day, "in_house": rows, "count": len(rows)}
     except Exception as e:
         return {"error": str(e)}
@@ -367,9 +348,8 @@ def tool_get_front_desk_departures(args=None):
     try:
         args = args or {}
         day = args.get("date") or args.get("day") or _iso(_today())
-        if not hasattr(services, "get_front_desk_departures"):
-            return {"error": "Front desk departures not available"}
-        rows = services.get_front_desk_departures(day)
+
+        rows = _read("get_front_desk_departures", day)
         return {"date": day, "departures": rows, "count": len(rows)}
     except Exception as e:
         return {"error": str(e)}
@@ -377,23 +357,16 @@ def tool_get_front_desk_departures(args=None):
 
 def tool_get_housekeeping_summary(args=None):
     try:
-        from ..db import connect
+        from ..commands import execute_action
 
-        rows = (
-            connect()
-            .execute("SELECT housekeeping_status, COUNT(*) AS n FROM rooms GROUP BY housekeeping_status")
-            .fetchall()
-        )
-        by = {r["housekeeping_status"]: r["n"] for r in rows}
-        total = sum(by.values())
-        return {"summary": {"by_status": by, "total_rooms": total}}
+        return execute_action("get_housekeeping_summary", args or {}, ActionContext(source="assistant")).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
 
 def tool_get_inventory_alerts(args=None):
     try:
-        w = services.get_inventory_warnings()
+        w = _read("get_inventory_warnings")
 
         def pack(lst, keys):
             out = []
@@ -414,39 +387,10 @@ def tool_get_inventory_alerts(args=None):
 
 def tool_get_outstanding_balances(args=None):
     try:
-        from ..db import connect
+        from ..commands import execute_action
 
-        c = connect()
-        rows = c.execute("""SELECT r.id, r.guest_name, r.status, r.check_in_date, r.check_out_date, r.agreed_nightly_rate, rm.room_number
-                            FROM reservations r LEFT JOIN rooms rm ON r.room_id=rm.id
-                            WHERE r.status IN ('Reserved','Checked In','Checked Out') ORDER BY r.check_out_date DESC""").fetchall()
-        outstanding = []
-        total_due = 0.0
-        for r in rows:
-            try:
-                bal = services.calculate_guest_balance(r["id"])
-            except Exception:
-                logger.debug(
-                    "assistant.tool_get_outstanding_balances: failed to calculate balance for reservation_id=%s",
-                    r["id"],
-                    exc_info=True,
-                )
-                bal = 0.0
-            if bal and bal > 0.009:
-                outstanding.append(
-                    {
-                        "reservation_id": r["id"],
-                        "guest_name": r["guest_name"],
-                        "room": r["room_number"],
-                        "status": r["status"],
-                        "check_in": r["check_in_date"],
-                        "check_out": r["check_out_date"],
-                        "balance_due": round(bal, 2),
-                    }
-                )
-                total_due += bal
-        outstanding.sort(key=lambda x: x["balance_due"], reverse=True)
-        return {"outstanding": outstanding[:50], "count": len(outstanding), "total_due": round(total_due, 2)}
+        limit = int((args or {}).get("limit") or 50)
+        return execute_action("get_outstanding_balances", {"limit": limit}, ActionContext(source="assistant")).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
@@ -457,31 +401,13 @@ def tool_get_top_selling_items(args=None):
         start, end = _parse_date_range((args or {}).get("range") or "")
     limit = int((args or {}).get("limit") or 10)
     try:
-        from ..db import connect
+        from ..commands import execute_action
 
-        rows = (
-            connect()
-            .execute(
-                """
-            SELECT item_description, SUM(quantity) AS qty_sold,
-                   SUM((unit_price * quantity) + COALESCE(tax_amount,0)) AS gross, COUNT(*) AS lines
-            FROM pos_tabs
-            WHERE voided_at IS NULL AND date(created_at) >= ? AND date(created_at) <= ?
-            GROUP BY item_description ORDER BY qty_sold DESC, gross DESC LIMIT ?""",
-                (start, end, limit),
-            )
-            .fetchall()
-        )
-        items = [
-            {
-                "item": r["item_description"],
-                "qty_sold": r["qty_sold"],
-                "gross": round(r["gross"] or 0, 2),
-                "lines": r["lines"],
-            }
-            for r in rows
-        ]
-        return {"start": start, "end": end, "top_items": items}
+        return execute_action(
+            "get_top_selling_items",
+            {"start": start, "end": end, "limit": limit},
+            ActionContext(source="assistant"),
+        ).unwrap()
     except Exception as e:
         return {"start": start, "end": end, "error": str(e)}
 
@@ -491,33 +417,11 @@ def tool_get_expenses_summary(args=None):
     if not start or not end:
         start, end = _parse_date_range((args or {}).get("range") or "")
     try:
-        from ..db import connect
+        from ..commands import execute_action
 
-        rows = (
-            connect()
-            .execute(
-                """
-            SELECT c.category_name, COUNT(*) AS n, SUM(e.net_amount) AS net, SUM(e.vat_amount) AS vat,
-                   SUM(e.net_amount + e.vat_amount) AS total
-            FROM operational_expenses e JOIN expense_categories c ON e.category_id=c.id
-            WHERE e.voided_at IS NULL AND date(e.at) >= ? AND date(e.at) <= ?
-            GROUP BY c.category_name ORDER BY total DESC""",
-                (start, end),
-            )
-            .fetchall()
-        )
-        cats = [
-            {
-                "category": r["category_name"],
-                "count": r["n"],
-                "net": round(r["net"] or 0, 2),
-                "vat": round(r["vat"] or 0, 2),
-                "total": round(r["total"] or 0, 2),
-            }
-            for r in rows
-        ]
-        total = round(sum(x["total"] for x in cats), 2)
-        return {"start": start, "end": end, "by_category": cats, "total": total}
+        return execute_action(
+            "get_expenses_summary", {"start": start, "end": end}, ActionContext(source="assistant")
+        ).unwrap()
     except Exception as e:
         return {"start": start, "end": end, "error": str(e)}
 
@@ -527,62 +431,20 @@ def tool_get_sales_breakdown(args=None):
     if not start or not end:
         start, end = _parse_date_range((args or {}).get("range") or "")
     try:
-        from ..db import connect
+        from ..commands import execute_action
 
-        c = connect()
-        by_item = c.execute(
-            """
-            SELECT item_description, SUM(quantity) AS qty, SUM((unit_price*quantity)+COALESCE(tax_amount,0)) AS gross
-            FROM pos_tabs WHERE voided_at IS NULL AND date(created_at)>=? AND date(created_at)<=?
-            GROUP BY item_description ORDER BY gross DESC LIMIT 20""",
-            (start, end),
-        ).fetchall()
-        pay = c.execute(
-            """
-            SELECT method, COUNT(*) AS n, SUM(amount) AS total FROM payments
-            WHERE voided_at IS NULL AND date(at)>=? AND date(at)<=?
-            GROUP BY method ORDER BY total DESC""",
-            (start, end),
-        ).fetchall()
-        src = c.execute(
-            """
-            SELECT source, COUNT(*) AS n FROM reservations
-            WHERE status NOT IN ('Deleted') AND date(created_at)>=? AND date(created_at)<=?
-            GROUP BY source ORDER BY n DESC""",
-            (start, end),
-        ).fetchall()
-        return {
-            "start": start,
-            "end": end,
-            "pos_by_item": [
-                {"item": r["item_description"], "qty": r["qty"], "gross": round(r["gross"] or 0, 2)} for r in by_item
-            ],
-            "payments_by_method": [
-                {"method": r["method"], "count": r["n"], "total": round(r["total"] or 0, 2)} for r in pay
-            ],
-            "reservations_by_source": [{"source": r["source"], "count": r["n"]} for r in src],
-        }
+        return execute_action(
+            "get_sales_breakdown", {"start": start, "end": end}, ActionContext(source="assistant")
+        ).unwrap()
     except Exception as e:
         return {"start": start, "end": end, "error": str(e)}
 
 
 def tool_get_reservation_pipeline(args=None):
     try:
-        from ..db import connect
+        from ..commands import execute_action
 
-        c = connect()
-        rows = c.execute("SELECT status, COUNT(*) AS n FROM reservations GROUP BY status").fetchall()
-        by_status = {r["status"]: r["n"] for r in rows}
-        today = _iso(_today())
-        soon = _iso(_today() + timedelta(days=7))
-        upcoming = c.execute(
-            """SELECT r.id, r.guest_name, rm.room_number, r.check_in_date, r.check_out_date, r.status
-                                FROM reservations r LEFT JOIN rooms rm ON r.room_id=rm.id
-                                WHERE r.status='Reserved' AND r.check_in_date>=? AND r.check_in_date<=?
-                                ORDER BY r.check_in_date LIMIT 20""",
-            (today, soon),
-        ).fetchall()
-        return {"by_status": by_status, "upcoming_arrivals_7d": [dict(r) for r in upcoming]}
+        return execute_action("get_reservation_pipeline", args or {}, ActionContext(source="assistant")).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
@@ -591,7 +453,7 @@ def tool_get_room_availability(args=None):
     start = (args or {}).get("start") or (args or {}).get("check_in") or _iso(_today())
     end = (args or {}).get("end") or (args or {}).get("check_out") or _iso(_today() + timedelta(days=1))
     try:
-        rows = services.get_rooms_available_between(start, end)
+        rows = _read("get_rooms_available_between", start, end)
         return {"start": start, "end": end, "available_count": len(rows), "rooms": [dict(r) for r in rows[:50]]}
     except Exception as e:
         return {"start": start, "end": end, "error": str(e)}
@@ -599,7 +461,9 @@ def tool_get_room_availability(args=None):
 
 def tool_get_menu_info(args=None):
     try:
-        meals = services.list_meals(active_only=False) if hasattr(services, "list_meals") else []
+        from ..commands import execute_action
+
+        meals = execute_action("get_menu_info", args or {}, ActionContext(source="assistant")).unwrap() or []
         out = []
         for m in (meals or [])[:80]:
             try:
@@ -615,7 +479,8 @@ def tool_get_menu_info(args=None):
 def tool_get_recent_activity(args=None):
     try:
         limit = int((args or {}).get("limit") or 20)
-        audit = services.get_audit_log(limit)
+
+        audit = _read("get_audit_log", limit)
         rows = [dict(r) for r in audit] if audit else []
         return {"recent_audit": rows}
     except Exception as e:
@@ -631,17 +496,17 @@ def tool_compare_periods(args=None):
     def snap(s, e):
         out = {"start": s, "end": e}
         try:
-            pl = services.report_pl_statement(s, e)
+            pl = _read("report_pl_statement", s, e)
             out["pl"] = pl if isinstance(pl, dict) else {"text": str(pl)[:1000]}
         except Exception as ex:
             out["pl_error"] = str(ex)
         try:
-            occ = services.get_occupancy_for_window(s, e)
+            occ = _read("get_occupancy_for_window", s, e)
             out["occupancy"] = occ
         except Exception as ex:
             out["occ_error"] = str(ex)
         try:
-            cf = services.report_cash_flow(s, e)
+            cf = _read("report_cash_flow", s, e)
             out["cash_flow"] = cf if isinstance(cf, dict) else {"text": str(cf)[:800]}
         except Exception as ex:
             out["cash_error"] = str(ex)
@@ -665,7 +530,7 @@ def tool_business_partner_briefing(args=None):
     except Exception:
         logger.debug("assistant.business_partner_briefing: property stats unavailable", exc_info=True)
     try:
-        fd = services.get_front_desk_summary()
+        fd = _read("get_front_desk_summary")
         data["sections"]["front_desk"] = fd
         insights["snapshot"].append(
             f"Today: arrivals {fd.get('arrivals_today', 0)}, departures {fd.get('departures_today', 0)}, occupancy {fd.get('occupancy_pct', 0)}% (clean {fd.get('clean', 0)}, dirty {fd.get('dirty', 0)}, maint {fd.get('maint', 0)})."
@@ -677,7 +542,7 @@ def tool_business_partner_briefing(args=None):
     except Exception:
         logger.debug("assistant.business_partner_briefing: front desk summary unavailable", exc_info=True)
     try:
-        pl = services.report_pl_statement(start, end)
+        pl = _read("report_pl_statement", start, end)
         data["sections"]["pl"] = pl
         if isinstance(pl, dict):
             rev = float(pl.get("revenue", pl.get("total_revenue", pl.get("net_revenue", 0))) or 0)
@@ -697,7 +562,7 @@ def tool_business_partner_briefing(args=None):
     except Exception:
         logger.debug("assistant.business_partner_briefing: P&L unavailable for %s..%s", start, end, exc_info=True)
     try:
-        occ = services.get_occupancy_for_window(start, end)
+        occ = _read("get_occupancy_for_window", start, end)
         data["sections"]["occupancy"] = occ
         pct = float(occ.get("pct", occ.get("occupancy_pct", 0)) or 0)
         insights["snapshot"].append(
@@ -750,7 +615,7 @@ def tool_business_partner_briefing(args=None):
             "assistant.business_partner_briefing: top sellers unavailable for %s..%s", start, end, exc_info=True
         )
     try:
-        integ = services.verify_ledger_integrity()
+        integ = _read("verify_ledger_integrity")
         data["sections"]["integrity"] = integ
         if integ.get("ok"):
             insights["good"].append("Ledger/data integrity check: OK.")
@@ -783,15 +648,15 @@ def tool_business_partner_briefing(args=None):
 
 def tool_get_app_update_status(args=None):
     try:
-        from .. import updater
+        from ..commands import execute_action
 
-        local = updater.get_local_state()
+        out = execute_action("get_app_update_status", args or {}).unwrap()
         notes = [
             "Use Settings → App updates → Check for updates (web UI) to see available updates, changelog, and apply safely while preserving data (DB/exports/invoices).",
             "For git-based installs, apply uses fast-forward pull only; restart the app after a successful update.",
             "Create/verify a backup before applying updates in production-like environments; runtime data is preserved.",
         ]
-        return {"app_version": local.get("app_version"), "local": local, "how_to_check": notes[0], "notes": notes}
+        return {**out, "how_to_check": notes[0], "notes": notes}
     except Exception as e:
         return {"error": str(e)}
 
@@ -799,9 +664,9 @@ def tool_get_app_update_status(args=None):
 def tool_get_health_diagnostics(args=None):
     """Read-only doctor/health diagnostics (paths, schema, integrity, batch-stock, printer, backup/restore, update)."""
     try:
-        from .. import doctor
+        from ..commands import execute_action
 
-        report = doctor.collect_health(check_updates=False)
+        report = execute_action("get_health_diagnostics", {"check_updates": False}).unwrap()
         return {
             "ok": report.get("ok"),
             "checked_at": report.get("checked_at"),
@@ -830,7 +695,7 @@ def tool_get_expiring_batches(args=None):
             logger.debug("assistant.tool_get_expiring_batches: invalid days=%r", days, exc_info=True)
             days = None
         include_expired = bool(args.get("include_expired", True))
-        rows = services.get_expiring_batches(days, include_expired=include_expired)
+        rows = _read("get_expiring_batches", days, include_expired=include_expired)
         out = [dict(r) for r in (rows or [])]
         return {"batches": out, "count": len(out), "within_days": days, "include_expired": include_expired}
     except Exception as e:
@@ -858,8 +723,12 @@ def tool_list_inventory_batches(args=None):
             )
             expiring_within_days = None
         include_depleted = bool(args.get("include_depleted", False))
-        rows = services.list_inventory_batches(
-            item_id=item_id, status=status, expiring_within_days=expiring_within_days, include_depleted=include_depleted
+        rows = _read(
+            "list_inventory_batches",
+            item_id=item_id,
+            status=status,
+            expiring_within_days=expiring_within_days,
+            include_depleted=include_depleted,
         )
         out = [dict(r) for r in (rows or [])]
         return {"batches": out, "count": len(out), "item_id": item_id}
@@ -869,40 +738,24 @@ def tool_list_inventory_batches(args=None):
 
 def tool_trace_barcode(args=None):
     try:
-        code = ((args or {}).get("code") or (args or {}).get("barcode") or (args or {}).get("sku") or "").strip()
+        from ..commands import execute_action
+
+        args = args or {}
+        code = (args.get("code") or args.get("barcode") or args.get("sku") or "").strip()
         if not code:
             return {"error": "Provide a barcode/SKU/lot code to trace."}
-        res = services.resolve_barcode(code)
-        # enrich batch with recent movements if batch found
-        if res.get("type") == "batch" and res.get("batch"):
-            try:
-                bid = (res["batch"] or {}).get("id")
-                if bid:
-                    from ..db import connect
-
-                    logs = (
-                        connect()
-                        .execute(
-                            "SELECT at, change_type, quantity, reference, unit_cost, balance_after FROM inventory_logs WHERE batch_id=? ORDER BY id DESC LIMIT 20",
-                            (bid,),
-                        )
-                        .fetchall()
-                    )
-                    res["batch_movements"] = [dict(r) for r in logs]
-            except Exception:
-                logger.debug(
-                    "assistant.tool_trace_barcode: failed to load batch movements for code=%r", code, exc_info=True
-                )
-        return res
+        return execute_action(
+            "trace_barcode",
+            {"code": code, "include_movements": True, "movement_limit": 20},
+            ActionContext(source="assistant"),
+        ).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
 
 def tool_search_reservations(args=None):
-    """Search/list reservations by guest name, status, id, source/segment, or date range (read-only)."""
+    """Thin assistant adapter over the shared reservation-search query."""
     try:
-        from ..db import connect
-
         args = args or {}
         q = (args.get("query") or args.get("q") or "").strip()
         status = (args.get("status") or "").strip()
@@ -916,58 +769,24 @@ def tool_search_reservations(args=None):
             limit = 30
         if limit > 100:
             limit = 100
-        where = ["1=1"]
-        params = []
-        if rid:
-            where.append("r.id = ?")
-            params.append(rid)
-        if q:
-            like = f"%{q}%"
-            where.append(
-                "(r.guest_name LIKE ? OR CAST(r.id AS TEXT) LIKE ? OR COALESCE(r.source,'') LIKE ? OR COALESCE(r.source_detail,'') LIKE ? OR COALESCE(r.market_segment,'') LIKE ? OR COALESCE(rm.room_number,'') LIKE ?)"
-            )
-            params.extend([like, like, like, like, like, like])
-        if status:
-            where.append("r.status = ?")
-            params.append(status)
-        if source:
-            where.append("COALESCE(r.source,'') LIKE ?")
-            params.append(f"%{source}%")
-        if market_segment:
-            where.append("COALESCE(r.market_segment,'') LIKE ?")
-            params.append(f"%{market_segment}%")
-        if start:
-            where.append("date(r.check_in_date) >= date(?)")
-            params.append(start)
-        if end:
-            where.append("date(r.check_out_date) <= date(?)")
-            params.append(end)
-        sql = f"""
-            SELECT r.id, r.guest_name, r.status, r.check_in_date, r.check_out_date, r.agreed_nightly_rate,
-                   r.source, COALESCE(r.source_detail,'') AS source_detail, COALESCE(r.market_segment,'') AS market_segment,
-                   r.created_at, rm.room_number, rm.room_type
-            FROM reservations r
-            LEFT JOIN rooms rm ON r.room_id = rm.id
-            WHERE {" AND ".join(where)}
-            ORDER BY r.check_in_date DESC, r.id DESC
-            LIMIT ?
-        """
-        params.append(limit)
-        rows = connect().execute(sql, tuple(params)).fetchall()
-        out = [dict(r) for r in rows]
-        return {
-            "reservations": out,
-            "count": len(out),
-            "filters": {
+        from ..commands import execute_action
+
+        return execute_action(
+            "search_reservations",
+            {
                 "query": q,
+                "reservation_id": rid,
                 "status": status,
                 "source": source,
                 "market_segment": market_segment,
                 "start": start,
                 "end": end,
-                "reservation_id": rid,
+                "limit": limit,
+                "include_deleted": bool(args.get("include_deleted", False)),
+                "order": args.get("order") or "id_desc",
             },
-        }
+            ActionContext(source="assistant"),
+        ).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
@@ -984,11 +803,15 @@ def tool_search_inventory(args=None):
             limit = 40
         if limit > 150:
             limit = 150
-        rows = services.get_inventory_items(
-            query=q, category=category, stock_filter=stock_filter, include_inactive=False
-        )
+        from ..commands import execute_action
+
+        rows = execute_action(
+            "search_inventory",
+            {"query": q, "category": category, "stock_filter": stock_filter, "limit": limit},
+            ActionContext(source="assistant"),
+        ).unwrap()
         items = []
-        for r in (rows or [])[:limit]:
+        for r in rows or []:
             d = dict(r) if hasattr(r, "keys") else (r if isinstance(r, dict) else {})
             items.append(
                 {
@@ -1015,7 +838,8 @@ def tool_get_inventory_item(args=None):
         item_id = _safe_int((args or {}).get("item_id") or (args or {}).get("id"))
         if not item_id:
             return {"error": "item_id is required"}
-        row = services.get_inventory_item(item_id)
+
+        row = _read("get_inventory_item", item_id)
         if not row:
             return {"error": f"Inventory item #{item_id} not found"}
         d = dict(row) if hasattr(row, "keys") else row
@@ -1025,120 +849,34 @@ def tool_get_inventory_item(args=None):
 
 
 def tool_get_walkin_sales_summary(args=None):
-    """Summarize recent walk-in (non-reservation) POS sales and payments (read-only). Works without rooms/reservations."""
+    """Thin assistant adapter over shared walk-in totals."""
     try:
         args = args or {}
         limit_pos = int(args.get("limit_pos") or args.get("limit") or 30)
         limit_pay = int(args.get("limit_payments") or 20)
-        if limit_pos < 1:
-            limit_pos = 30
-        if limit_pos > 100:
-            limit_pos = 100
-        if limit_pay < 1:
-            limit_pay = 20
-        if limit_pay > 100:
-            limit_pay = 100
-        pos_rows = services.list_walkin_pos(limit=limit_pos) or []
-        pay_rows = services.list_walkin_payments(limit=limit_pay) or []
+        from ..commands import execute_action
 
-        pos_items = []
-        gross_total = 0.0
-        qty_total = 0.0
-        for r in pos_rows:
-            d = dict(r) if hasattr(r, "keys") else r
-            qty = float(d.get("quantity") or 0)
-            unit = float(d.get("unit_price") or 0)
-            tax = float(d.get("tax_amount") or 0)
-            gross = unit * qty + tax
-            gross_total += gross
-            qty_total += qty
-            pos_items.append(
-                {
-                    "id": d.get("id"),
-                    "created_at": d.get("created_at"),
-                    "item_description": d.get("item_description"),
-                    "quantity": qty,
-                    "unit_price": unit,
-                    "gross": round(gross, 2),
-                    "lot_code": d.get("lot_code"),
-                }
-            )
-        payments = []
-        paid_total = 0.0
-        for r in pay_rows:
-            d = dict(r) if hasattr(r, "keys") else r
-            amt = float(d.get("amount") or 0)
-            if not d.get("voided_at"):
-                paid_total += amt
-            payments.append(
-                {
-                    "id": d.get("id"),
-                    "at": d.get("at"),
-                    "amount": round(amt, 2),
-                    "method": d.get("method"),
-                    "payment_type": d.get("payment_type"),
-                    "notes": d.get("notes"),
-                    "voided_at": d.get("voided_at"),
-                }
-            )
-        return {
-            "walkin_pos": pos_items,
-            "walkin_pos_count": len(pos_items),
-            "walkin_pos_gross_total": round(gross_total, 2),
-            "walkin_pos_qty_total": round(qty_total, 2),
-            "walkin_payments": payments,
-            "walkin_payments_count": len(payments),
-            "walkin_payments_total": round(paid_total, 2),
-            "note": "Walk-in POS/sales are not linked to room reservations and work for product/meal sales.",
-        }
+        return execute_action(
+            "get_walkin_sales_summary",
+            {"limit_pos": limit_pos, "limit_payments": limit_pay},
+            ActionContext(source="assistant"),
+        ).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
 
 def tool_get_payments_summary(args=None):
-    """Summarize payments (including walk-ins) for a period by method (read-only)."""
+    """Thin assistant adapter over shared payment totals."""
     try:
         args = args or {}
         start, end = args.get("start"), args.get("end")
         if not start or not end:
             start, end = _parse_date_range(args.get("range") or "")
-        from ..db import connect
+        from ..commands import execute_action
 
-        rows = (
-            connect()
-            .execute(
-                """
-            SELECT method, COUNT(*) AS n, SUM(amount) AS total
-            FROM payments
-            WHERE voided_at IS NULL AND date(at) >= ? AND date(at) <= ?
-            GROUP BY method ORDER BY total DESC
-        """,
-                (start, end),
-            )
-            .fetchall()
-        )
-        by_method = [
-            {"method": r["method"] or "Unknown", "count": r["n"], "total": round(float(r["total"] or 0), 2)}
-            for r in rows
-        ]
-        total = round(sum(x["total"] for x in by_method), 2)
-        walkin_rows = (
-            connect()
-            .execute(
-                """
-            SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total
-            FROM payments WHERE voided_at IS NULL AND reservation_id IS NULL AND date(at) >= ? AND date(at) <= ?
-        """,
-                (start, end),
-            )
-            .fetchone()
-        )
-        walkin = (
-            {"count": int(walkin_rows["n"] or 0), "total": round(float(walkin_rows["total"] or 0), 2)}
-            if walkin_rows
-            else {"count": 0, "total": 0.0}
-        )
-        return {"start": start, "end": end, "by_method": by_method, "total": total, "walkin_payments": walkin}
+        return execute_action(
+            "get_payments_summary", {"start": start, "end": end}, ActionContext(source="assistant")
+        ).unwrap()
     except Exception as e:
         return {"start": start, "end": end, "error": str(e)}
 
@@ -1146,7 +884,8 @@ def tool_get_payments_summary(args=None):
 def tool_list_reservation_groups(args=None):
     try:
         status = (args or {}).get("status", "")
-        groups = services.list_reservation_groups(status=status) if hasattr(services, "list_reservation_groups") else []
+
+        groups = _read("list_reservation_groups", status=status)
         # keep payload compact
         out = []
         for g in (groups or [])[:50]:
@@ -1184,7 +923,7 @@ def tool_list_reservation_groups(args=None):
 def tool_list_packages(args=None):
     try:
         active_only = bool((args or {}).get("active_only", False))
-        pkgs = services.list_packages(active_only=active_only) if hasattr(services, "list_packages") else []
+        pkgs = _read("list_packages", active_only=active_only) or []
         out = []
         for p in (pkgs or [])[:50]:
             items = []
@@ -1218,15 +957,9 @@ def tool_list_packages(args=None):
 
 def tool_get_cash_shifts(args=None):
     try:
-        if not hasattr(services, "list_cash_shifts"):
-            return {"error": "cash shift tools unavailable"}
-        open_shift = services.get_open_cash_shift() if hasattr(services, "get_open_cash_shift") else None
-        shifts = services.list_cash_shifts(limit=int((args or {}).get("limit") or 20))
-        movements = (
-            services.list_cash_movements(open_shift["id"])
-            if (open_shift and hasattr(services, "list_cash_movements"))
-            else []
-        )
+        open_shift = _read("get_open_cash_shift") or None
+        shifts = _read("list_cash_shifts", limit=int((args or {}).get("limit") or 20))
+        movements = _read("list_cash_movements", open_shift["id"]) if open_shift else []
         return {
             "open_shift": open_shift,
             "open_shift_movements": movements[:30],
@@ -1238,9 +971,7 @@ def tool_get_cash_shifts(args=None):
 
 def tool_list_night_audit_runs(args=None):
     try:
-        if not hasattr(services, "list_night_audit_runs"):
-            return {"error": "night audit tools unavailable"}
-        runs = services.list_night_audit_runs(limit=int((args or {}).get("limit") or 20))
+        runs = _read("list_night_audit_runs", limit=int((args or {}).get("limit") or 20))
         # parse json fields for readability
         out = []
         for r in (runs or [])[:20]:
@@ -1259,8 +990,6 @@ def tool_list_night_audit_runs(args=None):
 
 def tool_list_room_blocks(args=None):
     try:
-        if not hasattr(services, "list_room_blocks"):
-            return {"error": "room block tools unavailable"}
         args = args or {}
         room_id = _safe_int(args.get("room_id"))
         status = (args.get("status") or "").strip().lower()
@@ -1270,7 +999,7 @@ def tool_list_room_blocks(args=None):
             status = ""
         elif not status:
             status = "active"
-        blocks = services.list_room_blocks(room_id=room_id, status=status)
+        blocks = _read("list_room_blocks", room_id=room_id, status=status)
         return {"room_blocks": (blocks or [])[:100], "count": len(blocks or []), "status_filter": status or "all"}
     except Exception as e:
         return {"error": str(e)}
@@ -1278,11 +1007,9 @@ def tool_list_room_blocks(args=None):
 
 def tool_list_housekeeping_tasks(args=None):
     try:
-        if not hasattr(services, "list_housekeeping_tasks"):
-            return {"error": "housekeeping task tools unavailable"}
         status = (args or {}).get("status") or ""
         room_id = _safe_int((args or {}).get("room_id"))
-        tasks = services.list_housekeeping_tasks(status=status, room_id=room_id)
+        tasks = _read("list_housekeeping_tasks", status=status, room_id=room_id)
         return {"housekeeping_tasks": (tasks or [])[:100], "count": len(tasks or []), "status_filter": status}
     except Exception as e:
         return {"error": str(e)}
@@ -1294,9 +1021,7 @@ def tool_list_reservation_packages(args=None):
         rid = _safe_int((args or {}).get("reservation_id") or (args or {}).get("id"))
         if not rid:
             return {"error": "reservation_id is required"}
-        if not hasattr(services, "list_reservation_packages"):
-            return {"error": "reservation packages unavailable"}
-        rows = services.list_reservation_packages(rid)
+        rows = _read("list_reservation_packages", rid)
         out = []
         for r in (rows or [])[:50]:
             d = dict(r)
@@ -1321,9 +1046,7 @@ def tool_get_reservation_group(args=None):
         gid = _safe_int((args or {}).get("group_id") or (args or {}).get("id"))
         if not gid:
             return {"error": "group_id is required"}
-        if not hasattr(services, "get_reservation_group"):
-            return {"error": "reservation groups unavailable"}
-        g = services.get_reservation_group(gid)
+        g = _read("get_reservation_group", gid)
         if not g:
             return {"error": f"Group #{gid} not found"}
         # compact members
@@ -1354,11 +1077,8 @@ def tool_get_reservation_group(args=None):
 def tool_get_housekeeping_ops_report(args=None):
     """Grounded housekeeping operations report (rooms/tasks/blocks)."""
     try:
-        if hasattr(services, "report_housekeeping_ops"):
-            report = services.report_housekeeping_ops()
-            return {"report": report}
-        # fallback compose
-        return {"error": "housekeeping ops report unavailable"}
+        report = _read("report_housekeeping_ops")
+        return {"report": report}
     except Exception as e:
         return {"error": str(e)}
 
@@ -1366,9 +1086,7 @@ def tool_get_housekeeping_ops_report(args=None):
 def tool_list_rate_rules(args=None):
     try:
         active_only = bool((args or {}).get("active_only", False))
-        if not hasattr(services, "list_rate_rules"):
-            return {"error": "rate rules unavailable"}
-        rules = services.list_rate_rules(active_only=active_only)
+        rules = _read("list_rate_rules", active_only=active_only)
         return {"rate_rules": (rules or [])[:100], "count": len(rules or []), "active_only": active_only}
     except Exception as e:
         return {"error": str(e)}
@@ -1377,9 +1095,7 @@ def tool_list_rate_rules(args=None):
 def tool_list_service_catalog(args=None):
     try:
         active_only = bool((args or {}).get("active_only", True))
-        if not hasattr(services, "list_service_catalog"):
-            return {"error": "service catalog unavailable"}
-        items = services.list_service_catalog(active_only=active_only)
+        items = _read("list_service_catalog", active_only=active_only)
         return {"service_catalog": (items or [])[:100], "count": len(items or []), "active_only": active_only}
     except Exception as e:
         return {"error": str(e)}
@@ -1388,9 +1104,7 @@ def tool_list_service_catalog(args=None):
 def tool_list_discount_vouchers(args=None):
     try:
         active_only = bool((args or {}).get("active_only", False))
-        if not hasattr(services, "list_discount_vouchers"):
-            return {"error": "discount vouchers unavailable"}
-        items = services.list_discount_vouchers(active_only=active_only)
+        items = _read("list_discount_vouchers", active_only=active_only)
         # avoid exposing sensitive internals beyond operational fields
         out = []
         for v in (items or [])[:100]:
@@ -1404,11 +1118,9 @@ def tool_list_discount_vouchers(args=None):
 def tool_list_approvals(args=None):
     try:
         args = args or {}
-        if not hasattr(services, "list_approvals"):
-            return {"error": "approvals unavailable"}
         status = (args.get("status") or "").strip()
         limit = min(int(args.get("limit") or 50), 100)
-        items = services.list_approvals(status=status, limit=limit)
+        items = _read("list_approvals", status=status, limit=limit)
         return {"approvals": items or [], "count": len(items or []), "status_filter": status or None}
     except Exception as e:
         return {"error": str(e)}
@@ -1417,12 +1129,10 @@ def tool_list_approvals(args=None):
 def tool_get_approval(args=None):
     try:
         args = args or {}
-        if not hasattr(services, "get_approval"):
-            return {"error": "approvals unavailable"}
         aid = int(args.get("approval_id") or args.get("id") or 0)
         if not aid:
             return {"error": "approval_id is required"}
-        item = services.get_approval(aid)
+        item = _read("get_approval", aid)
         if not item:
             return {"error": f"Approval #{aid} not found"}
         return {"approval": item}
@@ -1436,14 +1146,16 @@ def tool_verify_reservation_financials(args=None):
         rid = _safe_int(args.get("reservation_id") or args.get("id"))
         if not rid:
             return {"error": "reservation_id is required"}
-        if not hasattr(services, "verify_reservation_financials"):
-            return {"error": "reservation financial integrity check unavailable"}
-        return services.verify_reservation_financials(rid)
+        from ..commands import execute_action
+
+        return execute_action(
+            "verify_reservation_financials", {"reservation_id": rid}, service_provider=services
+        ).unwrap()
     except Exception as e:
         return {"error": str(e)}
 
 
-TOOLS = {
+_READ_TOOL_SPECS = {
     "list_capabilities": {
         "fn": tool_list_capabilities,
         "description": "List assistant capabilities.",
@@ -1979,24 +1691,53 @@ TOOLS = {
 }
 
 
-# B1 canonical metadata: all existing TOOLS are read-only.
-_TOOL_METADATA_DEFAULTS = {
-    "tier": "read",
-    "required_slots": [],
-    "optional_slots": [],
-    "requires_confirmation": False,
-    "requires_unlock": False,
-    "idempotency_required": False,
-    "mcp_exposed": True,
-}
-for _tool_name, _tool_spec in TOOLS.items():
-    if not isinstance(_tool_spec, dict):
-        continue
-    for _mk, _mv in _TOOL_METADATA_DEFAULTS.items():
-        _tool_spec.setdefault(_mk, _mv if not isinstance(_mv, list) else list(_mv))
-    _tool_spec.setdefault("read_only", True)
-    if not str(_tool_spec.get("audit_action") or "").strip():
-        _tool_spec["audit_action"] = f"tool.{_tool_name}"
+# B1 canonical metadata: all existing read tools are read-only.
+# `TOOLS` is a generated read-tool schema view over canonical read-tool specs;
+# it is not an independently maintained registry.  The dict stays mutable for
+# backward-compatible patching.
+from .. import action_registry as _action_registry
+
+_READ_TOOL_METADATA_DEFAULTS = dict(_action_registry.READ_TOOL_METADATA_DEFAULTS)
+
+# Generated write-action schemas for preview + execution consumers.  `TOOLS`
+# remains read-only; these are canonical views, not separately maintained
+# schemas.
+ACTION_SCHEMAS: dict[str, dict] = _action_registry.assistant_schemas()
+PREVIEW_SCHEMAS: dict[str, dict] = _action_registry.preview_schemas()
+PROPOSAL_SCHEMAS: dict[str, dict] = _action_registry.proposal_schemas()
+EXECUTION_SCHEMAS: dict[str, dict] = _action_registry.execution_schemas()
+
+
+def _build_tools(specs: dict[str, dict]) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for tool_name, tool_spec in specs.items():
+        if not isinstance(tool_spec, dict):
+            continue
+        spec = dict(tool_spec)
+        for mk, mv in _READ_TOOL_METADATA_DEFAULTS.items():
+            spec.setdefault(mk, list(mv) if isinstance(mv, list) else mv)
+        spec.setdefault("read_only", True)
+        if not str(spec.get("audit_action") or "").strip():
+            spec["audit_action"] = f"tool.{tool_name}"
+        out[tool_name] = spec
+        # Register canonical read-tool schema into the one unified registry.
+        _action_registry.UNIFIED.attach_read_tool(
+            _action_registry.UnifiedActionSpec(
+                name=tool_name,
+                kind="read_tool",
+                description=str(spec.get("description") or ""),
+                read_only=True,
+                tier="read",
+                mcp_exposed=bool(spec.get("mcp_exposed", True)),
+                audit_action=str(spec.get("audit_action") or ""),
+                parameters=spec.get("parameters") if isinstance(spec.get("parameters"), dict) else {},
+                fn=spec.get("fn") if callable(spec.get("fn")) else None,
+            )
+        )
+    return out
+
+
+TOOLS: dict[str, dict] = _build_tools(_READ_TOOL_SPECS)
 
 
 def execute_tool(name: str, args: dict | None = None, ctx: dict | None = None) -> dict:

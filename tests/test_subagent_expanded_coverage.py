@@ -1,3 +1,4 @@
+import inspect
 import json
 import sqlite3
 from datetime import datetime, timedelta
@@ -634,12 +635,17 @@ def test_integrity_detects_batch_stock_issues(fresh_db):
         fn = getattr(services, name, None)
         if callable(fn):
             try:
-                fn()  # best-effort if exists
-            except TypeError:
-                try:
+                params = list(inspect.signature(fn).parameters.values())
+                positional = [
+                    param
+                    for param in params
+                    if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                ]
+                required_first = bool(positional and positional[0].default is inspect.Parameter.empty)
+                if required_first:
                     fn("secret123")
-                except Exception:
-                    pass
+                else:
+                    fn()  # best-effort if exists
             except Exception:
                 # reconciliation helper existence is environment-specific; integrity detection above is the core contract
                 pass

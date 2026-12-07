@@ -2,6 +2,7 @@ from __future__ import annotations
 from datetime import datetime
 from fastapi import APIRouter, Request
 from app_core import paths, services, storage
+from app_core.commands import read_service
 from ui.web import deps
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect
@@ -35,6 +36,7 @@ def reports(request: Request, tab: str = "generate"):
             prefixes = ["exports/", "invoices/"]
             try:
                 from app_core import tenant as _tenant
+
                 tid = storage._normalize_key(_tenant.get_current_tenant_id() or _tenant.DEFAULT_TENANT_ID)
                 prefixes = [f"tenants/{tid}/exports/", f"tenants/{tid}/invoices/", "exports/", "invoices/"]
             except Exception:
@@ -42,12 +44,12 @@ def reports(request: Request, tab: str = "generate"):
             for prefix in prefixes:
                 for key in st.list(prefix):
                     if prefix.endswith("exports/"):
-                        name = key[len(prefix):] if key.startswith(prefix) else key
+                        name = key[len(prefix) :] if key.startswith(prefix) else key
                         if name and name not in seen_exports:
                             exports.append({"name": name, "kind": "export"})
                             seen_exports.add(name)
                     elif prefix.endswith("invoices/"):
-                        name = key[len(prefix):] if key.startswith(prefix) else key
+                        name = key[len(prefix) :] if key.startswith(prefix) else key
                         if name and name not in seen_invoices:
                             invoices.append({"name": name, "kind": "invoice"})
                             seen_invoices.add(name)
@@ -63,7 +65,7 @@ def reports(request: Request, tab: str = "generate"):
             "title": "Reports & Analytics",
             "start": month_start,
             "end": today,
-            "presets": services.list_analytics_presets(),
+            "presets": read_service("list_analytics_presets"),
             "exports": exports[:100],
             "invoices": invoices,
             "active_tab": tab,
@@ -81,34 +83,35 @@ async def run_report(request: Request):
     day = form.get("day") or end or start or datetime.now().strftime("%Y-%m-%d")
     try:
         if kind == "daily_ops":
-            text = services.report_daily_ops(day)
+            text = read_service("report_daily_ops", day)
             label = day
         elif kind == "front_desk":
-            text = services.report_front_desk_summary(day)
+            text = read_service("report_front_desk_summary", day)
             label = day
         elif kind == "housekeeping_ops":
-            text = services.report_housekeeping_ops()
+            text = read_service("report_housekeeping_ops")
             label = "current"
         elif kind == "groups":
-            text = services.report_reservation_groups()
+            text = read_service("report_reservation_groups")
             label = "current"
         elif kind == "packages":
-            text = services.report_packages_summary()
+            text = read_service("report_packages_summary")
             label = "current"
         elif kind == "shifts":
-            text = services.report_cash_shifts_summary()
+            text = read_service("report_cash_shifts_summary")
             label = "recent"
         elif kind == "night_audit":
-            text = services.report_night_audit_summary()
+            text = read_service("report_night_audit_summary")
             label = "recent"
         else:
-            text = {
-                "pl": services.report_pl_statement,
-                "cash": services.report_cash_flow,
-                "vat": services.report_vat,
-                "payments": services.report_payment_methods,
-                "occupancy": services.report_occupancy,
-            }.get(kind, services.report_pl_statement)(start, end)
+            _kinds = {
+                "pl": "report_pl_statement",
+                "cash": "report_cash_flow",
+                "vat": "report_vat",
+                "payments": "report_payment_methods",
+                "occupancy": "report_occupancy",
+            }
+            text = read_service(_kinds.get(kind, "report_pl_statement"), start, end)
             label = f"{start} to {end}" if start and end else kind
         deps.add_flash(request, "Report generated", "success")
         return render(
