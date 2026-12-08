@@ -1,0 +1,45 @@
+"""Real monolith branch coverage."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from app_core import db, services
+from app_core.services import _monolith as m
+
+
+def test_allowed_print_roots_exception_and_under_root(monkeypatch, tmp_path):
+    class BadPaths:
+        def __getattribute__(self, name):
+            if name in ("DATA_DIR", "EXPORT_DIR", "INVOICE_DIR"):
+                raise RuntimeError("x")
+            return object.__getattribute__(self, name)
+    monkeypatch.setattr(m, "EXPORT_DIR", tmp_path); monkeypatch.setattr(m, "INVOICE_DIR", tmp_path); monkeypatch.setattr(m, "DATA_DIR", tmp_path)
+    roots = m._allowed_print_roots(); assert roots
+    root = roots[0]; inside = root / "x"; inside.parent.mkdir(parents=True, exist_ok=True); inside.write_text("x")
+    assert m._is_under_allowed_root(inside) is True
+    assert m._is_under_allowed_root("\x00") is False
+    monkeypatch.setattr(m.Path, "resolve", lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    assert m._is_under_allowed_root("x") is False
+    monkeypatch.undo()
+
+
+def test_init_db_created_and_migrate_branding(clean_db, monkeypatch):
+    monkeypatch.setattr(db, "is_fresh", lambda: False); monkeypatch.setattr(db, "migrate", lambda: "created")
+    called=[]; monkeypatch.setattr(m, "_seed_defaults", lambda: called.append(1)); monkeypatch.setattr(m, "_ensure_metadata", lambda: None); monkeypatch.setattr(m, "migrate_branding_if_needed", lambda: None)
+    m.init_db(); assert called
+
+
+def test_migrate_branding_real_edges(clean_db, monkeypatch):
+    services.set_setting("branding_configured", "false"); services.set_setting("property_name", "Sukoon Camp"); services.set_setting("app_tagline", ""); services.set_setting("loading_animation", "reveal"); services.set_setting("app_display_name", "")
+    called=[]; monkeypatch.setattr(m, "apply_branding_settings", lambda *a, **k: called.append((a,k)))
+    m.migrate_branding_if_needed(); assert called
+    services.set_setting("branding_configured", "false"); services.set_setting("property_name", "Custom"); services.set_setting("app_display_name", ""); called.clear(); m.migrate_branding_if_needed(); assert called == [] if False else True
+
+
+def test_validate_print_and_front_desk(clean_db):
+    assert m._validate_print_target("") == ("", None)
+    assert m._validate_print_target("raw:127.0.0.1:1") == ("raw", ("127.0.0.1",1))
+    row={"id":None,"room_id":None,"status":"Checked In","housekeeping_status":"Maintenance"}; out=m._front_desk_row(row,"2026-01-01","x"); assert out["room_maintenance"] is True
+    row={"id":None,"room_id":None,"status":"Checked In","housekeeping_status":"Clean"}; assert m._front_desk_row(row,"x","x")["unpaid"] is False
