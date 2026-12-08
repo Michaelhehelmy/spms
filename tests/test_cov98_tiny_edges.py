@@ -50,3 +50,5 @@ def test_form_optional_and_float_edges():
     assert f.form_optional_float({"x": "1.5"}, "x") == 1.5
     with pytest.raises(ValueError): f.form_bool({"x": object()}, "x")
     assert f.form_bool({"x": False}, "x", True) is False
+    for value in ("0", "false", "no", "off"):
+        assert f.form_bool({"x": value}, "x", True) is False
