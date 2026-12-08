@@ -351,3 +351,13 @@ def test_delete_file_missing_and_safe_download_remaining(tmp_path, monkeypatch, 
         handler.redirect_request(None, None, 302, "", {}, "http://evil.example/x")
     monkeypatch.setattr(mo, "update_job", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
     mo._safe_download("https://github.com/x", dest, jid)
+
+
+def test_clear_caches_exception_fallbacks(monkeypatch):
+    from app_core.assistant import brain, feedback
+
+    def bad_clear(): raise RuntimeError("clear")
+    def bad_brain(force=True): raise RuntimeError("brain")
+    monkeypatch.setattr(feedback, "clear_ml_caches", bad_clear)
+    monkeypatch.setattr(brain, "load_brain", bad_brain)
+    mo._clear_caches()
