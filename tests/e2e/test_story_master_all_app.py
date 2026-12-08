@@ -266,5 +266,5 @@ def test_story_master_all_app(e2e_server_fresh, page):
     except Exception:
         pass
 
-    if getattr(page, "_demo_mode", False):
+    if getattr(page, "_demo_mode", False) and os.environ.get("E2E_DEMO", "").strip().lower() in {"1", "true", "yes", "on", "demo"}:
         record_video(page, "00_spms_full_app_demo", trim_start=1.0, speed=0.9)
