@@ -70,3 +70,28 @@ def test_current_tenant_safe_and_front_desk_exception(monkeypatch):
     monkeypatch.setattr(tenant,"get_current_tenant_id",lambda: "t"); assert m._current_tenant_id_safe()=="t"
     monkeypatch.setattr(m,"get_room",lambda room_id: (_ for _ in ()).throw(RuntimeError("x"))); monkeypatch.setattr(m,"calculate_guest_balance",lambda rid: (_ for _ in ()).throw(RuntimeError("x"))); out=m._front_desk_row({"id":1,"room_id":1},"x","x"); assert out["balance_due"]==0.0
     monkeypatch.setattr(m,"get_room",lambda room_id: None); monkeypatch.setattr(m,"calculate_guest_balance",lambda rid: "bad"); out=m._front_desk_row({"id":1,"room_id":1},"x","x"); assert out["balance_due"]==0.0
+
+def test_print_text_label_inner_and_outer_error_paths(tmp_path, monkeypatch):
+    import os
+    exports=tmp_path/"exports"; monkeypatch.setattr(m,"EXPORT_DIR",exports); monkeypatch.setattr(m,"print_to_printer",lambda p,t:(True,"ok"))
+    real_open=os.open; real_close=os.close; real_fdopen=os.fdopen
+    # inner fdopen failure + close failure
+    def bad_fdopen(*a,**k): raise RuntimeError("fdopen")
+    def bad_close(fd): raise RuntimeError("close")
+    monkeypatch.setattr(os,"fdopen",bad_fdopen); monkeypatch.setattr(os,"close",bad_close)
+    with pytest.raises(ValueError): m._print_text_label("x","inner")
+    monkeypatch.setattr(os,"fdopen",real_fdopen); monkeypatch.setattr(os,"close",real_close)
+    # outer open failure
+    def bad_open(*a,**k): raise RuntimeError("open")
+    monkeypatch.setattr(os,"open",bad_open)
+    with pytest.raises(ValueError): m._print_text_label("x","outer")
+    monkeypatch.setattr(os,"open",real_open)
+    # outer dir close failure is swallowed
+    calls={"n":0}
+    def flaky_close(fd):
+        calls["n"]+=1
+        if calls["n"]==1: return real_close(fd)
+        raise RuntimeError("dir close")
+    # ensure inner close not called; normal fdopen, final dir close throws swallowed
+    monkeypatch.setattr(os,"close",real_close); monkeypatch.setattr(os,"close",flaky_close)
+    m._print_text_label("x","dir-close")
