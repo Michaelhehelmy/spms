@@ -89,7 +89,8 @@ def _validate_args_basic(args_schema: dict[str, Any] | None, args: dict[str, Any
     errors: list[str] = []
     schema = args_schema if isinstance(args_schema, dict) else {}
     required = schema.get("required") or []
-    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    properties_raw = schema.get("properties")
+    props = properties_raw if isinstance(properties_raw, dict) else {}
     for key in required:
         if key not in args or args.get(key) in (None, ""):
             errors.append(f"missing required arg: {key}")

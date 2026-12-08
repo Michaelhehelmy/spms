@@ -1036,7 +1036,13 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
         scores["ambiguous_needs_clarification"] += 1.2
     if tl.strip() in {"balance", "show me the balance", "what's the balance", "what is the balance"} and not rid:
         scores["ambiguous_needs_clarification"] += 1.3
-    if _has_any(tl, ["balance", "owe", "outstanding", "due"]) and _has_any(tl, ["reservation", "booking", "folio"]) and not rid and not gid and not gq:
+    if (
+        _has_any(tl, ["balance", "owe", "outstanding", "due"])
+        and _has_any(tl, ["reservation", "booking", "folio"])
+        and not rid
+        and not gid
+        and not gq
+    ):
         scores["ambiguous_needs_clarification"] += 1.1
     if (
         ("report for" in tl or "give me the report" in tl or "show me the report" in tl or "a report" == tl.strip())
@@ -1075,11 +1081,43 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
     active_domains = 0
     if report_hits > 0:
         active_domains += 1
-    if any(scores.get(k, 0) > 0 for k in ("guest_search", "guest_profile", "guest_portfolio", "guest_last_visit", "guest_top_items_last_visit", "guest_last_visit_spend", "guest_activity_bookings")):
+    if any(
+        scores.get(k, 0) > 0
+        for k in (
+            "guest_search",
+            "guest_profile",
+            "guest_portfolio",
+            "guest_last_visit",
+            "guest_top_items_last_visit",
+            "guest_last_visit_spend",
+            "guest_activity_bookings",
+        )
+    ):
         active_domains += 1
-    if any(scores.get(k, 0) > 0 for k in ("reservation_search", "reservation_summary", "reservation_balance", "reservation_pipeline", "reservation_groups", "reservation_group_detail", "reservation_packages_applied")):
+    if any(
+        scores.get(k, 0) > 0
+        for k in (
+            "reservation_search",
+            "reservation_summary",
+            "reservation_balance",
+            "reservation_pipeline",
+            "reservation_groups",
+            "reservation_group_detail",
+            "reservation_packages_applied",
+        )
+    ):
         active_domains += 1
-    if any(scores.get(k, 0) > 0 for k in ("inventory_search", "inventory_item_details", "inventory_alerts", "inventory_batches", "expiring_batches", "trace_barcode")):
+    if any(
+        scores.get(k, 0) > 0
+        for k in (
+            "inventory_search",
+            "inventory_item_details",
+            "inventory_alerts",
+            "inventory_batches",
+            "expiring_batches",
+            "trace_barcode",
+        )
+    ):
         active_domains += 1
     multi_domain = active_domains >= 2 and _has_any(tl, [" and ", " also ", " plus ", " as well as ", " then "])
     if (
@@ -1276,15 +1314,26 @@ def classify_intent(text: str, history=None) -> dict:
     # Tier 2: high-confidence rules win quickly
     r_conf = float(rl.get("confidence") or 0.0)
     r_margin = float(rl.get("margin") or 0.0)
-    if r_conf >= 0.72 and not rl.get("low_confidence") and rl.get("intent") not in ("capabilities_help", "ambiguous_needs_clarification"):
+    if (
+        r_conf >= 0.72
+        and not rl.get("low_confidence")
+        and rl.get("intent") not in ("capabilities_help", "ambiguous_needs_clarification")
+    ):
         # don't let weaker ML override strong rule
         if ml and ml.get("intent") in INTENT_LABELS and float(ml.get("confidence") or 0) > r_conf + 0.15:
             if rl.get("intent") != "unsupported_or_unsafe":
-                return {"intent": ml["intent"], "confidence": float(ml.get("confidence")), "slots": slots, "router": ml.get("router", "ml")}
+                return {
+                    "intent": ml["intent"],
+                    "confidence": float(ml.get("confidence") or 0),
+                    "slots": slots,
+                    "router": ml.get("router", "ml"),
+                }
         return rl
 
     # Tier 3: semantic router when rule is weak/ambiguous
-    use_semantic = r_conf < 0.72 or r_margin < 0.25 or rl.get("low_confidence") or rl.get("intent") == "capabilities_help"
+    use_semantic = (
+        r_conf < 0.72 or r_margin < 0.25 or rl.get("low_confidence") or rl.get("intent") == "capabilities_help"
+    )
     sem = semantic_classify(text) if use_semantic else None
     if sem and sem.get("intent") in INTENT_LABELS:
         # combine with rules

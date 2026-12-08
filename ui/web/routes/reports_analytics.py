@@ -77,10 +77,12 @@ def reports(request: Request, tab: str = "generate"):
 async def run_report(request: Request):
     form = await deps.get_form(request)
     deps.require_unlock(request)
-    kind = form.get("kind", "pl")
-    start = form.get("start")
-    end = form.get("end")
-    day = form.get("day") or end or start or datetime.now().strftime("%Y-%m-%d")
+    from ..form_utils import form_optional_str, form_str
+
+    kind = form_str(form, "kind", "pl") or "pl"
+    start = form_optional_str(form, "start")
+    end = form_optional_str(form, "end")
+    day = form_optional_str(form, "day") or end or start or datetime.now().strftime("%Y-%m-%d")
     try:
         if kind == "daily_ops":
             text = read_service("report_daily_ops", day)
@@ -126,9 +128,12 @@ async def analytics_export(request: Request):
     form = await deps.get_form(request)
     deps.require_unlock(request)
     try:
-        res = services.generate_unified_report(
-            form.get("preset", "management_pack"), form.get("start"), form.get("end")
-        )
+        from ..form_utils import form_optional_str, form_str
+
+        preset = form_str(form, "preset", "management_pack") or "management_pack"
+        start = form_optional_str(form, "start")
+        end = form_optional_str(form, "end")
+        res = services.generate_unified_report(preset, start, end)
         return flash_redirect(
             request,
             "/reports?tab=downloads",

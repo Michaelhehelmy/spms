@@ -156,7 +156,7 @@ class InMemoryJobQueue:
             idem = str(idempotency_key).strip() if idempotency_key not in (None, "") else None
             existing = self._find_idempotent(tenant, idem)
             if existing is not None:
-                return self._clone(existing)  # idempotent: no duplicate
+                return Job.from_dict(existing.to_dict())  # idempotent: no duplicate
 
             now = _utc_now_iso()
             job = Job(
@@ -175,7 +175,7 @@ class InMemoryJobQueue:
             self._order.append(job.id)
             if idem:
                 self._idempotency_index[(tenant, idem)] = job.id
-            return self._clone(job)
+            return Job.from_dict(job.to_dict())
 
     def dequeue(self, *, tenant_id: str | None = None) -> Job | None:
         with self._lock:
@@ -348,9 +348,20 @@ class SQLiteJobQueue:
                         last_error, result_json, created_at, updated_at, started_at, finished_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
-                        job.id, job.type, _json_dumps(job.payload), job.tenant_id, idem or "",
-                        job.status, job.attempts, job.max_attempts, job.last_error, _json_dumps(job.result),
-                        job.created_at, job.updated_at, job.started_at, job.finished_at,
+                        job.id,
+                        job.type,
+                        _json_dumps(job.payload),
+                        job.tenant_id,
+                        idem or "",
+                        job.status,
+                        job.attempts,
+                        job.max_attempts,
+                        job.last_error,
+                        _json_dumps(job.result),
+                        job.created_at,
+                        job.updated_at,
+                        job.started_at,
+                        job.finished_at,
                     ),
                 )
                 if not getattr(conn, "in_transaction", False):

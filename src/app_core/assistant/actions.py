@@ -70,6 +70,16 @@ def _norm_str(v: Any) -> str:
     return str(v or "").strip()
 
 
+def _mapping_or_empty(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    return {}
+
+
 def _now_iso_z() -> str:
     return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
 
@@ -279,8 +289,8 @@ def _pending_row_to_dict(row: Any) -> dict[str, Any] | None:
         "summary": (payload.get("summary") if isinstance(payload, Mapping) else "")
         or _summary_for(
             action_type,
-            prechecks if isinstance(prechecks, Mapping) else {},
-            payload.get("args") if isinstance(payload, Mapping) and isinstance(payload.get("args"), Mapping) else {},
+            _mapping_or_empty(prechecks),
+            _mapping_or_empty(payload.get("args") if isinstance(payload, Mapping) else None),
         ),
         "ui_context": payload.get("ui_context")
         if isinstance(payload, Mapping) and isinstance(payload.get("ui_context"), Mapping)
@@ -314,7 +324,7 @@ def save_pending_action(
     action_id = _norm_str(a.get("action_id") or a.get("id")) or _generate_action_id()
     action_type = _norm_str(a.get("action_type"))
     execute_type = _norm_str(a.get("execute_action_type")) or _map_propose_to_execute(action_type) or ""
-    ctx = a.get("ui_context") if isinstance(a.get("ui_context"), Mapping) else {}
+    ctx: Mapping[str, Any] = _mapping_or_empty(a.get("ui_context"))
     src = _norm_str(source) if source is not None else (_norm_str(a.get("source")) or _action_source(a, ctx))
     sid = (
         _norm_str(session_id)
@@ -323,14 +333,14 @@ def save_pending_action(
     )
     actr = _norm_str(actor) if actor is not None else (_norm_str(a.get("actor")) or _norm_str(ctx.get("actor")))
     idem = _idempotency_key_from(a, ctx, idempotency_key)
-    args = a.get("args") if isinstance(a.get("args"), Mapping) else {}
-    prechecks = a.get("prechecks") if isinstance(a.get("prechecks"), Mapping) else {}
-    result = (
-        a.get("result_json")
-        if isinstance(a.get("result_json"), Mapping)
-        else (a.get("result") if isinstance(a.get("result"), Mapping) else {})
+    args: Mapping[str, Any] = _mapping_or_empty(a.get("args"))
+    prechecks: Mapping[str, Any] = _mapping_or_empty(a.get("prechecks"))
+    result_json = a.get("result_json")
+    result_value = a.get("result")
+    result: Mapping[str, Any] = (
+        result_json if isinstance(result_json, Mapping) else (result_value if isinstance(result_value, Mapping) else {})
     )
-    payload = a.get("payload") if isinstance(a.get("payload"), Mapping) else {}
+    payload: Mapping[str, Any] = _mapping_or_empty(a.get("payload"))
     payload_obj = {
         **dict(payload),
         "args": dict(args),
@@ -875,9 +885,9 @@ def _exec_add_pos_item(args: Mapping[str, Any], resolved: Mapping[str, Any]) -> 
     """
     from ..commands import execute_action
 
-    item = resolved.get("item") if isinstance(resolved.get("item"), dict) else {}
-    batch = resolved.get("batch") if isinstance(resolved.get("batch"), dict) else {}
-    reservation = resolved.get("reservation") if isinstance(resolved.get("reservation"), dict) else {}
+    item = _dict_or_empty(resolved.get("item"))
+    batch = _dict_or_empty(resolved.get("batch"))
+    reservation = _dict_or_empty(resolved.get("reservation"))
     canonical = dict(args)
     # canonical executor argument mapping (source aliases + resolved fallbacks + defaults)
     canonical.setdefault(
@@ -940,7 +950,7 @@ def _exec_record_payment(args: Mapping[str, Any], resolved: Mapping[str, Any]) -
     from ..commands import execute_action
 
     canonical = dict(args)
-    reservation = resolved.get("reservation") if isinstance(resolved.get("reservation"), dict) else {}
+    reservation = _dict_or_empty(resolved.get("reservation"))
     canonical.setdefault(
         "reservation_id", _pick(args, _ar_keys("execute_record_payment", "reservation_id")) or reservation.get("id")
     )
@@ -957,8 +967,8 @@ def _exec_book_activity(args: Mapping[str, Any], resolved: Mapping[str, Any]) ->
     from ..commands import execute_action
 
     canonical = dict(args)
-    reservation = resolved.get("reservation") if isinstance(resolved.get("reservation"), dict) else {}
-    activity = resolved.get("activity") if isinstance(resolved.get("activity"), dict) else {}
+    reservation = _dict_or_empty(resolved.get("reservation"))
+    activity = _dict_or_empty(resolved.get("activity"))
     canonical.setdefault(
         "reservation_id", _pick(args, _ar_keys("execute_book_activity", "reservation_id")) or reservation.get("id")
     )
@@ -981,11 +991,11 @@ def _exec_create_reservation(args: Mapping[str, Any], resolved: Mapping[str, Any
     """Thin assistant adapter over canonical reservation execution."""
     from ..commands import execute_action
 
-    guest = resolved.get("guest") if isinstance(resolved.get("guest"), dict) else {}
-    guest_res = resolved.get("guest_resolution") if isinstance(resolved.get("guest_resolution"), dict) else {}
+    guest = _dict_or_empty(resolved.get("guest"))
+    guest_res = _dict_or_empty(resolved.get("guest_resolution"))
     if not guest and isinstance(guest_res.get("guest"), dict):
-        guest = guest_res.get("guest") or {}
-    room = resolved.get("room") if isinstance(resolved.get("room"), dict) else {}
+        guest = _dict_or_empty(guest_res.get("guest"))
+    room = _dict_or_empty(resolved.get("room"))
     canonical = dict(args)
     canonical.setdefault("guest_id", _pick(args, _ar_keys("execute_create_reservation", "guest_id")) or guest.get("id"))
     canonical.setdefault(
@@ -1019,7 +1029,7 @@ def _build_executors() -> dict[str, Callable[[Mapping[str, Any], Mapping[str, An
         _fn = _action_registry.resolve_callable(_spec.executor_ref)
         if _fn is None:
             raise RuntimeError(f"canonical executor for '{_spec.execute_type}' is missing")
-        out[_spec.execute_type] = _fn  # type: ignore[assignment]
+        out[_spec.execute_type] = _fn
     return out
 
 
@@ -1037,13 +1047,15 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
     keys = getattr(row, "keys", None)
     if callable(keys):
         try:
-            return {k: row[k] for k in keys()}
+            key_names: Any = keys()
+            return {k: row[k] for k in key_names}
         except Exception:
             pass
     as_dict = getattr(row, "_asdict", None)
     if callable(as_dict):
         try:
-            return dict(as_dict())
+            as_dict_result: Any = as_dict()
+            return dict(as_dict_result)
         except Exception:
             pass
     try:
@@ -1171,8 +1183,7 @@ def _best_effort_verification(
             out["checked"] = True
             if pos_ids:
                 found = _pos_charge_rows(rid, pos_ids, walkin=walkin)
-                found_ids = {_int(r.get("id"), default=None) for r in found}
-                found_ids.discard(None)
+                found_ids = {iv for iv in (_int(r.get("id"), default=None) for r in found) if iv is not None}
                 wanted_ids = set(pos_ids)
                 checked_qty = sum((_int(r.get("quantity"), default=0) or 0) for r in found)
                 _check(
@@ -1280,8 +1291,7 @@ def _best_effort_verification(
                     _unverified("payment_ledger", "No payment_id returned for ledger verification.")
                 if pos_ids:
                     found = _pos_charge_rows(None, pos_ids, walkin=True)
-                    found_ids = {_int(r.get("id"), default=None) for r in found}
-                    found_ids.discard(None)
+                    found_ids = {iv for iv in (_int(r.get("id"), default=None) for r in found) if iv is not None}
                     wanted_ids = set(pos_ids)
                     _check(
                         "walkin_pos_present",
@@ -1294,7 +1304,8 @@ def _best_effort_verification(
                         f"pos_ids={sorted(wanted_ids)[:10]}",
                     )
                     checked_qty = sum((_int(r.get("quantity"), default=0) or 0) for r in found)
-                    items = raw_args.get("items") if isinstance(raw_args.get("items"), list) else []
+                    raw_items = raw_args.get("items")
+                    items = raw_items if isinstance(raw_items, list) else []
                     expected_qty = 0
                     for item in items:
                         if isinstance(item, Mapping):
@@ -1778,7 +1789,7 @@ def execute_pending_action(
     }
     policy_engine = None
     try:
-        from . import policy as policy_engine  # type: ignore
+        from . import policy as policy_engine
 
         _ameta = get_action_metadata(execute_type)
         pol = policy_engine.evaluate(

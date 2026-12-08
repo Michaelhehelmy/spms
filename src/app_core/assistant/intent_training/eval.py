@@ -1,4 +1,5 @@
 """Baseline/eval harness for assistant intent routing (no GGUF)."""
+
 from __future__ import annotations
 
 import argparse
@@ -101,10 +102,12 @@ def evaluate_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
         expected = _get_expected(case)
         case_id = _get_case_id(case, idx)
         if not query or not expected:
-            skipped.append({
-                "case_id": case_id,
-                "reason": "missing_query" if not query else "missing_expected_intent",
-            })
+            skipped.append(
+                {
+                    "case_id": case_id,
+                    "reason": "missing_query" if not query else "missing_expected_intent",
+                }
+            )
             continue
 
         try:
@@ -131,14 +134,16 @@ def evaluate_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
             stats["correct"] += 1
 
         if not ok:
-            failures.append({
-                "case_id": case_id,
-                "query": query,
-                "expected": expected,
-                "predicted": predicted,
-                "confidence": pred_obj.get("confidence") if isinstance(pred_obj, dict) else None,
-                "router": pred_obj.get("router") if isinstance(pred_obj, dict) else None,
-            })
+            failures.append(
+                {
+                    "case_id": case_id,
+                    "query": query,
+                    "expected": expected,
+                    "predicted": predicted,
+                    "confidence": pred_obj.get("confidence") if isinstance(pred_obj, dict) else None,
+                    "router": pred_obj.get("router") if isinstance(pred_obj, dict) else None,
+                }
+            )
 
     for intent, stats in per_intent.items():
         t = stats["total"]
@@ -165,8 +170,10 @@ def _compare_baseline(report: dict[str, Any], baseline: dict[str, Any]) -> tuple
     if cur_acc + 1e-12 < base_acc:
         regressions.append(f"accuracy regressed: baseline={base_acc:.6f} current={cur_acc:.6f}")
 
-    base_pi = baseline.get("per_intent") if isinstance(baseline.get("per_intent"), dict) else {}
-    cur_pi = report.get("per_intent") if isinstance(report.get("per_intent"), dict) else {}
+    raw_base_pi = baseline.get("per_intent")
+    base_pi: dict[Any, Any] = raw_base_pi if isinstance(raw_base_pi, dict) else {}
+    raw_cur_pi = report.get("per_intent")
+    cur_pi: dict[Any, Any] = raw_cur_pi if isinstance(raw_cur_pi, dict) else {}
     for intent, bstats in base_pi.items():
         if not isinstance(bstats, dict):
             continue

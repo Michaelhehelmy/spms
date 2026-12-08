@@ -16,6 +16,7 @@ from fastapi.responses import RedirectResponse
 from itsdangerous import BadSignature, URLSafeSerializer
 
 from app_core import paths, services
+
 try:
     from app_core import mode as _app_mode
 except Exception:
@@ -46,12 +47,12 @@ if not SECRET_KEY:
     SECRET_KEY = secrets.token_urlsafe(48)
     _insecure_dev = True
     if allow_insecure:
-        stderr_msg = "[pm-web] WARNING: using an insecure ephemeral development web session key (explicit local/dev override)."
+        stderr_msg = (
+            "[pm-web] WARNING: using an insecure ephemeral development web session key (explicit local/dev override)."
+        )
         warn_code = "insecure_dev_session_override"
     else:
-        stderr_msg = (
-            "[pm-web] WARNING: web session key not configured; using an ephemeral per-process development key."
-        )
+        stderr_msg = "[pm-web] WARNING: web session key not configured; using an ephemeral per-process development key."
         warn_code = "insecure_dev_session"
     print(stderr_msg, file=sys.stderr)
     logger.warning(
@@ -209,7 +210,8 @@ async def get_form(request: Request):
 async def require_csrf_form(request: Request):
     """Centralized form CSRF verification helper. Returns parsed form."""
     form = await get_form(request)
-    verify_csrf(request, form.get("csrf"))
+    token = form.get("csrf")
+    verify_csrf(request, token if isinstance(token, str) else None)
     return form
 
 
@@ -538,15 +540,13 @@ def enforce_turnstile(request: Request, form: Any = None, *, action: str = "auth
 
     No-op when Turnstile is not configured. Raises HTTPException(400) on failure.
     """
-    if not turnstile_enabled():
+    if not _cloudflare or not turnstile_enabled():
         return
     token = ""
     try:
         if form is not None:
-            if isinstance(form, dict):
-                token = str(form.get("cf-turnstile-response", "") or "")
-            else:
-                token = str(form.get("cf-turnstile-response", "") or "")
+            raw_token = form.get("cf-turnstile-response", "")
+            token = raw_token if isinstance(raw_token, str) else ""
     except Exception:
         token = ""
     if not token:
@@ -554,7 +554,12 @@ def enforce_turnstile(request: Request, form: Any = None, *, action: str = "auth
     ok, reason, _raw = _cloudflare.verify_turnstile_token(token, remote_ip=_client_ip(request))
     if ok:
         return
-    logger.warning("web_turnstile_failed action=%s reason=%s path=%s", action, reason, getattr(getattr(request, "url", None), "path", ""))
+    logger.warning(
+        "web_turnstile_failed action=%s reason=%s path=%s",
+        action,
+        reason,
+        getattr(getattr(request, "url", None), "path", ""),
+    )
     raise HTTPException(status_code=400, detail="Bot verification failed. Please try again.")
 
 

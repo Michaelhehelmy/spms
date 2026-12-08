@@ -261,7 +261,9 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
             if rule_id:
                 parts.append(f"**Matched rule:** {rule_id}")
             parts.append(f"**Reason:** {reason}")
-            parts.append("This action cannot be executed as requested. You can adjust the request or review assistant policy settings.")
+            parts.append(
+                "This action cannot be executed as requested. You can adjust the request or review assistant policy settings."
+            )
             ans = "\n\n".join(parts)
             return {
                 "ok": False,
@@ -283,7 +285,11 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
                 conf_note = "policy requires explicit confirmation before execution"
             ans = f"**Proposed action (requires your confirmation):** {summary}\n\nI’ve checked the referenced entities exist and validated the request as much as possible. Review the details and click **Confirm** to execute, or **Cancel**. No changes are made until you confirm."
             if pol_reason or pol_rule:
-                ans += f"\n\n**Policy:** {pol_eff}" + (f" ({pol_rule})" if pol_rule else "") + (f" — {pol_reason}" if pol_reason else "")
+                ans += (
+                    f"\n\n**Policy:** {pol_eff}"
+                    + (f" ({pol_rule})" if pol_rule else "")
+                    + (f" — {pol_reason}" if pol_reason else "")
+                )
             ans += f"\n**Confirmation:** {conf_note}."
             return {
                 "ok": True,
@@ -303,8 +309,10 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
         missing_slots = []
         try:
             from .actions import get_action_metadata as _get_action_meta
+
             meta = _get_action_meta(action_type)
-            req = meta.get("required_slots") if isinstance(meta.get("required_slots"), list) else []
+            required_slots_raw = meta.get("required_slots")
+            req = required_slots_raw if isinstance(required_slots_raw, list) else []
             for slot in req:
                 if slot not in args or args.get(slot) in (None, "", []):
                     missing_slots.append(str(slot))
@@ -323,7 +331,10 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
                 "intent": action_type,
                 "tools_used": ["validate_entities"],
                 "data": {
-                    "proposal": proposal, "prechecks": pre, "args": args, "policy": policy,
+                    "proposal": proposal,
+                    "prechecks": pre,
+                    "args": args,
+                    "policy": policy,
                     "missing_slots": missing_slots,
                     "write_draft": {"action_type": action_type, "args": args, "ui_context": ui_context or {}},
                 },
@@ -341,7 +352,9 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
             if warns:
                 parts.append("**Notes:**\n" + "\n".join([f"- {w}" for w in warns[:6]]))
             if policy:
-                parts.append(f"**Policy:** {policy.get('effect','')} {( '(' + str(policy.get('matched_rule_id')) + ')' ) if policy.get('matched_rule_id') else ''} {('- ' + str(policy.get('reason'))) if policy.get('reason') else ''}".strip())
+                parts.append(
+                    f"**Policy:** {policy.get('effect', '')} {('(' + str(policy.get('matched_rule_id')) + ')') if policy.get('matched_rule_id') else ''} {('- ' + str(policy.get('reason'))) if policy.get('reason') else ''}".strip()
+                )
             parts.append(
                 "Please correct the request (ensure the item/reservation/IDs exist and are valid) and I’ll re-check."
             )
@@ -537,6 +550,7 @@ def _execute_single(intent: str, text: str, slots: dict, ui_context=None):
         tools_used.append("list_capabilities")
         try:
             from . import business_map as _bmap, playbooks as _pbs
+
             data["business_map"] = _bmap.get_map()
             data["relevant_playbooks"] = _pbs.find_relevant(message=text, intent=intent, limit=5)
         except Exception:

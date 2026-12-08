@@ -14,14 +14,25 @@ import contextvars
 import csv
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Literal, Protocol, TypeVar, cast, overload
 
 from .. import db, paths
 from .. import barcodes
 
 import sys as _sys
 
+T = TypeVar("T")
 
-def _svc_attr(name, default=None):
+
+@overload
+def _svc_attr(name: str, default: None = None) -> object | None: ...
+
+
+@overload
+def _svc_attr(name: str, default: T) -> T: ...
+
+
+def _svc_attr(name: str, default: object | None = None) -> object | None:
     try:
         svc = _sys.modules.get("app_core.services")
         if svc is not None and hasattr(svc, name):
@@ -189,7 +200,7 @@ from ._seed_data import SETTINGS_CATALOG, _SEED, _AR
 _lang = "en"
 
 
-def t(key, **kw):
+def t(key: str, **kw) -> str:
     s = _AR.get(key, key) if _lang == "ar" else key
     return s.format(**kw) if kw else s
 
@@ -583,7 +594,9 @@ def calculate_tax(net, nights):
 # AUDIT LOG
 # ═══════════════════════════════════════════════════════════════════════════
 
-_CURRENT_ACTOR = contextvars.ContextVar("pm_current_actor", default=None)
+_CURRENT_ACTOR: contextvars.ContextVar[dict[str, object] | None] = contextvars.ContextVar(
+    "pm_current_actor", default=None
+)
 
 
 def set_current_actor(actor=None, actor_user_id=None, actor_role=""):
@@ -606,12 +619,20 @@ def get_current_actor():
         return {}
 
 
-def _audit(action, target_type="", target_id="", details="", actor="manager", actor_user_id=None, actor_role=""):
+def _audit(
+    action,
+    target_type="",
+    target_id: str | int | None = "",
+    details="",
+    actor: str | None = "manager",
+    actor_user_id=None,
+    actor_role="",
+):
     try:
         ctx = get_current_actor() or {}
         # prefer explicit non-default actor context, else fall back to request/context actor
         if (actor in (None, "", "manager")) and (actor_user_id is None) and (not actor_role) and ctx:
-            actor = ctx.get("actor") or actor or "manager"
+            actor = cast(str | None, ctx.get("actor") or actor or "manager")
             actor_user_id = ctx.get("actor_user_id") if ctx.get("actor_user_id") is not None else actor_user_id
             actor_role = ctx.get("actor_role") or actor_role or ""
         tenant_id = "local-default"
@@ -1621,7 +1642,7 @@ def update_housekeeping_status(room_id, status):
         if status in ("Clean", "Inspected"):
             task_status = "done" if status == "Clean" else "inspected"
             ts_parts = ["status=?"]
-            params = [task_status]
+            params: list[str | int] = [task_status]
             if task_status == "done":
                 ts_parts.append("completed_at=COALESCE(completed_at, datetime('now','localtime'))")
             else:
@@ -2728,7 +2749,10 @@ def get_reservation_edit_policy(rid):
         return {"found": False, "editable": False, "reason": "Reservation not found.", "reservation": None}
     r = dict(row)
     status = r.get("status")
-    pol = dict(RESERVATION_EDIT_POLICY.get(status, {"editable": False, "fields": [], "reprices_accommodation": False}))
+    policy_key = status if isinstance(status, str) else ""
+    pol = dict(
+        RESERVATION_EDIT_POLICY.get(policy_key, {"editable": False, "fields": [], "reprices_accommodation": False})
+    )
     reasons = []
     if not pol.get("editable"):
         reasons.append(f"Cannot modify a '{status}' reservation.")
@@ -3582,7 +3606,7 @@ def resolve_barcode(code):
         item = conn.execute("SELECT * FROM inventory WHERE id=?", (batch["item_id"],)).fetchone()
         warn = int(get_setting("expiry_warn_days", "7") or 7)
         status, days = barcodes.expiry_status(batch["expiry_date"], warn)
-        b = _row_to_dict(batch)
+        b = cast(dict[str, object], _row_to_dict(batch))
         b["expiry_state"] = status
         b["days_to_expiry"] = days
         return {"type": "batch", "code": raw, "item": _row_to_dict(item), "batch": b, "payload": payload}
@@ -5435,7 +5459,7 @@ def _normalize_payment_allocation(allocation_json, amount, *, allow_empty=True):
         if isinstance(raw.get("lines"), dict)
         else {k: v for k, v in raw.items() if k not in ("mode", "type", "unallocated", "notes")}
     )
-    for k, v in source.items():
+    for k, v in (source or {}).items():
         key = str(k or "").strip().lower().replace(" ", "_")
         if not key:
             continue
@@ -5562,7 +5586,7 @@ def _record_payment_tx(
     payment_type="Payment",
     idempotency_key="",
     reference="",
-    allocation_json="{}",
+    allocation_json: str | dict[str, object] = "{}",
     shift_id=None,
     auto_link_cash_shift=True,
     check_reservation=True,
@@ -6083,7 +6107,7 @@ def set_activity_active(activity_id, active):
     return True
 
 
-def book_activity(reservation_id, activity_id, quantity=1, scheduled_at=None, notes=""):
+def book_activity(reservation_id, activity_id, quantity=1, scheduled_at=None, notes: object = ""):
     """Book/order a registered activity/trip for a reservation.
     Creates a POS charge (like POS) linked to the activity so it is added to the reservation folio, balance, and invoice."""
     act = db.connect().execute("SELECT * FROM activities WHERE id=? AND active=1", (int(activity_id),)).fetchone()
@@ -6558,7 +6582,10 @@ def _print_raw_socket(host, port, filepath):
         s.sendall(data)
 
 
-def _validate_print_target(target: str):
+_PrintTarget = tuple[Literal[""], None] | tuple[Literal["cups", "win"], str] | tuple[Literal["raw"], tuple[str, int]]
+
+
+def _validate_print_target(target: str) -> _PrintTarget:
     t = (target or "").strip()
     if not t:
         return "", None
@@ -6627,33 +6654,43 @@ def _validate_print_filepath(filepath):
     return safe_candidate
 
 
+class _StartFile(Protocol):
+    def __call__(self, file: str, operation: str, arguments: str = ..., /) -> None: ...
+
+
 def print_to_printer(filepath, printer=None):
     target = printer if printer is not None else get_setting("default_printer", "")
     try:
         p = _validate_print_filepath(filepath)
-        kind, value = _validate_print_target(str(target or ""))
+        print_target = _validate_print_target(str(target or ""))
         path_s = _sanitize_command_arg(str(p), "print file path")
-        if kind == "":
+        if print_target[0] == "":
             if platform.system() == "Windows":
                 # Uses OS-registered handler; path is confined and sanitized above.
-                os.startfile(path_s, "print")  # codeql[py/path-injection] confined and sanitized print path
+                cast(_StartFile, getattr(os, "startfile"))(
+                    path_s, "print"
+                )  # codeql[py/path-injection] confined and sanitized print path
             else:
                 r = subprocess.run(["lp", path_s], capture_output=True, text=True, timeout=15, check=False)
                 if r.returncode != 0:
                     err = ((r.stderr or r.stdout or "").strip()) or "unknown printer error"
                     return False, f"Print failed: {paths.redact_sensitive(err, 300)}"
             return True, f"Sent to default printer: {p.name}"
-        if kind == "cups":
-            r = subprocess.run(["lp", "-d", value, path_s], capture_output=True, text=True, timeout=15, check=False)
+        if print_target[0] == "cups":
+            r = subprocess.run(
+                ["lp", "-d", print_target[1], path_s], capture_output=True, text=True, timeout=15, check=False
+            )
             if r.returncode == 0:
-                return True, f"Sent to CUPS printer {value}"
+                return True, f"Sent to CUPS printer {print_target[1]}"
             err = ((r.stderr or r.stdout or "").strip()) or "CUPS error"
             return False, f"CUPS error: {paths.redact_sensitive(err, 300)}"
-        if kind == "win":
-            os.startfile(path_s, "printto", value)  # codeql[py/path-injection] confined and sanitized print path
-            return True, f"Sent to Windows printer {value}"
-        if kind == "raw":
-            host, port = value
+        if print_target[0] == "win":
+            cast(_StartFile, getattr(os, "startfile"))(
+                path_s, "printto", print_target[1]
+            )  # codeql[py/path-injection] confined and sanitized print path
+            return True, f"Sent to Windows printer {print_target[1]}"
+        if print_target[0] == "raw":
+            host, port = print_target[1]
             _svc_attr("_print_raw_socket", _print_raw_socket)(host, port, str(p))
             return True, f"Sent to raw printer {host}:{port}"
         return False, f"Unsupported target: {paths.redact_sensitive(target, 120)}"
@@ -9758,7 +9795,8 @@ def list_reservation_groups(status="active"):
                         bd = {}
                     tc = float(bd.get("total_charges") or 0)
                     tp = float(bd.get("total_paid") or 0)
-                    bal = float(bd.get("balance_due") if bd.get("balance_due") is not None else (tc - tp))
+                    balance_due = bd.get("balance_due")
+                    bal = float(balance_due if balance_due is not None else (tc - tp))
                     m["total_charges"] = round(tc, 2)
                     m["total_paid"] = round(tp, 2)
                     m["balance_due"] = round(bal, 2)

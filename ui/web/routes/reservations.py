@@ -1,18 +1,35 @@
 from __future__ import annotations
 import logging
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from datetime import datetime, timedelta
+from typing import cast
 from fastapi import APIRouter, Form, Request
 from app_core import barcodes, services
 from app_core.commands import read_service
 from app_core.db import connect
 from ui.web import deps
+from ui.web.form_utils import form_float, form_int, form_str
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+def _form_int(form: Mapping[str, object], key: str, default: int = 0, *, required: bool = False) -> int:
+    raw = form_str(form, key, "")
+    if raw != "" and raw.strip() == "":
+        raise ValueError(f"{key} must be an integer")
+    return form_int(form, key, default, required=required)
+
+
+def _form_float(form: Mapping[str, object], key: str, default: float = 0.0, *, required: bool = False) -> float:
+    raw = form_str(form, key, "")
+    if raw != "" and raw.strip() == "":
+        raise ValueError(f"{key} must be numeric")
+    return form_float(form, key, default, required=required)
 
 
 def _enrich_pos_rows(rows):
@@ -146,20 +163,21 @@ def list_res(request: Request, q: str = "", source: str = "", segment: str = "",
 async def quote(request: Request):
     form = await deps.get_form(request)
     try:
-        room_id = int(form.get("room_id") or 0)
-        rate_plan_id = int(form["rate_plan_id"]) if form.get("rate_plan_id") else None
-        check_in = form.get("check_in", "")
-        check_out = form.get("check_out", "")
-        rate_in = form.get("rate")
-        rate = float(rate_in) if rate_in not in (None, "") else None
+        room_id = _form_int(form, "room_id", 0)
+        rate_plan_raw = form_str(form, "rate_plan_id", "")
+        rate_plan_id = int(rate_plan_raw) if rate_plan_raw else None
+        check_in = form_str(form, "check_in", "")
+        check_out = form_str(form, "check_out", "")
+        rate_in = form_str(form, "rate", "")
+        rate = float(rate_in) if rate_in != "" else None
         snap = services.quote_reservation_pricing(
             room_id,
             rate_plan_id,
             check_in,
             check_out,
             rate=rate,
-            source=form.get("source", ""),
-            market_segment=form.get("market_segment", ""),
+            source=form_str(form, "source", ""),
+            market_segment=form_str(form, "market_segment", ""),
         )
         params = {
             "tab": "create",
@@ -261,12 +279,12 @@ async def groups_create(request: Request):
     form = await deps.require_unlocked_form(request, permission="reservations.manage")
     try:
         gid = services.create_reservation_group(
-            form.get("name", ""),
-            group_type=form.get("group_type", "group"),
-            contact_name=form.get("contact_name", ""),
-            contact_phone=form.get("contact_phone", ""),
-            contact_email=form.get("contact_email", ""),
-            notes=form.get("notes", ""),
+            form_str(form, "name", ""),
+            group_type=form_str(form, "group_type", "group"),
+            contact_name=form_str(form, "contact_name", ""),
+            contact_phone=form_str(form, "contact_phone", ""),
+            contact_email=form_str(form, "contact_email", ""),
+            notes=form_str(form, "notes", ""),
         )
         return flash_redirect(request, "/reservations/groups", f"Group #{gid} created", "success")
     except Exception as e:
@@ -278,7 +296,10 @@ async def groups_add(gid: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="reservations.manage")
     try:
         services.add_reservation_to_group(
-            gid, int(form.get("reservation_id")), role=form.get("role", "member"), notes=form.get("notes", "")
+            gid,
+            _form_int(form, "reservation_id", required=True),
+            role=form_str(form, "role", "member"),
+            notes=form_str(form, "notes", ""),
         )
         return flash_redirect(request, "/reservations/groups", "Reservation added to group", "success")
     except Exception as e:
@@ -318,14 +339,14 @@ async def groups_update(gid: int, request: Request):
 async def group_record_payment(gid: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="payments.record")
     try:
-        rid = int(form.get("reservation_id") or 0)
+        rid = _form_int(form, "reservation_id", 0)
         if not rid:
             raise ValueError("Select a group member reservation.")
-        amount = float(form.get("amount") or 0)
+        amount = _form_float(form, "amount", 0)
         method = form.get("method", "Cash")
         payment_type = form.get("payment_type", "Payment")
         notes = form.get("notes", "")
-        reference = (form.get("reference") or "").strip()
+        reference = form_str(form, "reference", "", strip=True)
         # ensure member belongs to group (coordinated action safety)
         g = read_service("get_reservation_group", gid)
         if not g:
@@ -345,9 +366,9 @@ async def group_record_payment(gid: int, request: Request):
                 "method": method,
                 "notes": notes,
                 "payment_type": payment_type,
-                "idempotency_key": (form.get("idempotency_key") or "").strip(),
+                "idempotency_key": form_str(form, "idempotency_key", "", strip=True),
                 "reference": reference,
-                "allocation_json": (form.get("allocation_json") or "{}"),
+                "allocation_json": form_str(form, "allocation_json", "{}") or "{}",
             },
             ActionContext(source="web", unlocked=deps.is_unlocked(request), confirmed=True, actor_role="manager"),
         )
@@ -584,11 +605,11 @@ async def delete(rid: int, request: Request):
 async def quote_modify(rid: int, request: Request):
     form = await deps.get_form(request)
     try:
-        room_id = int(form.get("room_id") or 0)
-        check_in = form.get("check_in", "")
-        check_out = form.get("check_out", "")
-        rate_in = form.get("rate")
-        rate = float(rate_in) if rate_in not in (None, "") else None
+        room_id = _form_int(form, "room_id", 0)
+        check_in = form_str(form, "check_in", "")
+        check_out = form_str(form, "check_out", "")
+        rate_in = form_str(form, "rate", "")
+        rate = float(rate_in) if rate_in != "" else None
         # use existing reservation rate_plan if available
         try:
             res = read_service("get_reservation", rid)
@@ -606,8 +627,8 @@ async def quote_modify(rid: int, request: Request):
             check_in,
             check_out,
             rate=rate,
-            source=form.get("source", ""),
-            market_segment=form.get("market_segment", ""),
+            source=form_str(form, "source", ""),
+            market_segment=form_str(form, "market_segment", ""),
         )
         from urllib.parse import urlencode
 
@@ -652,10 +673,10 @@ async def modify(rid: int, request: Request):
     try:
         services.modify_reservation(
             rid,
-            float(form.get("rate") or 0),
-            form.get("check_in", ""),
-            form.get("check_out", ""),
-            int(form.get("room_id")),
+            _form_float(form, "rate", 0),
+            form_str(form, "check_in", ""),
+            form_str(form, "check_out", ""),
+            _form_int(form, "room_id", required=True),
             deps.service_password(request, form),
             source=form.get("source"),
             source_detail=form.get("source_detail"),
@@ -684,9 +705,9 @@ async def pay(rid: int, request: Request):
                 "method": form.get("method", "Cash"),
                 "notes": form.get("notes", ""),
                 "payment_type": form.get("payment_type", "Payment"),
-                "idempotency_key": (form.get("idempotency_key") or "").strip(),
-                "reference": (form.get("reference") or "").strip(),
-                "allocation_json": (form.get("allocation_json") or "{}"),
+                "idempotency_key": form_str(form, "idempotency_key", "", strip=True),
+                "reference": form_str(form, "reference", "", strip=True),
+                "allocation_json": form_str(form, "allocation_json", "{}") or "{}",
             },
             ActionContext(source="web", unlocked=deps.is_unlocked(request), confirmed=True, actor_role="manager"),
         )
@@ -725,13 +746,13 @@ async def refund(rid: int, request: Request):
     try:
         services.record_refund(
             rid,
-            float(form.get("amount") or 0),
+            _form_float(form, "amount", 0),
             form.get("method", "Cash"),
             form.get("notes", ""),
             deps.service_password(request, form),
-            idempotency_key=(form.get("idempotency_key") or "").strip(),
-            reference=(form.get("reference") or "").strip(),
-            allocation_json=(form.get("allocation_json") or "{}"),
+            idempotency_key=form_str(form, "idempotency_key", "", strip=True),
+            reference=form_str(form, "reference", "", strip=True),
+            allocation_json=form_str(form, "allocation_json", "{}") or "{}",
         )
         deps.add_flash(request, "Refund recorded", "success")
     except Exception as e:
@@ -745,8 +766,9 @@ async def refund(rid: int, request: Request):
 async def invoice(rid: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="reservations.manage")
     try:
-        text = services.generate_invoice_text(rid, form.get("currency", "EGP"))
-        path = services.save_invoice_file(text, rid, form.get("currency", "EGP"))
+        currency = form_str(form, "currency", "EGP")
+        text = services.generate_invoice_text(rid, currency)
+        path = services.save_invoice_file(text, rid, currency)
         deps.add_flash(request, f"Invoice saved: {Path(path).name}", "success")
         r = deps.redirect(f"/files/invoice/{Path(path).name}")
     except Exception as e:
@@ -760,10 +782,10 @@ async def invoice(rid: int, request: Request):
 async def book_activity(rid: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="reservations.manage")
     try:
-        act_id = int(form.get("activity_id"))
-        qty = int(form.get("qty") or 1)
-        scheduled_at = (form.get("scheduled_at") or "").strip() or None
-        notes = (form.get("notes") or "").strip()
+        act_id = _form_int(form, "activity_id", required=True)
+        qty = _form_int(form, "qty", 1)
+        scheduled_at = form_str(form, "scheduled_at", "", strip=True) or None
+        notes = form_str(form, "notes", "", strip=True)
         from app_core.commands import ActionContext, execute_action
 
         outcome = execute_action(
@@ -794,14 +816,15 @@ async def book_activity(rid: int, request: Request):
 async def add_service(rid: int, request: Request):
     form = await deps.get_form(request)
     try:
-        sid = form.get("service_id") or None
+        sid = form_str(form, "service_id", "")
         services.add_reservation_service(
             rid,
-            service_id=int(sid) if sid not in (None, "", "0") else None,
-            description=(form.get("description") or "").strip() or None,
-            quantity=float(form.get("quantity") or 1),
-            unit_price=float(form.get("unit_price")) if form.get("unit_price") not in (None, "") else None,
-            notes=(form.get("notes") or "").strip(),
+            service_id=int(sid) if sid not in ("", "0") else None,
+            description=form_str(form, "description", "", strip=True) or None,
+            # Static type adaptation only: _monolith converts numeric quantity to float; fractions are supported.
+            quantity=cast(int, _form_float(form, "quantity", 1)),
+            unit_price=float(form_str(form, "unit_price", "")) if form_str(form, "unit_price", "") != "" else None,
+            notes=form_str(form, "notes", "", strip=True),
         )
         deps.add_flash(request, "Extra service added to folio", "success")
     except Exception as e:
@@ -830,11 +853,11 @@ async def apply_discount(rid: int, request: Request):
     try:
         services.apply_reservation_discount(
             rid,
-            discount_type=(form.get("discount_type") or "amount"),
-            value=float(form.get("value")) if form.get("value") not in (None, "") else None,
-            voucher_code=(form.get("voucher_code") or "").strip() or None,
-            description=(form.get("description") or "").strip(),
-            notes=(form.get("notes") or "").strip(),
+            discount_type=form_str(form, "discount_type", "amount") or "amount",
+            value=_form_float(form, "value", 0) if form_str(form, "value", "") != "" else None,
+            voucher_code=form_str(form, "voucher_code", "", strip=True) or None,
+            description=form_str(form, "description", "", strip=True),
+            notes=form_str(form, "notes", "", strip=True),
         )
         deps.add_flash(request, "Discount applied", "success")
     except Exception as e:
@@ -861,7 +884,11 @@ async def void_discount(rid: int, discount_id: int, request: Request):
 async def apply_package(rid: int, request: Request):
     form = await deps.get_form(request)
     try:
-        services.apply_package_to_reservation(rid, int(form.get("package_id")), notes=(form.get("notes") or "").strip())
+        services.apply_package_to_reservation(
+            rid,
+            _form_int(form, "package_id", required=True),
+            notes=form_str(form, "notes", "", strip=True),
+        )
         deps.add_flash(request, "Package applied to reservation", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")

@@ -297,7 +297,16 @@ def _first_prediction(labels):
     tolist = getattr(labels, "tolist", None)
     if callable(tolist):
         values = tolist()
-        return values[0] if values else None
+        if isinstance(values, str):
+            return values or None
+        if isinstance(values, (list, tuple)):
+            return values[0] if values else None
+        if values is None:
+            return None
+        try:
+            return _first_prediction(values)
+        except Exception:
+            return None
     try:
         return labels[0] if len(labels) > 0 else None
     except Exception:

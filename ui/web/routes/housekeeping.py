@@ -7,6 +7,7 @@ from app_core import services
 from app_core.commands import read_service
 from app_core.db import connect
 from ui.web import deps
+from ui.web.form_utils import form_int, form_optional_int, form_optional_str, form_str
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect
 
@@ -75,13 +76,13 @@ async def create_task(request: Request):
     form = await deps.get_form(request)
     try:
         services.create_housekeeping_task(
-            int(form.get("room_id")),
-            task_type=form.get("task_type", "cleaning"),
-            priority=form.get("priority", "normal"),
-            assignee=form.get("assignee", ""),
-            due_at=form.get("due_at", ""),
-            notes=form.get("notes", ""),
-            reservation_id=int(form["reservation_id"]) if form.get("reservation_id") else None,
+            form_int(form, "room_id", required=True),
+            task_type=form_str(form, "task_type", "cleaning"),
+            priority=form_str(form, "priority", "normal"),
+            assignee=form_str(form, "assignee", ""),
+            due_at=form_str(form, "due_at", ""),
+            notes=form_str(form, "notes", ""),
+            reservation_id=form_optional_int(form, "reservation_id"),
         )
         deps.add_flash(request, "Housekeeping task created", "success")
     except Exception as e:
@@ -96,7 +97,7 @@ async def update_task_status(task_id: int, request: Request):
     form = await deps.get_form(request)
     try:
         services.update_housekeeping_task_status(
-            task_id, form.get("status", ""), notes_append=form.get("notes_append", "")
+            task_id, form_str(form, "status", ""), notes_append=form_str(form, "notes_append", "")
         )
         deps.add_flash(request, "Task updated", "success")
     except Exception as e:
@@ -110,21 +111,20 @@ async def update_task_status(task_id: int, request: Request):
 async def edit_task(task_id: int, request: Request):
     form = await deps.get_form(request)
     try:
-        rid = form.get("reservation_id")
         services.update_housekeeping_task(
             task_id,
-            task_type=form.get("task_type"),
-            priority=form.get("priority"),
-            assignee=form.get("assignee"),
-            due_at=form.get("due_at"),
-            notes=form.get("notes"),
-            reservation_id=rid if rid is not None and rid != "" else ("" if rid == "" else None),
+            task_type=form_optional_str(form, "task_type"),
+            priority=form_optional_str(form, "priority"),
+            assignee=form_optional_str(form, "assignee"),
+            due_at=form_optional_str(form, "due_at"),
+            notes=form_optional_str(form, "notes"),
+            reservation_id=form_optional_str(form, "reservation_id"),
         )
         deps.add_flash(request, "Task details updated", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    status = form.get("status_filter", "")
-    block_status = form.get("block_status_filter", "active")
+    status = form_str(form, "status_filter", "")
+    block_status = form_str(form, "block_status_filter", "active")
     url = "/housekeeping"
     params = []
     if status:
@@ -142,7 +142,7 @@ async def edit_task(task_id: int, request: Request):
 async def generate_tasks(request: Request):
     form = await deps.get_form(request)
     try:
-        n = services.generate_housekeeping_tasks_for_dirty_rooms(due_at=form.get("due_at", ""))
+        n = services.generate_housekeeping_tasks_for_dirty_rooms(due_at=form_str(form, "due_at", ""))
         deps.add_flash(request, f"Generated {n} task(s) for dirty rooms", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -156,12 +156,12 @@ async def create_block(request: Request):
     form = await deps.require_unlocked_form(request, permission="housekeeping.manage")
     try:
         services.create_room_block(
-            int(form.get("room_id")),
-            form.get("block_type", "OOO"),
-            form.get("reason", ""),
-            form.get("start_date", ""),
-            form.get("end_date", ""),
-            notes=form.get("notes", ""),
+            form_int(form, "room_id", required=True),
+            form_str(form, "block_type", "OOO"),
+            form_str(form, "reason", ""),
+            form_str(form, "start_date", ""),
+            form_str(form, "end_date", ""),
+            notes=form_str(form, "notes", ""),
         )
         deps.add_flash(request, "Room block created", "success")
     except Exception as e:

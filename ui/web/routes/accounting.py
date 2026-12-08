@@ -1,12 +1,31 @@
 from __future__ import annotations
+
+from collections.abc import Mapping
+
 from fastapi import APIRouter, Request
+
 from app_core import services
 from app_core.db import connect
 from ui.web import deps
+from ui.web.form_utils import form_float, form_int, form_optional_float, form_str
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect
 
 router = APIRouter()
+
+
+def _form_float(form: Mapping[str, object], key: str, default: float = 0.0) -> float:
+    raw = form_str(form, key, "")
+    if raw != "" and raw.strip() == "":
+        raise ValueError(f"{key} must be numeric")
+    return form_float(form, key, default)
+
+
+def _form_optional_float(form: Mapping[str, object], key: str, default: float | None = None) -> float | None:
+    raw = form_str(form, key, "")
+    if raw != "" and raw.strip() == "":
+        raise ValueError(f"{key} must be numeric")
+    return form_optional_float(form, key, default)
 
 
 @router.get("/accounting")
@@ -89,12 +108,12 @@ async def expense(request: Request):
     form = await deps.require_unlocked_form(request, permission="accounting.manage")
     try:
         services.record_operational_expense(
-            int(form.get("cat_id")),
-            form.get("param", "Expense"),
-            float(form.get("amount") or 0),
-            float(form.get("vat") or 0),
-            form.get("notes", ""),
-            form.get("method", "Cash"),
+            form_int(form, "cat_id", required=True),
+            form_str(form, "param", "Expense"),
+            _form_float(form, "amount", 0.0),
+            _form_float(form, "vat", 0.0),
+            form_str(form, "notes", ""),
+            form_str(form, "method", "Cash"),
         )
         return flash_redirect(request, "/accounting?tab=expenses", "Expense recorded", "success")
     except Exception as e:
@@ -115,20 +134,20 @@ async def void_expense(eid: int, request: Request):
 async def payment(request: Request):
     form = await deps.require_unlocked_form(request, permission="accounting.manage")
     try:
-        rid = form.get("reservation_id")
         from app_core.commands import ActionContext, execute_action
 
+        reservation_id_raw = form_str(form, "reservation_id", "")
         outcome = execute_action(
             "record_payment",
             {
-                "reservation_id": int(rid) if rid else None,
-                "amount": form.get("amount"),
-                "method": form.get("method", "Cash"),
-                "notes": form.get("notes", ""),
-                "payment_type": form.get("payment_type", "Payment"),
-                "idempotency_key": (form.get("idempotency_key") or "").strip(),
-                "reference": (form.get("reference") or "").strip(),
-                "allocation_json": (form.get("allocation_json") or "{}"),
+                "reservation_id": form_int(form, "reservation_id", required=True) if reservation_id_raw else None,
+                "amount": form_str(form, "amount", ""),
+                "method": form_str(form, "method", "Cash"),
+                "notes": form_str(form, "notes", ""),
+                "payment_type": form_str(form, "payment_type", "Payment"),
+                "idempotency_key": form_str(form, "idempotency_key", "", strip=True),
+                "reference": form_str(form, "reference", "", strip=True),
+                "allocation_json": form_str(form, "allocation_json", "{}") or "{}",
             },
             ActionContext(source="web", unlocked=deps.is_unlocked(request), confirmed=True, actor_role="manager"),
         )
@@ -143,14 +162,14 @@ async def refund(request: Request):
     form = await deps.require_unlocked_form(request, permission="accounting.manage")
     try:
         services.record_refund(
-            int(form.get("reservation_id")),
-            float(form.get("amount") or 0),
-            form.get("method", "Cash"),
-            form.get("notes", ""),
+            form_int(form, "reservation_id", required=True),
+            _form_float(form, "amount", 0.0),
+            form_str(form, "method", "Cash"),
+            form_str(form, "notes", ""),
             deps.service_password(request, form),
-            idempotency_key=(form.get("idempotency_key") or "").strip(),
-            reference=(form.get("reference") or "").strip(),
-            allocation_json=(form.get("allocation_json") or "{}"),
+            idempotency_key=form_str(form, "idempotency_key", "", strip=True),
+            reference=form_str(form, "reference", "", strip=True),
+            allocation_json=form_str(form, "allocation_json", "{}") or "{}",
         )
         return flash_redirect(request, "/accounting?tab=payments", "Refund recorded", "success")
     except Exception as e:
@@ -162,9 +181,9 @@ async def shift_open(request: Request):
     form = await deps.require_unlocked_form(request, permission="accounting.manage")
     try:
         services.open_cash_shift(
-            name=form.get("name", ""),
-            opening_float=float(form.get("opening_float") or 0),
-            notes=form.get("notes", ""),
+            name=form_str(form, "name", ""),
+            opening_float=_form_float(form, "opening_float", 0.0),
+            notes=form_str(form, "notes", ""),
         )
         return flash_redirect(request, "/accounting?tab=shifts", "Cash shift opened", "success")
     except Exception as e:
@@ -177,11 +196,11 @@ async def shift_movement(shift_id: int, request: Request):
     try:
         services.add_cash_movement(
             shift_id,
-            form.get("movement_type", "adjustment"),
-            float(form.get("amount") or 0),
-            method=form.get("method", "Cash"),
-            reference=form.get("reference", ""),
-            notes=form.get("notes", ""),
+            form_str(form, "movement_type", "adjustment"),
+            _form_float(form, "amount", 0.0),
+            method=form_str(form, "method", "Cash"),
+            reference=form_str(form, "reference", ""),
+            notes=form_str(form, "notes", ""),
         )
         return flash_redirect(
             request, f"/accounting?tab=shifts&shift_id={shift_id}", "Cash movement recorded", "success"
@@ -194,11 +213,10 @@ async def shift_movement(shift_id: int, request: Request):
 async def shift_close(shift_id: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="accounting.manage")
     try:
-        counted = form.get("counted_cash")
         services.close_cash_shift(
             shift_id,
-            counted_cash=float(counted) if counted not in (None, "") else None,
-            notes=form.get("notes", ""),
+            counted_cash=_form_optional_float(form, "counted_cash"),
+            notes=form_str(form, "notes", ""),
         )
         return flash_redirect(request, f"/accounting?tab=shifts&shift_id={shift_id}", "Cash shift closed", "success")
     except Exception as e:
@@ -209,7 +227,10 @@ async def shift_close(shift_id: int, request: Request):
 async def night_audit_run(request: Request):
     form = await deps.require_unlocked_form(request, permission="accounting.manage")
     try:
-        services.run_night_audit(business_date=form.get("business_date") or None, notes=form.get("notes", ""))
+        services.run_night_audit(
+            business_date=form_str(form, "business_date", "") or None,
+            notes=form_str(form, "notes", ""),
+        )
         return flash_redirect(
             request, "/accounting?tab=night_audit", "Night audit snapshot recorded (advisory)", "success"
         )

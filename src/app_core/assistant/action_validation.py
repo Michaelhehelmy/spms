@@ -747,8 +747,10 @@ def preview_complete_walkin_sale(args: Mapping[str, Any] | None) -> dict[str, An
             line_total = _money_round(qty * price)
             if line_total is not None:
                 total += float(line_total)
-        batch_resolved = (batch_res.get("resolved") or {}) if isinstance(batch_res.get("resolved"), dict) else {}
-        batch_obj = batch_resolved.get("batch") if isinstance(batch_resolved.get("batch"), dict) else {}
+        batch_resolved_raw = batch_res.get("resolved")
+        batch_resolved = batch_resolved_raw if isinstance(batch_resolved_raw, dict) else {}
+        batch_obj_raw = batch_resolved.get("batch")
+        batch_obj: dict[str, Any] = batch_obj_raw if isinstance(batch_obj_raw, dict) else {}
         child_preview = {
             "index": idx,
             "inv_id": _int_or_none((item or {}).get("id"))
@@ -1033,32 +1035,34 @@ def build_prechecks(
         # base_price, etc.).  A generated schema check must not contradict a
         # canonical fallback that `execute_action` also permits.
         schema_args = dict(args)
-        preview = out.get("preview") if isinstance(out.get("preview"), Mapping) else {}
-        resolved = out.get("resolved") if isinstance(out.get("resolved"), Mapping) else {}
+        preview_raw = out.get("preview")
+        preview_map: Mapping[str, Any] = preview_raw if isinstance(preview_raw, Mapping) else {}
+        resolved_raw = out.get("resolved")
+        resolved_map: Mapping[str, Any] = resolved_raw if isinstance(resolved_raw, Mapping) else {}
         for canonical in _action_registry.canonical_inputs(action_type):
             if _action_registry.pick_input(schema_args, action_type, canonical.name, default=None) is not None:
                 continue
-            candidates = [preview.get(canonical.name), resolved.get(canonical.name)]
+            candidates = [preview_map.get(canonical.name), resolved_map.get(canonical.name)]
             for dotted in canonical.resolved_fallbacks:
-                candidates.append(_action_registry.resolve_resolved_path(resolved, dotted))
+                candidates.append(_action_registry.resolve_resolved_path(resolved_map, dotted))
             if canonical.name == "desc":
-                candidates.extend([preview.get("description"), preview.get("item_name")])
+                candidates.extend([preview_map.get("description"), preview_map.get("item_name")])
             if canonical.name == "item_id":
-                candidates.extend([preview.get("item_id")])
+                candidates.extend([preview_map.get("item_id")])
             if canonical.name == "room_id":
-                candidates.extend([preview.get("room_id"), resolved.get("room_id")])
+                candidates.extend([preview_map.get("room_id"), resolved_map.get("room_id")])
             if canonical.name == "guest_name":
-                candidates.extend([preview.get("guest_name")])
+                candidates.extend([preview_map.get("guest_name")])
             if canonical.name == "guest_id":
-                candidates.extend([preview.get("guest_id")])
+                candidates.extend([preview_map.get("guest_id")])
             if canonical.name == "rate":
-                candidates.extend([preview.get("rate")])
+                candidates.extend([preview_map.get("rate")])
             if canonical.name == "check_in":
-                candidates.extend([preview.get("check_in")])
+                candidates.extend([preview_map.get("check_in")])
             if canonical.name == "check_out":
-                candidates.extend([preview.get("check_out")])
+                candidates.extend([preview_map.get("check_out")])
             if canonical.name == "source":
-                candidates.extend([preview.get("source")])
+                candidates.extend([preview_map.get("source")])
             for value in candidates:
                 if value not in (None, ""):
                     schema_args[canonical.name] = value

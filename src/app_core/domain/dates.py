@@ -127,7 +127,7 @@ def overlaps(start_a: Any, end_a: Any, start_b: Any, end_b: Any, end_exclusive: 
     """Return True if two date windows overlap."""
     a1, a2 = parse_date(start_a), parse_date(end_a)
     b1, b2 = parse_date(start_b), parse_date(end_b)
-    if not all([a1, a2, b1, b2]):
+    if a1 is None or a2 is None or b1 is None or b2 is None:
         return False
     if end_exclusive:
         return a1 < b2 and b1 < a2

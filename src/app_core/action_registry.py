@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import importlib
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, SupportsFloat, SupportsIndex, TypeGuard
+
+from typing_extensions import Buffer
 
 # ---------------------------------------------------------------------------
 # Canonical spec model
@@ -939,6 +941,29 @@ def input_validation(action_type: str, name: str) -> Mapping[str, Any]:
     return dict(inp.validation) if inp else {}
 
 
+def _float_checked(value: object) -> float:
+    if isinstance(value, (str, Buffer, SupportsFloat, SupportsIndex)):
+        return float(value)
+    raise TypeError(f"Unsupported float conversion source: {type(value).__name__}")
+
+
+def _is_integer_input(value: object) -> TypeGuard[int | float | str]:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        try:
+            return value.is_integer()
+        except (ValueError, OverflowError):
+            return False
+    if isinstance(value, str):
+        s = value.strip()
+        digits = s[1:] if s.startswith(("+", "-")) and len(s) > 1 else s
+        return bool(digits) and digits.isdigit()
+    return False
+
+
 def _input_applies(inp: ActionInputSpec, action_type: str, attr: str) -> bool:
     restriction = getattr(inp, attr)
     if restriction is None:
@@ -1228,21 +1253,7 @@ def validate_action_inputs(action_type: str, raw: Mapping[str, Any] | None) -> l
                 errors.append(f"{inp.name} must be an object")
                 continue
         if st == "integer":
-            ok_int = False
-            if isinstance(value, bool):
-                ok_int = False
-            elif isinstance(value, int):
-                ok_int = True
-            elif isinstance(value, float):
-                try:
-                    ok_int = value.is_integer()
-                except (ValueError, OverflowError):
-                    ok_int = False
-            elif isinstance(value, str):
-                s = value.strip()
-                digits = s[1:] if s.startswith(("+", "-")) and len(s) > 1 else s
-                ok_int = bool(digits) and digits.isdigit()
-            if not ok_int:
+            if not _is_integer_input(value):
                 errors.append(f"{inp.name} must be an integer")
                 continue
             try:
@@ -1257,7 +1268,7 @@ def validate_action_inputs(action_type: str, raw: Mapping[str, Any] | None) -> l
                 errors.append(f"{inp.name} must be numeric")
                 continue
             try:
-                numeric = float(value)
+                numeric = _float_checked(value)
             except OverflowError:
                 errors.append(f"{inp.name} must be finite")
                 continue
@@ -1283,7 +1294,7 @@ def validate_action_inputs(action_type: str, raw: Mapping[str, Any] | None) -> l
                 continue
         if numeric is None and st in {"integer", "number"}:
             try:
-                numeric = float(value)
+                numeric = _float_checked(value)
             except (TypeError, ValueError, OverflowError):
                 numeric = None
         if numeric is not None:

@@ -13,9 +13,11 @@ Default safety posture:
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -47,7 +49,7 @@ def writes_enabled(env: dict[str, str] | None = None) -> bool:
 
 def _ensure_registry_loaded() -> None:
     # Use canonical assistant executor/registry loading path.
-    from app_core.assistant.executor import _ensure_registry  # type: ignore
+    from app_core.assistant.executor import _ensure_registry
 
     _ensure_registry()
 
@@ -203,7 +205,8 @@ class MCPServer:
                     "action_id": action_id,
                 }
 
-            proofs = args.get("proofs") if isinstance(args.get("proofs"), dict) else {}
+            proofs_raw = args.get("proofs")
+            proofs: dict[str, Any] = proofs_raw if isinstance(proofs_raw, dict) else {}
             proofs = {**proofs, "confirmed": True, "ui_confirmed": True}
 
             # Tier 2 / unlock-required actions need explicit password proof over MCP (no web session unlock).
@@ -346,14 +349,14 @@ def _register_mcp_tool(mcp: Any, tool_name: str, description: str, handler) -> b
     from app_core.signature_compat import accepts_keyword
 
     # Canonical FastMCP `.tool(name=..., description=...)` decorator factory.
-    tool_factory = getattr(mcp, "tool", None)
+    tool_factory: Callable[..., Any] | None = getattr(mcp, "tool", None)
     if callable(tool_factory):
         if accepts_keyword(tool_factory, "name") and accepts_keyword(tool_factory, "description"):
             tool_factory(name=tool_name, description=description)(handler)
             return True
 
     # Explicit legacy adapter for FastMCP `.add_tool(fn, name=..., description=...)`.
-    add_tool = getattr(mcp, "add_tool", None)
+    add_tool: Callable[..., Any] | None = getattr(mcp, "add_tool", None)
     if callable(add_tool):
         kwargs: dict[str, Any] = {}
         if accepts_keyword(add_tool, "name"):
@@ -379,7 +382,8 @@ def create_fastmcp_server(*, server_name: str = "spms-mcp-readonly"):
     default. This is best-effort and intentionally lightweight.
     """
     try:
-        from fastmcp import FastMCP  # type: ignore
+        fastmcp_module = importlib.import_module("fastmcp")
+        FastMCP = getattr(fastmcp_module, "FastMCP")
     except Exception:
         return None
 

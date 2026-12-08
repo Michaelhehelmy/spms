@@ -113,7 +113,11 @@ def load_property_rules() -> list[dict[str, Any]]:
             eff = eff.strip().lower()
             if eff not in _EFFECTS:
                 eff = "ask"
-            rule = {"id": f"property-line-{i}", "effect": eff, "reason": rest.strip() or "Property rule"}
+            rule: dict[str, Any] = {
+                "id": f"property-line-{i}",
+                "effect": eff,
+                "reason": rest.strip() or "Property rule",
+            }
             # parse simple k=v; pairs
             for part in rest.split(";"):
                 if "=" in part:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import timedelta
+from typing import Any
 
 from .common import (
     _fmt_money,
@@ -287,7 +288,7 @@ def tool_verify_ledger_integrity(args=None):
         return {"ok": False, "error": str(e)}
 
 
-def tool_get_property_stats(args=None):
+def tool_get_property_stats(args=None) -> dict[str, Any]:
     try:
         from ..commands import execute_action
 
@@ -364,7 +365,7 @@ def tool_get_housekeeping_summary(args=None):
         return {"error": str(e)}
 
 
-def tool_get_inventory_alerts(args=None):
+def tool_get_inventory_alerts(args=None) -> dict[str, Any]:
     try:
         w = _read("get_inventory_warnings")
 
@@ -385,7 +386,7 @@ def tool_get_inventory_alerts(args=None):
         return {"error": str(e)}
 
 
-def tool_get_outstanding_balances(args=None):
+def tool_get_outstanding_balances(args=None) -> dict[str, Any]:
     try:
         from ..commands import execute_action
 

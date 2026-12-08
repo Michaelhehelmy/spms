@@ -633,7 +633,11 @@ def _check_for_updates(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, 
 
     branch = _text(raw.get("branch"), field_name="branch", default="main")
     limit = _int(raw.get("limit"), field_name="limit", default=20)
+    if limit is None:
+        limit = 20
     timeout = _int(raw.get("timeout"), field_name="timeout", default=12)
+    if timeout is None:
+        timeout = 12
     return {"result": updater.check_for_updates(branch=branch, limit=limit, timeout=timeout), "effects": {}}
 
 

@@ -77,9 +77,12 @@ def _model_targets(manifest: dict[str, Any]) -> dict[str, str]:
     """Resolve model artifacts from manifest (legacy Co-Camp or bundle-style)."""
     targets: dict[str, str] = {}
     # bundle-style
-    models = manifest.get("models") if isinstance(manifest.get("models"), dict) else {}
-    intent = models.get("intent_router") if isinstance(models.get("intent_router"), dict) else {}
-    gguf = models.get("gguf") if isinstance(models.get("gguf"), dict) else {}
+    models_raw = manifest.get("models")
+    models: dict[str, Any] = models_raw if isinstance(models_raw, dict) else {}
+    intent_raw = models.get("intent_router")
+    intent: dict[str, Any] = intent_raw if isinstance(intent_raw, dict) else {}
+    gguf_raw = models.get("gguf")
+    gguf: dict[str, Any] = gguf_raw if isinstance(gguf_raw, dict) else {}
     if gguf.get("path"):
         targets["gguf"] = _validate_rel(str(gguf.get("path")))
     if intent.get("setfit_dir"):
@@ -132,17 +135,29 @@ def _is_test_env() -> bool:
     import sys
 
     return bool(
-        os.environ.get("PYTEST_CURRENT_TEST")
-        or os.environ.get("SPMS_DISABLE_MODEL_PULL")
-        or "pytest" in sys.modules
+        os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("SPMS_DISABLE_MODEL_PULL") or "pytest" in sys.modules
     )
 
 
 def pull_bundle_on_startup(bundle_id: str | None = None, repo_url: str | None = None) -> dict:
     """Bundle-aware pull. Defaults to active bundle."""
     if _is_test_env():
-        return {"repo": repo_url or "", "downloaded": [], "skipped": [], "failed": [], "applied": False, "skipped_reason": "test_env"}
-    summary: dict[str, Any] = {"repo": "", "downloaded": [], "skipped": [], "failed": [], "applied": False, "bundle_id": bundle_id or ""}
+        return {
+            "repo": repo_url or "",
+            "downloaded": [],
+            "skipped": [],
+            "failed": [],
+            "applied": False,
+            "skipped_reason": "test_env",
+        }
+    summary: dict[str, Any] = {
+        "repo": "",
+        "downloaded": [],
+        "skipped": [],
+        "failed": [],
+        "applied": False,
+        "bundle_id": bundle_id or "",
+    }
     if _is_disabled():
         logger.info("assistant models: auto-pull disabled (assistant_models_auto_pull=false)")
         return summary
@@ -155,7 +170,9 @@ def pull_bundle_on_startup(bundle_id: str | None = None, repo_url: str | None = 
             from .bundles import discover_bundles
 
             b = discover_bundles().get(bid)
-        repo = (repo_url or (b.repo_url if b else "") or _setting("assistant_models_repo", DEFAULT_REPO_URL)).rstrip("/")
+        repo = (repo_url or (b.repo_url if b else "") or _setting("assistant_models_repo", DEFAULT_REPO_URL)).rstrip(
+            "/"
+        )
     except Exception:
         bid = bundle_id or "cocamp"
         repo = (repo_url or _setting("assistant_models_repo", DEFAULT_REPO_URL)).rstrip("/")
@@ -235,7 +252,14 @@ def pull_bundle_on_startup(bundle_id: str | None = None, repo_url: str | None = 
 def pull_models_on_startup(repo_url: str | None = None) -> dict:
     """Legacy Co-Camp pull API (kept for compatibility)."""
     if _is_test_env():
-        return {"repo": repo_url or "", "downloaded": [], "skipped": [], "failed": [], "applied": False, "skipped_reason": "test_env"}
+        return {
+            "repo": repo_url or "",
+            "downloaded": [],
+            "skipped": [],
+            "failed": [],
+            "applied": False,
+            "skipped_reason": "test_env",
+        }
     summary: dict[str, Any] = {"repo": "", "downloaded": [], "skipped": [], "failed": [], "applied": False}
     if _is_disabled():
         logger.info("assistant models: auto-pull disabled (assistant_models_auto_pull=false)")

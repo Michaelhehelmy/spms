@@ -76,9 +76,9 @@ def _today():
     dt = datetime
     # support both stdlib datetime module and fake modules providing now()
     if hasattr(dt, "now"):
-        now = dt.now()
-    elif hasattr(dt, "datetime") and hasattr(dt.datetime, "now"):
-        now = dt.datetime.now()
+        now = getattr(dt, "now")()
+    elif hasattr(dt, "datetime") and hasattr(getattr(dt, "datetime"), "now"):
+        now = getattr(getattr(dt, "datetime"), "now")()
     else:
         now = _datetime_mod.datetime.now()
     if hasattr(now, "date") and not isinstance(now, _dt_class):

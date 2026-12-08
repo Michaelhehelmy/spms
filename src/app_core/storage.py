@@ -6,6 +6,7 @@ existing code paths are not refactored to use it yet.
 
 from __future__ import annotations
 
+import importlib
 import os
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -26,24 +27,31 @@ class StorageBackend(Protocol):
 
     def put_bytes(self, key: str, data: bytes) -> str:
         """Store bytes at key. Returns a backend-local reference (path/url)."""
+        ...
 
     def get_bytes(self, key: str) -> bytes:
         """Read bytes for key. Raises FileNotFoundError if missing."""
+        ...
 
     def exists(self, key: str) -> bool:
         """Return True if key exists."""
+        ...
 
     def delete(self, key: str) -> bool:
         """Delete key if present. Returns True if something was deleted."""
+        ...
 
     def path(self, key: str) -> str:
         """Return a local filesystem path for key (or a backend-specific path string)."""
+        ...
 
     def url(self, key: str) -> str:
         """Return a URL/path reference for key."""
+        ...
 
     def list(self, prefix: str = "") -> list[str]:
         """List keys under prefix."""
+        ...
 
 
 def _normalize_key(key: str) -> str:
@@ -161,7 +169,9 @@ class R2StorageBackend:
     ):
         self.bucket = (bucket if bucket is not None else os.environ.get(R2_BUCKET_ENV, "")).strip()
         self.endpoint_url = (endpoint_url if endpoint_url is not None else os.environ.get(R2_ENDPOINT_ENV, "")).strip()
-        self.access_key_id = (access_key_id if access_key_id is not None else os.environ.get(R2_ACCESS_KEY_ENV, "")).strip()
+        self.access_key_id = (
+            access_key_id if access_key_id is not None else os.environ.get(R2_ACCESS_KEY_ENV, "")
+        ).strip()
         self.secret_access_key = (
             secret_access_key if secret_access_key is not None else os.environ.get(R2_SECRET_KEY_ENV, "")
         ).strip()
@@ -190,7 +200,7 @@ class R2StorageBackend:
         if self._client is not None:
             return self._client
         try:
-            import boto3  # type: ignore
+            boto3 = importlib.import_module("boto3")
         except Exception as e:
             raise RuntimeError(
                 "R2 storage backend requires optional dependency 'boto3'. "
@@ -317,9 +327,7 @@ def get_storage(*, refresh: bool = False) -> StorageBackend:
         # Stub is instantiated only when explicitly selected; constructor validates config.
         _default_storage = R2StorageBackend()
         return _default_storage
-    raise ValueError(
-        f"Unsupported {STORAGE_BACKEND_ENV}={backend!r}; expected 'local' or 'r2'"
-    )
+    raise ValueError(f"Unsupported {STORAGE_BACKEND_ENV}={backend!r}; expected 'local' or 'r2'")
 
 
 def reset_storage_for_tests() -> None:
@@ -344,6 +352,7 @@ def storage_key_for_local_path(path: str | Path, *, tenant_prefix: bool | None =
         if use_prefix is None:
             try:
                 from . import mode as _mode
+
                 use_prefix = _mode.get_mode() in ("demo", "cloud")
             except Exception:
                 use_prefix = False
@@ -358,13 +367,16 @@ def storage_key_for_local_path(path: str | Path, *, tenant_prefix: bool | None =
 
 def storage_key_for_artifact(kind: str, name: str, *, tenant_prefix: bool | None = None) -> str:
     """Build a storage key for export/invoice artifacts."""
-    safe_kind = "exports" if str(kind) == "export" else "invoices" if str(kind) == "invoice" else _normalize_key(str(kind))
+    safe_kind = (
+        "exports" if str(kind) == "export" else "invoices" if str(kind) == "invoice" else _normalize_key(str(kind))
+    )
     safe_name = _normalize_key(Path(str(name)).name)
     base = _normalize_key(f"{safe_kind}/{safe_name}")
     use_prefix = tenant_prefix
     if use_prefix is None:
         try:
             from . import mode as _mode
+
             use_prefix = _mode.get_mode() in ("demo", "cloud")
         except Exception:
             use_prefix = False

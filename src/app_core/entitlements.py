@@ -136,7 +136,9 @@ def _safe_count(sql: str, params: tuple[Any, ...] = ()) -> int | None:
         try:
             return int(row[0])
         except Exception:
-            return int(row)
+            if isinstance(row, (int, float, str)):
+                return int(row)
+            return None
     except Exception:
         return None
 

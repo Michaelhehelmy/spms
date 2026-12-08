@@ -649,6 +649,7 @@ def _build_launcher_report(
     """Return (report_json, markdown_text, issue_url_or_none). Never raises fatally."""
     ac_paths, ac_support = _try_import_app_core()
     debug_info = _collect_launcher_debug_info(error=error, tb_text=tb_text, context=context, args=args)
+    report: dict[str, object]
     try:
         if ac_support and hasattr(ac_support, "generate_support_bundle"):
             user = {

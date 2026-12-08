@@ -25,7 +25,7 @@ def windows_overlap(check_in_a: Any, check_out_a: Any, check_in_b: Any, check_ou
     """Hotel-style overlap: [check_in, check_out) intersects [check_in, check_out)."""
     a1, a2 = parse_date(check_in_a), parse_date(check_out_a)
     b1, b2 = parse_date(check_in_b), parse_date(check_out_b)
-    if not all([a1, a2, b1, b2]):
+    if a1 is None or a2 is None or b1 is None or b2 is None:
         return False
     return a1 < b2 and b1 < a2
 

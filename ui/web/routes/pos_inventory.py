@@ -7,6 +7,7 @@ from app_core import barcodes, services
 from app_core.commands import read_service
 from app_core.db import connect
 from ui.web import deps
+from ui.web.form_utils import form_float, form_int, form_optional_int, form_optional_str, form_str
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect, safe_local_path
 
@@ -263,15 +264,13 @@ def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab
 async def pos_add(request: Request):
     """Add a single POS item directly to an existing reservation (real backend)."""
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
-    next_url = safe_local_path(form.get("next"), "/pos?tab=sell")
+    next_url = safe_local_path(form_optional_str(form, "next"), "/pos?tab=sell")
     try:
-        rid = form.get("reservation_id")
-        rid = int(rid) if rid else None
-        inv_id = form.get("inv_id")
-        inv_id = int(inv_id) if inv_id else None
-        batch_id = form.get("batch_id")
-        batch_id = int(batch_id) if batch_id not in (None, "", "None") else None
-        lot_code = (form.get("lot_code") or "").strip() or None
+        rid = form_optional_int(form, "reservation_id")
+        inv_id = form_optional_int(form, "inv_id")
+        raw_batch_id = form_str(form, "batch_id", "", strip=True)
+        batch_id = int(raw_batch_id) if raw_batch_id not in ("", "None") else None
+        lot_code = form_str(form, "lot_code", "", strip=True) or None
         from app_core.commands import ActionContext, execute_action
 
         outcome = execute_action(
@@ -305,14 +304,14 @@ async def pos_add(request: Request):
 async def cart_add(request: Request):
     form = await deps.get_form(request)
     try:
-        desc = (form.get("desc") or "").strip() or "Item"
-        qty = int(form.get("qty") or 1)
-        price = float(form.get("price") or 0)
-        inv_id = form.get("inv_id")
-        inv_id = int(inv_id) if inv_id not in (None, "", "None") else None
-        batch_id = form.get("batch_id")
-        batch_id = int(batch_id) if batch_id not in (None, "", "None") else None
-        lot_code = (form.get("lot_code") or "").strip() or None
+        desc = form_str(form, "desc", "", strip=True) or "Item"
+        qty = form_int(form, "qty", 1)
+        price = form_float(form, "price", 0.0)
+        raw_inv_id = form_str(form, "inv_id", "", strip=True)
+        inv_id = int(raw_inv_id) if raw_inv_id not in ("", "None") else None
+        raw_batch_id = form_str(form, "batch_id", "", strip=True)
+        batch_id = int(raw_batch_id) if raw_batch_id not in ("", "None") else None
+        lot_code = form_str(form, "lot_code", "", strip=True) or None
         if qty <= 0:
             raise ValueError("Quantity must be positive.")
         if price < 0:
@@ -335,7 +334,7 @@ async def cart_add(request: Request):
 async def cart_remove(request: Request):
     form = await deps.get_form(request)
     try:
-        idx = int(form.get("idx"))
+        idx = form_int(form, "idx", required=True)
         cart = _get_cart(request)
         if 0 <= idx < len(cart):
             removed = cart.pop(idx)
@@ -367,13 +366,13 @@ async def walkin(request: Request):
         cart = list(_get_cart(request))
         # Legacy single-item fallback only when cart is empty and form has explicit price
         if not cart and form.get("price") not in (None, "") and form.get("legacy_single"):
-            inv_id = form.get("inv_id")
-            inv_id = int(inv_id) if inv_id not in (None, "", "None") else None
+            raw_inv_id = form_str(form, "inv_id", "", strip=True)
+            inv_id = int(raw_inv_id) if raw_inv_id not in ("", "None") else None
             cart = [
                 {
                     "desc": form.get("desc", "Walk-in"),
-                    "qty": int(form.get("qty") or 1),
-                    "price": float(form.get("price") or 0),
+                    "qty": form_int(form, "qty", 1),
+                    "price": form_float(form, "price", 0.0),
                     "inv_id": inv_id,
                 }
             ]
@@ -409,7 +408,7 @@ async def walkin(request: Request):
 @router.post("/pos/void/{pos_id}")
 async def pos_void(pos_id: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
-    ref = safe_local_path(form.get("next"), "/pos?tab=history")
+    ref = safe_local_path(form_optional_str(form, "next"), "/pos?tab=history")
     try:
         services.void_pos_item(pos_id, deps.service_password(request, form))
         return flash_redirect(request, ref, "POS voided", "success")
@@ -422,9 +421,9 @@ async def restock(request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
         services.restock_inventory(
-            int(form.get("item_id")),
-            float(form.get("qty") or 0),
-            float(form.get("unit_cost") or 0),
+            form_int(form, "item_id", required=True),
+            form_float(form, "qty", 0.0),
+            form_float(form, "unit_cost", 0.0),
             deps.service_password(request, form, allow_session_sentinel=True),
         )
         deps.add_flash(request, "Inventory restocked (batch recorded with received time)", "success")
@@ -443,18 +442,18 @@ async def inv_add(request: Request):
             form.get("name", ""),
             form.get("category", ""),
             form.get("unit", ""),
-            float(form.get("stock") or 0),
-            float(form.get("unit_cost") or 0),
-            float(form.get("selling_price") or 0),
-            float(form.get("low") or 0),
-            float(form.get("over") or 0),
+            form_float(form, "stock", 0.0),
+            form_float(form, "unit_cost", 0.0),
+            form_float(form, "selling_price", 0.0),
+            form_float(form, "low", 0.0),
+            form_float(form, "over", 0.0),
             deps.service_password(request, form),
-            sku=form.get("sku", ""),
-            barcode=form.get("barcode", ""),
-            barcode_type=form.get("barcode_type", "code128"),
-            track_batches=form.get("track_batches", "0"),
+            sku=form_str(form, "sku", ""),
+            barcode=form_str(form, "barcode", ""),
+            barcode_type=form_str(form, "barcode_type", "code128"),
+            track_batches=form_int(form, "track_batches", 0),
             shelf_life_days=form.get("shelf_life_days") or None,
-            default_supplier=form.get("default_supplier", ""),
+            default_supplier=form_str(form, "default_supplier", ""),
         )
         deps.add_flash(request, "Inventory item added", "success")
     except Exception as e:
@@ -481,8 +480,11 @@ def _parse_recipe_components(text: str):
 async def recipe_set(request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
-        menu_id = int(form.get("menu_item_id") or form.get("item_id") or 0)
-        comps = _parse_recipe_components(form.get("components") or "")
+        menu_item_id = form_str(form, "menu_item_id", "")
+        if not menu_item_id:
+            menu_item_id = form_str(form, "item_id", "")
+        menu_id = int(menu_item_id or 0)
+        comps = _parse_recipe_components(form_str(form, "components", ""))
         services.set_recipe_components(menu_id, comps, deps.service_password(request, form))
         deps.add_flash(
             request, f"Recipe saved ({len(comps)} ingredients). Selling this meal auto-deducts ingredients.", "success"
@@ -498,7 +500,10 @@ async def recipe_set(request: Request):
 async def recipe_clear(request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
-        menu_id = int(form.get("menu_item_id") or form.get("item_id") or 0)
+        menu_item_id = form_str(form, "menu_item_id", "")
+        if not menu_item_id:
+            menu_item_id = form_str(form, "item_id", "")
+        menu_id = int(menu_item_id or 0)
         services.clear_recipe_components(menu_id, deps.service_password(request, form))
         deps.add_flash(request, "Recipe cleared. Item uses normal stock deduction when sold.", "success")
     except Exception as e:
@@ -531,14 +536,14 @@ def _parse_meal_ingredients(text: str):
 async def meal_save(request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
-        meal_id = (form.get("meal_id") or "").strip()
+        meal_id = form_str(form, "meal_id", "", strip=True)
         name = form.get("name", "")
         desc = form.get("description", "")
         prep = form.get("preparation", "")
         price = form.get("selling_price") or 0
-        category = form.get("category") or "Meals"
+        category = form_str(form, "category", "Meals") or "Meals"
         pw = deps.service_password(request, form)
-        ings = _parse_meal_ingredients(form.get("ingredients") or "")
+        ings = _parse_meal_ingredients(form_str(form, "ingredients", ""))
         if meal_id:
             services.update_meal(int(meal_id), name, desc, prep, price, ings, pw, category=category, active=1)
             deps.add_flash(request, "Meal updated. Registered ingredients will auto-deduct when ordered.", "success")
@@ -560,7 +565,7 @@ async def meal_save(request: Request):
 async def meal_delete(request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
-        services.delete_meal(int(form.get("meal_id") or 0), deps.service_password(request, form))
+        services.delete_meal(form_int(form, "meal_id", 0), deps.service_password(request, form))
         deps.add_flash(request, "Meal deleted.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -575,10 +580,10 @@ async def activity_create(request: Request):
     try:
         _ = deps.service_password(request, form)
         services.create_activity(
-            form.get("name", ""),
-            form.get("description", ""),
-            form.get("category", "Trip"),
-            float(form.get("unit_price") or 0),
+            form_str(form, "name", ""),
+            form_str(form, "description", ""),
+            form_str(form, "category", "Trip"),
+            form_float(form, "unit_price", 0.0),
             1,
         )
         deps.add_flash(request, "Activity/trip registered", "success")
@@ -610,14 +615,14 @@ async def batch_receive(request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
         batch = services.receive_inventory_batch(
-            int(form.get("item_id")),
-            float(form.get("qty") or 0),
-            float(form.get("unit_cost") or 0),
-            received_at=(form.get("received_at") or "").strip() or None,
-            expiry_date=(form.get("expiry_date") or "").strip() or None,
-            supplier=form.get("supplier", ""),
-            reference=form.get("reference", ""),
-            notes=form.get("notes", ""),
+            form_int(form, "item_id", required=True),
+            form_float(form, "qty", 0.0),
+            form_float(form, "unit_cost", 0.0),
+            received_at=form_str(form, "received_at", "", strip=True) or None,
+            expiry_date=form_str(form, "expiry_date", "", strip=True) or None,
+            supplier=form_str(form, "supplier", ""),
+            reference=form_str(form, "reference", ""),
+            notes=form_str(form, "notes", ""),
             password=deps.service_password(request, form, allow_session_sentinel=True),
             print_label_after=bool(form.get("print_label")),
         )
@@ -636,7 +641,7 @@ async def batch_receive(request: Request):
 @router.post("/inventory/label/item/{item_id}")
 async def label_item(item_id: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
-    nxt = safe_local_path(form.get("next"), "/pos?tab=batches")
+    nxt = safe_local_path(form_optional_str(form, "next"), "/pos?tab=batches")
     try:
         _ = deps.service_password(request, form)
         ok, msg, p = services.print_item_label(item_id)
@@ -648,7 +653,7 @@ async def label_item(item_id: int, request: Request):
 @router.post("/inventory/label/batch/{batch_id}")
 async def label_batch(batch_id: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
-    nxt = safe_local_path(form.get("next"), "/pos?tab=batches")
+    nxt = safe_local_path(form_optional_str(form, "next"), "/pos?tab=batches")
     try:
         _ = deps.service_password(request, form)
         ok, msg, p = services.print_batch_label(batch_id)

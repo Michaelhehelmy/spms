@@ -127,7 +127,9 @@ def normalize_legacy_cocamp_manifest(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def bundle_from_manifest(manifest: dict[str, Any], *, root: Path, manifest_path: Path | None = None, source: str = "local") -> Bundle:
+def bundle_from_manifest(
+    manifest: dict[str, Any], *, root: Path, manifest_path: Path | None = None, source: str = "local"
+) -> Bundle:
     bid = str(manifest.get("bundle_id") or manifest.get("id") or "").strip() or "unknown"
     name = str(manifest.get("name") or manifest.get("display_name") or bid).strip()
     models = manifest.get("models") or {}
@@ -138,6 +140,8 @@ def bundle_from_manifest(manifest: dict[str, Any], *, root: Path, manifest_path:
     setfit_dir = _resolve_path(root, intent.get("setfit_dir"))
     sklearn_path = _resolve_path(root, intent.get("sklearn_joblib") or intent.get("sklearn_path"))
     gguf_path = _resolve_path(root, gguf.get("path"))
+    capabilities_raw = manifest.get("capabilities")
+    capabilities = capabilities_raw if isinstance(capabilities_raw, dict) else {}
     return Bundle(
         id=bid,
         name=name,
@@ -152,7 +156,7 @@ def bundle_from_manifest(manifest: dict[str, Any], *, root: Path, manifest_path:
         setfit_dir=setfit_dir,
         sklearn_path=sklearn_path,
         repo_url=str(manifest.get("repo_url") or manifest.get("repo") or ""),
-        capabilities=manifest.get("capabilities") if isinstance(manifest.get("capabilities"), dict) else {},
+        capabilities=capabilities,
     )
 
 
@@ -260,7 +264,12 @@ def _setting(key: str, default: str = "") -> str:
 def get_active_bundle_id() -> str:
     bid = _setting("assistant_active_bundle", DEFAULT_BUNDLE_ID) or DEFAULT_BUNDLE_ID
     bid = bid.strip().lower().replace("-", "_")
-    aliases = {"default": DEFAULT_BUNDLE_ID, "spms": DEFAULT_BUNDLE_ID, "co_camp": COCAMP_BUNDLE_ID, "cocamp": COCAMP_BUNDLE_ID}
+    aliases = {
+        "default": DEFAULT_BUNDLE_ID,
+        "spms": DEFAULT_BUNDLE_ID,
+        "co_camp": COCAMP_BUNDLE_ID,
+        "cocamp": COCAMP_BUNDLE_ID,
+    }
     return aliases.get(bid, bid)
 
 
@@ -287,8 +296,12 @@ def resolve_bundle_paths(bundle: Bundle | None = None) -> dict[str, str]:
         "bundle_id": b.id,
         "brain_path": str(b.brain_path) if b.brain_path and Path(b.brain_path).exists() else "",
         "gguf_path": env_gguf or set_gguf or (str(b.gguf_path) if b.gguf_path and Path(b.gguf_path).exists() else ""),
-        "setfit_dir": env_setfit or set_setfit or (str(b.setfit_dir) if b.setfit_dir and Path(b.setfit_dir).exists() else ""),
-        "sklearn_path": env_sklearn or set_sklearn or (str(b.sklearn_path) if b.sklearn_path and Path(b.sklearn_path).exists() else ""),
+        "setfit_dir": env_setfit
+        or set_setfit
+        or (str(b.setfit_dir) if b.setfit_dir and Path(b.setfit_dir).exists() else ""),
+        "sklearn_path": env_sklearn
+        or set_sklearn
+        or (str(b.sklearn_path) if b.sklearn_path and Path(b.sklearn_path).exists() else ""),
     }
 
 

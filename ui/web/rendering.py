@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import Any
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 
 from app_core import mode, paths, services
 from ui.web import deps
+
 try:
     from app_core import cloudflare as _cloudflare
 except Exception:
     _cloudflare = None
 
 
-def _to_template_data(obj):
+def _to_template_data(obj: Any) -> Any:
     """Recursively convert sqlite3.Row (and Row-like mappings) to plain dicts for Jinja."""
     if isinstance(obj, sqlite3.Row):
         return {k: _to_template_data(obj[k]) for k in obj.keys()}
@@ -91,7 +93,7 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     except Exception:
         turnstile_enabled = False
         turnstile_site_key = ""
-    context = {
+    context: dict[str, Any] = {
         "request": request,
         "services": services,
         "paths": paths,

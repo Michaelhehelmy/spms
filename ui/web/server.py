@@ -53,7 +53,7 @@ def _runtime_readiness(include_checks: bool = False) -> dict:
     except Exception as exc:
         logger.warning("web_readiness_db_check_failed error=%s", _safe_detail(exc))
         db_initialized = False
-    out = {
+    out: dict[str, object] = {
         "ready": ready,
         "db_initialized": db_initialized,
         "data_dir_writable": data_writable,
@@ -106,13 +106,22 @@ def _demo_blocked_action_for_request(request: Request) -> str | None:
             action = "secret_rotation"
         elif "update" in p and ("apply" in p or "git" in p):
             action = "update_apply"
-        elif "/export" in p or p.endswith("/export") or "export" in p and ("/settings/" in p or "/reports/" in p or "/support/" in p):
+        elif (
+            "/export" in p
+            or p.endswith("/export")
+            or "export" in p
+            and ("/settings/" in p or "/reports/" in p or "/support/" in p)
+        ):
             action = "export_data"
         elif any(tok in p for tok in ("/backup", "backup/restore", "backup/delete", "backup/clear")):
             action = "restore_backup" if "restore" in p else "destructive_action"
         elif any(tok in p for tok in ("delete-all", "clear-all", "purge", "wipe", "destroy", "drop-all")):
             action = "destructive_action"
-        elif p.startswith("/settings/") and any(tok in p for tok in ("/delete", "/clear", "/reset")) and "demo/reset" not in p:
+        elif (
+            p.startswith("/settings/")
+            and any(tok in p for tok in ("/delete", "/clear", "/reset"))
+            and "demo/reset" not in p
+        ):
             # Conservative: most settings deletes/clears/resets are destructive in demo.
             action = "destructive_action"
     else:
@@ -226,12 +235,14 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         # Best-effort: auto-pull Co-Camp assistant models from the models repo (non-blocking).
         try:
             from app_core.assistant import model_pull
+
             model_pull.start_pull_on_startup()
         except Exception:
             logger.debug("assistant model pull startup failed", exc_info=True)
         # Best-effort: opt-in monthly sanitized training-data share (non-blocking).
         try:
             from app_core.assistant import training_data_share
+
             training_data_share.start_monthly_upload_on_startup()
         except Exception:
             logger.debug("assistant training share startup failed", exc_info=True)
@@ -275,7 +286,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             actor = deps.current_actor(request)
             if hasattr(services, "set_current_actor"):
                 _actor_token = services.set_current_actor(
-                    actor.get("actor"), actor.get("actor_user_id"), actor.get("actor_role")
+                    actor.get("actor"), actor.get("actor_user_id"), actor.get("actor_role") or ""
                 )
             request.state.current_user = deps.get_current_user(request)
             request.state.current_actor = actor
@@ -318,8 +329,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                         deps.verify_csrf(request, token)
                     elif "multipart/form-data" in ct or "application/x-www-form-urlencoded" in ct or ct == "":
                         form = await request.form()
-                        token = form.get("csrf") or request.headers.get("X-CSRF-Token") or request.headers.get("X-CSRFToken")
-                        deps.verify_csrf(request, token)
+                        raw_form_token = form.get("csrf")
+                        form_token = raw_form_token if isinstance(raw_form_token, str) else None
+                        token = form_token or request.headers.get("X-CSRF-Token") or request.headers.get("X-CSRFToken")
+                        verified_token = token if isinstance(token, str) else None
+                        deps.verify_csrf(request, verified_token)
                         request.state.cached_form = form
                 except HTTPException as e:
                     logger.warning(
@@ -504,6 +518,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
     app.include_router(files.router)
     try:
         from ui.web.routes import saas as saas_routes
+
         app.include_router(saas_routes.router)
     except Exception:
         pass

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, HTTPException, Request
 
 from app_core import cloudflare, demo, entitlements, mode, storage, tenant
@@ -76,9 +78,11 @@ async def saas_tenants_provision(request: Request):
         try:
             form = await deps.get_form(request)
             # middleware already verified CSRF for form posts; keep explicit check harmless
-            token = form.get("csrf") or request.headers.get("X-CSRF-Token") or request.headers.get("X-CSRFToken")
+            raw_form_token = form.get("csrf")
+            form_token = raw_form_token if isinstance(raw_form_token, str) else None
+            token = form_token or request.headers.get("X-CSRF-Token") or request.headers.get("X-CSRFToken")
             if token:
-                deps.verify_csrf(request, token)
+                deps.verify_csrf(request, token if isinstance(token, str) else None)
             payload = {k: form.get(k) for k in form.keys()} if hasattr(form, "keys") else {}
         except HTTPException:
             raise
@@ -135,8 +139,11 @@ async def demo_reset(request: Request):
     # Require unlocked + CSRF (form or header)
     try:
         form = await deps.get_form(request)
-        token = form.get("csrf") or request.headers.get("X-CSRF-Token") or request.headers.get("X-CSRFToken")
-        deps.verify_csrf(request, token)
+        raw_form_token = form.get("csrf")
+        form_token = raw_form_token if isinstance(raw_form_token, str) else None
+        token = form_token or request.headers.get("X-CSRF-Token") or request.headers.get("X-CSRFToken")
+        verified_token = token if isinstance(token, str) else None
+        deps.verify_csrf(request, verified_token)
     except HTTPException:
         raise
     except Exception:
@@ -145,10 +152,8 @@ async def demo_reset(request: Request):
     # Optional seed path (only allow explicit path; demo.reset_demo_db validates).
     seed = None
     try:
-        if isinstance(form, dict):
-            seed = form.get("seed")
-        else:
-            seed = form.get("seed")
+        seed_raw = form.get("seed")
+        seed = seed_raw if isinstance(seed_raw, (str, Path)) else None
     except Exception:
         seed = None
     try:

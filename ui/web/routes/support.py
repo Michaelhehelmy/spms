@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -24,6 +25,13 @@ from ui.web.route_utils import flash_redirect
 router = APIRouter()
 
 
+def _report_dict(value: object) -> dict[str, Any]:
+    """Return a shallow str-keyed copy of a JSON-style dict payload."""
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): v for k, v in value.items()}
+
+
 @router.get("/support/report")
 def support_report(request: Request):
     """In-app issue reporting: sanitized diagnostics + user-authored report builder."""
@@ -41,10 +49,10 @@ def support_report(request: Request):
             last = sess.get("last_error_report") or {}
             ref = str(qp.get("ref") or "")
             if isinstance(last, dict) and (not ref or str(last.get("ref") or "") == ref):
-                em = last.get("error_message") or ""
-                et = last.get("error_type") or "Error"
-                ep = last.get("path") or ""
-                er = last.get("ref") or ""
+                em = str(last.get("error_message") or "")
+                et = str(last.get("error_type") or "Error")
+                ep = str(last.get("path") or "")
+                er = str(last.get("ref") or "")
                 prefill["title"] = f"App error: {et}"[:120]
                 prefill["actual"] = (
                     f"Unexpected error in the web app.\nRef: {er}\nPath: {ep}\nError: {et}: {em}".strip()
@@ -54,7 +62,7 @@ def support_report(request: Request):
                     {
                         "error_code": er,
                         "error_message": f"{et}: {em}" if em else et,
-                        "path": ep or context.get("path"),
+                        "path": ep or context["path"],
                     }
                 )
         except Exception:
@@ -121,7 +129,8 @@ async def support_report_send(request: Request):
         return JSONResponse(
             {"ok": False, "error": str(getattr(e, "detail", "Bot verification failed."))}, status_code=e.status_code
         )
-    report = body.get("report") if isinstance(body.get("report"), dict) else body
+    report_source = body.get("report") if isinstance(body.get("report"), dict) else body
+    report = _report_dict(report_source)
     share = bool(body.get("share") or body.get("contribute") or body.get("upload"))
     # global opt-in allows sending; per-request share is explicit consent for this report
     global_opt_in = (

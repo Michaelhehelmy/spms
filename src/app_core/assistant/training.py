@@ -145,21 +145,23 @@ def list_sources() -> list[dict[str, Any]]:
             manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
         except Exception:
             manifest = {}
-    for ds in (manifest.get("datasets") or []):
+    for ds in manifest.get("datasets") or []:
         if not isinstance(ds, dict):
             continue
         p = ds.get("path")
         if not p or any(s["path"] == p for s in sources):
             continue
         info = _file_info(p)
-        sources.append({
-            "id": ds.get("id") or Path(p).stem,
-            "label": ds.get("id") or Path(p).name,
-            "kind": ds.get("type", "external"),
-            "description": ds.get("notes", ""),
-            "default": bool(ds.get("enabled", False)),
-            **info,
-        })
+        sources.append(
+            {
+                "id": ds.get("id") or Path(p).stem,
+                "label": ds.get("id") or Path(p).name,
+                "kind": ds.get("type", "external"),
+                "description": ds.get("notes", ""),
+                "default": bool(ds.get("enabled", False)),
+                **info,
+            }
+        )
     if RAW_DIR.exists():
         for p in sorted(RAW_DIR.glob("*")):
             if p.is_dir():
@@ -168,14 +170,16 @@ def list_sources() -> list[dict[str, Any]]:
             if any(s["path"] == rel for s in sources):
                 continue
             info = _file_info(rel)
-            sources.append({
-                "id": p.stem,
-                "label": p.name,
-                "kind": "external",
-                "description": "Raw dataset file in data/datasets/raw/.",
-                "default": False,
-                **info,
-            })
+            sources.append(
+                {
+                    "id": p.stem,
+                    "label": p.name,
+                    "kind": "external",
+                    "description": "Raw dataset file in data/datasets/raw/.",
+                    "default": False,
+                    **info,
+                }
+            )
     return sources
 
 
@@ -188,12 +192,14 @@ def dataset_fingerprint(source_ids: list[str], backend: str, model: str, dataset
             continue
         p = PROJECT_ROOT / s["path"]
         stat = p.stat() if p.exists() else None
-        payload["sources"].append({
-            "id": sid,
-            "path": s["path"],
-            "bytes": stat.st_size if stat else 0,
-            "mtime": int(stat.st_mtime) if stat else 0,
-        })
+        payload["sources"].append(
+            {
+                "id": sid,
+                "path": s["path"],
+                "bytes": stat.st_size if stat else 0,
+                "mtime": int(stat.st_mtime) if stat else 0,
+            }
+        )
     if payload["dataset_id"]:
         dm = get_sanitized_dataset(payload["dataset_id"])
         if isinstance(dm, dict):
@@ -243,7 +249,9 @@ def _device_profile() -> dict[str, Any]:
     }
 
 
-def estimate_training(source_ids: list[str], backend: str = "sklearn", model: str = "SmolLM2-360M-Instruct", dataset_id: str = "") -> dict[str, Any]:
+def estimate_training(
+    source_ids: list[str], backend: str = "sklearn", model: str = "SmolLM2-360M-Instruct", dataset_id: str = ""
+) -> dict[str, Any]:
     sources = {s["id"]: s for s in list_sources()}
     selected = [sources[sid] for sid in source_ids if sid in sources]
     total_rows = sum(int(s.get("rows") or 0) for s in selected)
@@ -318,9 +326,18 @@ def start_training(
         dataset_path = str(dataset_manifest.get("jsonl_path") or dataset_manifest.get("path") or "")
     est = estimate_training(source_ids, backend=backend, model=model, dataset_id=dataset_id)
     if est.get("already_trained"):
-        return {**est, "ok": False, "error": "already_trained", "message": "Same model+backend already trained on the same selected data."}
+        return {
+            **est,
+            "ok": False,
+            "error": "already_trained",
+            "message": "Same model+backend already trained on the same selected data.",
+        }
     if not source_ids and not dataset_path:
-        return {"ok": False, "error": "no_sources", "message": "Select at least one data source or a sanitized dataset."}
+        return {
+            "ok": False,
+            "error": "no_sources",
+            "message": "Select at least one data source or a sanitized dataset.",
+        }
 
     run = {
         "id": hashlib.sha256(f"{time.time()}-{os.getpid()}-{est['fingerprint']}".encode()).hexdigest()[:12],
@@ -330,7 +347,11 @@ def start_training(
         "source_ids": est.get("source_ids") or [],
         "dataset_id": dataset_id,
         "dataset_ref": dataset_path or ",".join(est.get("source_ids") or []),
-        "dataset_fingerprint": str((dataset_manifest or {}).get("fingerprint") or (dataset_manifest or {}).get("sha256") or est.get("fingerprint", "")),
+        "dataset_fingerprint": str(
+            (dataset_manifest or {}).get("fingerprint")
+            or (dataset_manifest or {}).get("sha256")
+            or est.get("fingerprint", "")
+        ),
         "fingerprint": est["fingerprint"],
         "status": "running",
         "estimate": est,
@@ -338,6 +359,7 @@ def start_training(
     job_id = None
     try:
         from . import model_ops
+
         j = model_ops.create_job(
             "train",
             model_id=model,
@@ -372,31 +394,36 @@ def start_training(
                 cmd += ["--dataset", dataset_path]
             proc = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True, timeout=60 * 30)
             ok = proc.returncode == 0
-            run.update({
-                "status": "success" if ok else "failed",
-                "returncode": proc.returncode,
-                "stdout_tail": (proc.stdout or "")[-4000:],
-                "stderr_tail": (proc.stderr or "")[-4000:],
-                "finished_at": _now_iso(),
-            })
+            run.update(
+                {
+                    "status": "success" if ok else "failed",
+                    "returncode": proc.returncode,
+                    "stdout_tail": (proc.stdout or "")[-4000:],
+                    "stderr_tail": (proc.stderr or "")[-4000:],
+                    "finished_at": _now_iso(),
+                }
+            )
         else:
             # LLM fine-tune: prepare dataset and give instructions; don't claim trained on-device.
             prep_cmd = [sys.executable, str(PROJECT_ROOT / "scripts/prepare_assistant_dataset.py")]
             if dataset_path:
                 prep_cmd += ["--dataset", dataset_path]
             prep = subprocess.run(prep_cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True, timeout=60 * 10)
-            run.update({
-                "status": "prepared" if prep.returncode == 0 else "failed",
-                "returncode": prep.returncode,
-                "stdout_tail": (prep.stdout or "")[-4000:],
-                "stderr_tail": (prep.stderr or "")[-4000:],
-                "finished_at": _now_iso(),
-                "next_steps": [
-                    f"Run training on a GPU machine: python scripts/train_assistant_llm.py --model HuggingFaceTB/SmolLM2-360M-Instruct --dataset data/datasets/processed/train.jsonl --eval-dataset data/datasets/processed/eval.jsonl --output models/assistant-smollm2-360m-lora" + (f"  # source dataset: {dataset_path}" if dataset_path else ""),
-                    "Merge LoRA and convert to GGUF Q4_K_M with llama.cpp.",
-                    "Place GGUF in models/assistant-smollm2-360m-q4_k_m.gguf or set ASSISTANT_LOCAL_MODEL_PATH.",
-                ],
-            })
+            run.update(
+                {
+                    "status": "prepared" if prep.returncode == 0 else "failed",
+                    "returncode": prep.returncode,
+                    "stdout_tail": (prep.stdout or "")[-4000:],
+                    "stderr_tail": (prep.stderr or "")[-4000:],
+                    "finished_at": _now_iso(),
+                    "next_steps": [
+                        f"Run training on a GPU machine: python scripts/train_assistant_llm.py --model HuggingFaceTB/SmolLM2-360M-Instruct --dataset data/datasets/processed/train.jsonl --eval-dataset data/datasets/processed/eval.jsonl --output models/assistant-smollm2-360m-lora"
+                        + (f"  # source dataset: {dataset_path}" if dataset_path else ""),
+                        "Merge LoRA and convert to GGUF Q4_K_M with llama.cpp.",
+                        "Place GGUF in models/assistant-smollm2-360m-q4_k_m.gguf or set ASSISTANT_LOCAL_MODEL_PATH.",
+                    ],
+                }
+            )
     except Exception as e:
         run.update({"status": "failed", "error": str(e), "finished_at": _now_iso()})
 
@@ -404,7 +431,14 @@ def start_training(
     try:
         if job_id:
             from . import model_ops
-            model_ops.update_job(int(job_id), status=str(run.get("status") or "failed"), metrics_json={"returncode": run.get("returncode"), "backend": backend}, error=str(run.get("error") or ""), artifact_path=str(run.get("artifact_path") or ""))
+
+            model_ops.update_job(
+                int(job_id),
+                status=str(run.get("status") or "failed"),
+                metrics_json={"returncode": run.get("returncode"), "backend": backend},
+                error=str(run.get("error") or ""),
+                artifact_path=str(run.get("artifact_path") or ""),
+            )
     except Exception:
         pass
     return {**est, "ok": run.get("status") in {"success", "prepared"}, "run": run}
@@ -438,7 +472,8 @@ def _dataset_manifest_path(jsonl_path: Path) -> Path:
 
 
 def _iter_sanitized_dataset_records(pkg: dict[str, Any]) -> list[dict[str, Any]]:
-    data = pkg.get("data") if isinstance(pkg.get("data"), dict) else {}
+    data_obj = pkg.get("data")
+    data: dict[str, Any] = data_obj if isinstance(data_obj, dict) else {}
     created_at = str(pkg.get("created_at") or _now_iso())
     prov_base = {
         "package_type": pkg.get("package_type"),
@@ -450,7 +485,7 @@ def _iter_sanitized_dataset_records(pkg: dict[str, Any]) -> list[dict[str, Any]]
     rows: list[dict[str, Any]] = []
 
     def add(kind: str, source: str, record: dict[str, Any], idx: int) -> None:
-        rec = dict(record) if isinstance(record, dict) else {"value": record}
+        rec: dict[str, Any] = dict(record) if isinstance(record, dict) else {"value": record}
         rec["_dataset_kind"] = kind
         rec["_source"] = source
         rec["_provenance"] = {**prov_base, "source": source, "kind": kind, "index": idx, "created_at": created_at}
@@ -573,6 +608,7 @@ def build_sanitized_dataset(*, actor: str = "assistant_training") -> dict[str, A
         }
         try:
             from . import model_ops
+
             job = model_ops.create_job(
                 "dataset_build",
                 model_id="",
@@ -581,10 +617,20 @@ def build_sanitized_dataset(*, actor: str = "assistant_training") -> dict[str, A
                 config={"kind": "sanitized", "dataset_id": dataset_id, "quality_issues": quality_issues},
                 actor=str(actor or "assistant_training"),
             )
-            model_ops.update_job(int(job["id"]), status="failed", error=";".join(quality_issues)[:500], metrics_json={"bytes": total_bytes, "record_count": len(records), "counts": manifest["counts"]})
+            model_ops.update_job(
+                int(job["id"]),
+                status="failed",
+                error=";".join(quality_issues)[:500],
+                metrics_json={"bytes": total_bytes, "record_count": len(records), "counts": manifest["counts"]},
+            )
         except Exception:
             pass
-        return {"ok": False, "error": "dataset_quality_gate_failed", "quality_issues": quality_issues, "dataset": manifest}
+        return {
+            "ok": False,
+            "error": "dataset_quality_gate_failed",
+            "quality_issues": quality_issues,
+            "dataset": manifest,
+        }
 
     with jsonl_path.open("w", encoding="utf-8") as f:
         for line in serialized_lines:
@@ -627,6 +673,7 @@ def build_sanitized_dataset(*, actor: str = "assistant_training") -> dict[str, A
     # best-effort job/audit tracking
     try:
         from . import model_ops
+
         job = model_ops.create_job(
             "dataset_build",
             model_id="",
@@ -635,7 +682,13 @@ def build_sanitized_dataset(*, actor: str = "assistant_training") -> dict[str, A
             config={"kind": "sanitized", "dataset_id": dataset_id, "quality_gate": manifest["quality_gate"]},
             actor=str(actor or "assistant_training"),
         )
-        model_ops.update_job(int(job["id"]), status="success", artifact_path=manifest["path"], log_path=manifest["manifest_path"], metrics_json={"bytes": size_bytes, "record_count": len(records), "counts": manifest["counts"]})
+        model_ops.update_job(
+            int(job["id"]),
+            status="success",
+            artifact_path=manifest["path"],
+            log_path=manifest["manifest_path"],
+            metrics_json={"bytes": size_bytes, "record_count": len(records), "counts": manifest["counts"]},
+        )
     except Exception:
         pass
 
@@ -693,8 +746,12 @@ def supported_finetune_backends(model: dict[str, Any] | None = None) -> list[dic
     caps = {str(c).lower() for c in (m.get("capabilities") or []) if isinstance(c, (str, int, float))}
     backends: list[dict[str, Any]] = []
     # Intent classifiers are always supportable as lightweight local training jobs.
-    backends.append({"id": "sklearn", "label": "Intent classifier (sklearn, fast, on-device)", "supported": True, "kind": "intent"})
-    backends.append({"id": "setfit", "label": "Intent classifier (SetFit, heavier)", "supported": True, "kind": "intent"})
+    backends.append(
+        {"id": "sklearn", "label": "Intent classifier (sklearn, fast, on-device)", "supported": True, "kind": "intent"}
+    )
+    backends.append(
+        {"id": "setfit", "label": "Intent classifier (SetFit, heavier)", "supported": True, "kind": "intent"}
+    )
     # LoRA/LLM fine-tune only for local LLM/GGUF-like models or explicit llm models; deterministic core excluded.
     llm_supported = bool(mid and mid != "deterministic-core") and (
         provider in {"local_gguf", "gguf", "llm", "local_llm", "huggingface"}
@@ -704,13 +761,15 @@ def supported_finetune_backends(model: dict[str, Any] | None = None) -> list[dic
         or "talking_rephrase" in caps
         or "local_grounded_polish" in caps
     )
-    backends.append({
-        "id": "llm_lora",
-        "label": "SmolLM2/LLM LoRA fine-tune (GPU recommended, prepares dataset)",
-        "supported": bool(llm_supported),
-        "kind": "llm_lora",
-        "reason": "" if llm_supported else "model_not_llm_finetune_capable",
-    })
+    backends.append(
+        {
+            "id": "llm_lora",
+            "label": "SmolLM2/LLM LoRA fine-tune (GPU recommended, prepares dataset)",
+            "supported": bool(llm_supported),
+            "kind": "llm_lora",
+            "reason": "" if llm_supported else "model_not_llm_finetune_capable",
+        }
+    )
     return backends
 
 
@@ -744,10 +803,18 @@ def start_finetune_job(
         return {"ok": False, "error": "model_disabled", "model_id": mid, "message": "Model is disabled."}
 
     supported = supported_finetune_backends(model)
-    requested_backend = str(backend or "").strip() or ("llm_lora" if any(b["id"] == "llm_lora" and b.get("supported") for b in supported) else "sklearn")
+    requested_backend = str(backend or "").strip() or (
+        "llm_lora" if any(b["id"] == "llm_lora" and b.get("supported") for b in supported) else "sklearn"
+    )
     backend_info = next((b for b in supported if b["id"] == requested_backend), None)
     if not backend_info:
-        return {"ok": False, "error": "unsupported_backend", "model_id": mid, "backend": requested_backend, "supported_backends": supported}
+        return {
+            "ok": False,
+            "error": "unsupported_backend",
+            "model_id": mid,
+            "backend": requested_backend,
+            "supported_backends": supported,
+        }
     if not backend_info.get("supported"):
         return {
             "ok": False,
@@ -765,9 +832,22 @@ def start_finetune_job(
     if did:
         dataset_manifest = get_sanitized_dataset(did)
         if not dataset_manifest:
-            return {"ok": False, "error": "dataset_not_found", "model_id": mid, "dataset_id": did, "message": "Sanitized dataset not found."}
+            return {
+                "ok": False,
+                "error": "dataset_not_found",
+                "model_id": mid,
+                "dataset_id": did,
+                "message": "Sanitized dataset not found.",
+            }
         if str(dataset_manifest.get("status") or "ready") not in {"ready", "success"}:
-            return {"ok": False, "error": "dataset_not_ready", "model_id": mid, "dataset_id": did, "status": dataset_manifest.get("status"), "message": "Dataset is not ready for training."}
+            return {
+                "ok": False,
+                "error": "dataset_not_ready",
+                "model_id": mid,
+                "dataset_id": did,
+                "status": dataset_manifest.get("status"),
+                "message": "Dataset is not ready for training.",
+            }
         dataset_ref = str(dataset_manifest.get("path") or dataset_manifest.get("jsonl_path") or did)
         dataset_fingerprint = str(dataset_manifest.get("fingerprint") or dataset_manifest.get("sha256") or "")
     else:
@@ -804,11 +884,26 @@ def start_finetune_job(
     jid = int(job["id"])
 
     # Keep execution safe/deterministic in test env; do not run heavy subprocesses.
-    test_env = bool(os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("SPMS_DISABLE_BACKGROUND_TRAINING") or "pytest" in sys.modules)
+    test_env = bool(
+        os.environ.get("PYTEST_CURRENT_TEST")
+        or os.environ.get("SPMS_DISABLE_BACKGROUND_TRAINING")
+        or "pytest" in sys.modules
+    )
     if test_env:
-        model_ops.update_job(jid, status="queued", metrics_json={"queued_in_test_env": True, "backend": requested_backend})
+        model_ops.update_job(
+            jid, status="queued", metrics_json={"queued_in_test_env": True, "backend": requested_backend}
+        )
         job = model_ops.get_job(jid) or job
-        return {"ok": True, "job_id": jid, "job": job, "model_id": mid, "dataset_id": did, "backend": requested_backend, "supported_backends": supported, "message": "Fine-tune job queued (test env; no background training started)."}
+        return {
+            "ok": True,
+            "job_id": jid,
+            "job": job,
+            "model_id": mid,
+            "dataset_id": did,
+            "backend": requested_backend,
+            "supported_backends": supported,
+            "message": "Fine-tune job queued (test env; no background training started).",
+        }
 
     model_ops.update_job(jid, status="running", metrics_json={"backend": requested_backend, "stage": "starting"})
 
@@ -841,4 +936,13 @@ def start_finetune_job(
 
     t = threading.Thread(target=_run, daemon=True, name=f"assistant-finetune-{jid}")
     t.start()
-    return {"ok": True, "job_id": jid, "job": model_ops.get_job(jid) or job, "model_id": mid, "dataset_id": did, "backend": requested_backend, "supported_backends": supported, "message": "Fine-tune job started."}
+    return {
+        "ok": True,
+        "job_id": jid,
+        "job": model_ops.get_job(jid) or job,
+        "model_id": mid,
+        "dataset_id": did,
+        "backend": requested_backend,
+        "supported_backends": supported,
+        "message": "Fine-tune job started.",
+    }

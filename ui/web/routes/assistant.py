@@ -6,8 +6,9 @@ import json
 import os
 import re
 import time
+from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
@@ -171,7 +172,8 @@ def _normalize_pending_action(proposed: dict[str, Any] | None, ui_context: Any =
         return None
     action = dict(proposed)
     # Never normalize/store denied policy results as pending executable actions.
-    pol = action.get("policy") if isinstance(action.get("policy"), dict) else {}
+    policy_value = action.get("policy")
+    pol: dict[str, Any] = policy_value if isinstance(policy_value, dict) else {}
     if str(action.get("status") or "").lower() == "denied" or str(pol.get("effect") or "").lower() == "deny":
         return None
     # Ensure proposal shape/id if caller only provided a raw action hint
@@ -183,7 +185,7 @@ def _normalize_pending_action(proposed: dict[str, Any] | None, ui_context: Any =
                 action.setdefault("type", action.get("action_type"))
                 action.setdefault("id", action.get("action_id") or "")
             else:
-                action = create_proposal(action)
+                action = create_proposal(cast(str, action))
         except Exception:
             # best-effort fallback normalization
             action = dict(action)
@@ -204,7 +206,8 @@ def _normalize_pending_action(proposed: dict[str, Any] | None, ui_context: Any =
     action.setdefault(
         "summary", action.get("title") or action.get("description") or action.get("type") or "Proposed action"
     )
-    pol2 = action.get("policy") if isinstance(action.get("policy"), dict) else {}
+    policy_value2 = action.get("policy")
+    pol2: dict[str, Any] = policy_value2 if isinstance(policy_value2, dict) else {}
     action["requires_confirmation"] = bool(pol2.get("requires_confirmation", action.get("requires_confirmation", True)))
     if pol2.get("effect") == "deny":
         # should not happen due to earlier guard, but defense-in-depth
@@ -481,7 +484,8 @@ async def assistant_ask(request: Request):
             request, "/unlock?next=/assistant", "Unlock required to use Manager Assistant (sensitive data)."
         )
 
-    message = (form.get("message") or "").strip()
+    message_value = form.get("message")
+    message = message_value.strip() if isinstance(message_value, str) else ""
     ui_context = None
     raw_ctx = form.get("ui_context")
     if raw_ctx:
@@ -504,7 +508,7 @@ async def assistant_ask(request: Request):
     if message:
         hist.append({"role": "user", "content": message, "ui_context": ui_context or {}})
         history_for_chat = _assistant_history_context(hist[:-1])
-        chat_ctx = dict(ui_context or {})
+        chat_ctx: dict[str, Any] = dict(ui_context) if isinstance(ui_context, Mapping) else {}
         if pending_action and "pending_action" not in chat_ctx:
             chat_ctx["pending_action"] = pending_action
         # V1/V2 context for policy/memory
@@ -557,7 +561,7 @@ async def assistant_ask(request: Request):
                     for kv in re.finditer(r"\b([a-z_]+)\s*[:=]\s*([^\s,]+)", message or "", re.I):
                         merged_args[kv.group(1).lower()] = kv.group(2)
                     draft["args"] = merged_args
-                    proposal = create_proposal(draft.get("action_type"), merged_args, ui_context=chat_ctx)
+                    proposal = create_proposal(cast(str, draft.get("action_type")), merged_args, ui_context=chat_ctx)
                     pre = (proposal.get("prechecks") or {}) if isinstance(proposal, dict) else {}
                     pol = (proposal.get("policy") or {}) if isinstance(proposal, dict) else {}
                     denied = (
@@ -995,7 +999,8 @@ async def assistant_action_confirm(request: Request):
             request, partial_template="assistant/_messages.html", partial_context=ctx, redirect_url="/assistant"
         )
 
-    pol = pending.get("policy") if isinstance(pending.get("policy"), dict) else {}
+    policy_value = pending.get("policy")
+    pol: dict[str, Any] = policy_value if isinstance(policy_value, dict) else {}
     if str(pol.get("effect") or "").lower() == "deny":
         msg = f"Action denied by policy: {pol.get('reason') or 'denied'}"
         try:
@@ -1416,8 +1421,8 @@ async def assistant_training_estimate(request: Request):
     else:
         # also accept repeated form fields
         try:
-            if hasattr(form, "getlist"):
-                source_ids = [str(s) for s in form.getlist("sources")]  # type: ignore
+            if form is not None and hasattr(form, "getlist"):
+                source_ids = [str(s) for s in form.getlist("sources")]
             else:
                 source_ids = []
         except Exception:
@@ -1449,7 +1454,7 @@ async def assistant_training_start(request: Request):
             return Response(
                 content=json.dumps({"ok": False, "error": "csrf"}), media_type="application/json", status_code=403
             )
-        return guarded_unlock_redirect(request, fallback="/assistant")
+        return flash_redirect(request, "/assistant")
     backend = str(fields.get("backend") or "sklearn")
     model = str(fields.get("model") or "SmolLM2-360M-Instruct")
     raw_sources = fields.get("sources")
@@ -1462,7 +1467,9 @@ async def assistant_training_start(request: Request):
         source_ids = [str(s) for s in raw_sources]
     else:
         try:
-            source_ids = [str(s) for s in form.getlist("sources")] if hasattr(form, "getlist") else []
+            source_ids = (
+                [str(s) for s in form.getlist("sources")] if form is not None and hasattr(form, "getlist") else []
+            )
         except Exception:
             source_ids = []
     res = assistant_training.start_training(source_ids, backend=backend, model=model)

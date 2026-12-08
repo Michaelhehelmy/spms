@@ -2,10 +2,20 @@ from __future__ import annotations
 import logging
 import socket
 from pathlib import Path
+from typing import cast
+
 from fastapi import APIRouter, Request
 from app_core import demo, services, updater
 from app_core.commands import read_service
 from ui.web import deps
+from ui.web.form_utils import (
+    form_float,
+    form_int,
+    form_optional_float,
+    form_optional_int,
+    form_optional_str,
+    form_str,
+)
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect
 
@@ -34,7 +44,7 @@ async def unlock_post(request: Request):
     from ui.web.route_utils import safe_local_path
 
     form = await deps.get_form(request)
-    nxt = safe_local_path(form.get("next"), "/")
+    nxt = safe_local_path(form_str(form, "next"), "/")
     try:
         deps.enforce_auth_rate_limit(request, "unlock", limit=8, window_sec=300)
     except Exception as e:
@@ -46,8 +56,8 @@ async def unlock_post(request: Request):
         return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), str(getattr(e, "detail", e)), "error")
 
     if not services.has_super_password():
-        password = form.get("password", "") or ""
-        confirm = form.get("confirm_password", "") or ""
+        password = form_str(form, "password")
+        confirm = form_str(form, "confirm_password")
         if password != confirm:
             return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), "Passwords do not match", "error")
         try:
@@ -63,7 +73,7 @@ async def unlock_post(request: Request):
             "error",
         )
 
-    if deps.unlock(request, form.get("password", "")):
+    if deps.unlock(request, form_str(form, "password")):
         return flash_redirect(request, nxt, "Unlocked", "success")
     return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), "Invalid super password", "error")
 
@@ -81,14 +91,18 @@ async def unlock_recovery_post(request: Request):
     from ui.web.route_utils import safe_local_path
 
     form = await deps.get_form(request)
-    nxt = safe_local_path(form.get("next"), "/")
+    nxt = safe_local_path(form_str(form, "next"), "/")
     try:
         deps.enforce_auth_rate_limit(request, "recovery", limit=5, window_sec=900)
         deps.enforce_turnstile(request, form, action="recovery")
-        services.use_recovery_code(form.get("code", ""), form.get("new_password", ""), form.get("confirm_password", ""))
+        services.use_recovery_code(
+            form_str(form, "code"),
+            form_str(form, "new_password"),
+            form_str(form, "confirm_password"),
+        )
         deps.clear_auth_failures(request, "recovery")
         # Use new password to establish per-browser unlock (also best-effort backend compat).
-        if not deps.unlock(request, form.get("new_password", "")):
+        if not deps.unlock(request, form_str(form, "new_password")):
             raise RuntimeError("Failed to establish unlocked session after recovery.")
         return flash_redirect(request, nxt, "Password reset with recovery code. Unlocked.", "success")
     except Exception as e:
@@ -275,11 +289,14 @@ def setup_wizard(request: Request):
 async def setup_wizard_post(request: Request):
     form = await deps.get_form(request)
     try:
-        name = (form.get("display_name", "") or "").strip()
+        name = form_str(form, "display_name", strip=True)
         if not name:
             raise ValueError("Display name is required.")
         services.apply_branding_settings(
-            name, form.get("tagline", ""), form.get("animation", "reveal"), sync_property_name=True
+            name,
+            form_str(form, "tagline"),
+            form_str(form, "animation", "reveal"),
+            sync_property_name=True,
         )
         deps.add_flash(request, "Setup saved. Welcome!", "success")
         r = deps.redirect("/")
@@ -295,7 +312,9 @@ async def branding(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         services.apply_branding_settings(
-            form.get("display_name", ""), form.get("tagline", ""), form.get("animation", "reveal")
+            form_str(form, "display_name"),
+            form_str(form, "tagline"),
+            form_str(form, "animation", "reveal"),
         )
         deps.add_flash(request, "Branding updated", "success")
     except Exception as e:
@@ -529,7 +548,9 @@ async def rate_plan_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         services.add_rate_plan(
-            form.get("name", ""), float(form.get("modifier") or 0), deps.service_password(request, form)
+            form_str(form, "name"),
+            form_float(form, "modifier", 0.0),
+            deps.service_password(request, form),
         )
         deps.add_flash(request, "Rate plan added.", "success")
     except Exception as e:
@@ -544,7 +565,10 @@ async def rate_plan_edit(request: Request, plan_id: int):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         services.update_rate_plan(
-            plan_id, form.get("name", ""), float(form.get("modifier") or 0), deps.service_password(request, form)
+            plan_id,
+            form_str(form, "name"),
+            form_float(form, "modifier", 0.0),
+            deps.service_password(request, form),
         )
         deps.add_flash(request, "Rate plan updated.", "success")
     except Exception as e:
@@ -572,18 +596,18 @@ async def rate_rule_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         services.add_rate_rule(
-            name=form.get("name", "Rate rule"),
-            adjustment_type=form.get("adjustment_type", "amount"),
-            adjustment_value=float(form.get("adjustment_value") or 0),
-            rate_plan_id=int(form["rate_plan_id"]) if form.get("rate_plan_id") else None,
-            room_type=form.get("room_type", ""),
-            source=form.get("source", ""),
-            market_segment=form.get("market_segment", ""),
-            start_date=form.get("start_date", ""),
-            end_date=form.get("end_date", ""),
-            min_nights=int(form["min_nights"]) if form.get("min_nights") else None,
-            max_nights=int(form["max_nights"]) if form.get("max_nights") else None,
-            priority=int(form.get("priority") or 100),
+            name=form_str(form, "name", "Rate rule"),
+            adjustment_type=form_str(form, "adjustment_type", "amount"),
+            adjustment_value=form_float(form, "adjustment_value", 0.0),
+            rate_plan_id=form_optional_int(form, "rate_plan_id"),
+            room_type=form_str(form, "room_type"),
+            source=form_str(form, "source"),
+            market_segment=form_str(form, "market_segment"),
+            start_date=form_str(form, "start_date"),
+            end_date=form_str(form, "end_date"),
+            min_nights=form_optional_int(form, "min_nights"),
+            max_nights=form_optional_int(form, "max_nights"),
+            priority=form_int(form, "priority", 100),
             active=bool(form.get("active")),
         )
         deps.add_flash(request, "Rate rule added.", "success")
@@ -600,18 +624,18 @@ async def rate_rule_edit(request: Request, rule_id: int):
     try:
         services.update_rate_rule(
             rule_id,
-            name=form.get("name", "Rate rule"),
-            adjustment_type=form.get("adjustment_type", "amount"),
-            adjustment_value=float(form.get("adjustment_value") or 0),
-            rate_plan_id=int(form["rate_plan_id"]) if form.get("rate_plan_id") else None,
-            room_type=form.get("room_type", ""),
-            source=form.get("source", ""),
-            market_segment=form.get("market_segment", ""),
-            start_date=form.get("start_date", ""),
-            end_date=form.get("end_date", ""),
-            min_nights=int(form["min_nights"]) if form.get("min_nights") else None,
-            max_nights=int(form["max_nights"]) if form.get("max_nights") else None,
-            priority=int(form.get("priority") or 100),
+            name=form_str(form, "name", "Rate rule"),
+            adjustment_type=form_str(form, "adjustment_type", "amount"),
+            adjustment_value=form_float(form, "adjustment_value", 0.0),
+            rate_plan_id=form_optional_int(form, "rate_plan_id"),
+            room_type=form_str(form, "room_type"),
+            source=form_str(form, "source"),
+            market_segment=form_str(form, "market_segment"),
+            start_date=form_str(form, "start_date"),
+            end_date=form_str(form, "end_date"),
+            min_nights=form_optional_int(form, "min_nights"),
+            max_nights=form_optional_int(form, "max_nights"),
+            priority=form_int(form, "priority", 100),
             active=bool(form.get("active")),
         )
         deps.add_flash(request, "Rate rule updated.", "success")
@@ -633,14 +657,18 @@ async def settings_users_login(request: Request):
         else:
             deps.set_current_user(request, user)
             try:
-                services._audit(
+                raw_username = user.get("username")
+                username = raw_username if isinstance(raw_username, str) else ""
+                raw_role = user.get("role")
+                role = raw_role if isinstance(raw_role, str) else ""
+                services._m._audit(
                     "user_session_login",
                     "user",
-                    user.get("id"),
-                    user.get("username"),
-                    actor=user.get("username"),
+                    str(user.get("id")),
+                    username,
+                    actor=username,
                     actor_user_id=user.get("id"),
-                    actor_role=user.get("role") or "",
+                    actor_role=role,
                 )
             except Exception:
                 pass
@@ -664,14 +692,18 @@ async def settings_users_logout(request: Request):
         deps.clear_current_user(request)
         if u:
             try:
-                services._audit(
+                raw_username = u.get("username")
+                username = raw_username if isinstance(raw_username, str) else ""
+                raw_role = u.get("role")
+                role = raw_role if isinstance(raw_role, str) else ""
+                services._m._audit(
                     "user_session_logout",
                     "user",
-                    u.get("id"),
-                    u.get("username"),
-                    actor=u.get("username"),
+                    str(u.get("id")),
+                    username,
+                    actor=username,
                     actor_user_id=u.get("id"),
-                    actor_role=u.get("role") or "",
+                    actor_role=role,
                 )
             except Exception:
                 pass
@@ -711,10 +743,10 @@ async def settings_users_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         services.create_user(
-            form.get("username", ""),
-            display_name=form.get("display_name", ""),
-            role=form.get("role", "staff"),
-            password=form.get("new_password", ""),
+            form_str(form, "username"),
+            display_name=form_str(form, "display_name"),
+            role=form_str(form, "role", "staff"),
+            password=form_str(form, "new_password"),
             active=bool(form.get("active")),
         )
         deps.add_flash(request, "User created (RBAC groundwork; existing unlock flow unchanged).", "success")
@@ -775,7 +807,7 @@ async def seed_import(request: Request):
         _ent = _entitlements.check_limit("uploads", requested=1)
         if not _ent.get("allowed", True):
             raise ValueError(f"Upload limit reached for current plan ({_ent.get('current')}/{_ent.get('limit')}).")
-        if upload is None or not getattr(upload, "filename", ""):
+        if upload is None or isinstance(upload, str) or not getattr(upload, "filename", ""):
             raise ValueError("Select a seed config file to upload (.json or .csv).")
         fname = Path(str(getattr(upload, "filename", "seed.json"))).name
         lower = fname.lower()
@@ -805,7 +837,7 @@ async def seed_import(request: Request):
             tmp.write(data)
             tmp_path = tmp.name
         try:
-            res = services.import_seed_config(tmp_path, deps.service_password(request, form), form.get("confirm", ""))
+            res = services.import_seed_config(tmp_path, deps.service_password(request, form), form_str(form, "confirm"))
             msg_kind = "Inventory CSV seed" if lower.endswith(".csv") else "Seed config"
             deps.add_flash(
                 request,
@@ -849,7 +881,7 @@ async def room_add(request: Request):
             form.get("room_number", ""),
             form.get("room_type", ""),
             form.get("base_price", 0),
-            form.get("housekeeping_status", "Clean"),
+            form_str(form, "housekeeping_status", "Clean"),
         )
         deps.add_flash(request, f"Room added (#{rid}).", "success")
         r = deps.redirect("/settings?tab=rooms")
@@ -990,16 +1022,15 @@ def vouchers(request: Request):
 async def voucher_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
-        mu = form.get("max_uses")
         services.create_discount_voucher(
-            form.get("code", ""),
-            discount_type=form.get("discount_type", "amount"),
-            value=float(form.get("value") or 0),
-            name=form.get("name", ""),
-            description=form.get("description", ""),
-            max_uses=(int(mu) if mu not in (None, "") else None),
-            valid_from=form.get("valid_from", ""),
-            valid_to=form.get("valid_to", ""),
+            form_str(form, "code"),
+            discount_type=form_str(form, "discount_type", "amount"),
+            value=form_float(form, "value", 0.0),
+            name=form_str(form, "name"),
+            description=form_str(form, "description"),
+            max_uses=form_optional_int(form, "max_uses"),
+            valid_from=form_str(form, "valid_from"),
+            valid_to=form_str(form, "valid_to"),
             active=bool(form.get("active")),
         )
         deps.add_flash(request, "Voucher created.", "success")
@@ -1014,17 +1045,17 @@ async def voucher_add(request: Request):
 async def voucher_edit(request: Request, voucher_id: int):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
-        mu = form.get("max_uses")
+        mu = form_str(form, "max_uses")
         services.update_discount_voucher(
             voucher_id,
-            code=form.get("code"),
-            discount_type=form.get("discount_type"),
-            value=float(form.get("value") or 0),
-            name=form.get("name"),
-            description=form.get("description"),
-            max_uses=(mu if mu == "" else (int(mu) if mu not in (None, "") else "")),
-            valid_from=form.get("valid_from"),
-            valid_to=form.get("valid_to"),
+            code=form_optional_str(form, "code"),
+            discount_type=form_optional_str(form, "discount_type"),
+            value=form_float(form, "value", 0.0),
+            name=form_optional_str(form, "name"),
+            description=form_optional_str(form, "description"),
+            max_uses=("" if mu == "" else int(mu, 10)),
+            valid_from=form_optional_str(form, "valid_from"),
+            valid_to=form_optional_str(form, "valid_to"),
             active=("active" in form),
         )
         deps.add_flash(request, "Voucher updated.", "success")
@@ -1049,10 +1080,10 @@ async def service_catalog_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         services.create_service_catalog_item(
-            form.get("name", ""),
-            category=form.get("category", "Service"),
-            unit_price=float(form.get("unit_price") or 0),
-            description=form.get("description", ""),
+            form_str(form, "name"),
+            category=form_str(form, "category", "Service"),
+            unit_price=form_float(form, "unit_price", 0.0),
+            description=form_str(form, "description"),
             taxable=bool(form.get("taxable")),
             active=bool(form.get("active")),
         )
@@ -1070,10 +1101,10 @@ async def service_catalog_edit(request: Request, item_id: int):
     try:
         services.update_service_catalog_item(
             item_id,
-            name=form.get("name"),
-            category=form.get("category"),
-            unit_price=float(form.get("unit_price") or 0),
-            description=form.get("description"),
+            name=form_optional_str(form, "name"),
+            category=form_optional_str(form, "category"),
+            unit_price=form_float(form, "unit_price", 0.0),
+            description=form_optional_str(form, "description"),
             taxable=("taxable" in form),
             active=("active" in form),
         )
@@ -1104,7 +1135,11 @@ def packages(request: Request):
 async def package_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
-        services.create_package(form.get("name", ""), form.get("description", ""), active=bool(form.get("active", "1")))
+        services.create_package(
+            form_str(form, "name"),
+            form_str(form, "description"),
+            active=bool(form.get("active", "1")),
+        )
         deps.add_flash(request, "Package created.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -1118,7 +1153,10 @@ async def package_edit(request: Request, package_id: int):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         services.update_package(
-            package_id, name=form.get("name"), description=form.get("description"), active=bool(form.get("active"))
+            package_id,
+            name=form_optional_str(form, "name"),
+            description=form_optional_str(form, "description"),
+            active=bool(form.get("active")),
         )
         deps.add_flash(request, "Package updated.", "success")
     except Exception as e:
@@ -1132,18 +1170,16 @@ async def package_edit(request: Request, package_id: int):
 async def package_item_add(request: Request, package_id: int):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
-        sid = form.get("service_id") or None
-        up = form.get("unit_price")
         tax_raw = form.get("taxable")
         taxable = None if tax_raw in (None, "", "inherit") else (str(tax_raw) in ("1", "true", "on", "yes"))
         services.add_package_item(
             package_id,
-            service_id=int(sid) if sid not in (None, "", "0") else None,
-            description=form.get("description", ""),
-            quantity=float(form.get("quantity") or 1),
-            unit_price=(float(up) if up not in (None, "") else None),
+            service_id=form_optional_int(form, "service_id"),
+            description=form_str(form, "description"),
+            quantity=cast(int, form_float(form, "quantity", 1.0)),
+            unit_price=form_optional_float(form, "unit_price"),
             taxable=taxable,
-            sort_order=int(form.get("sort_order") or 0),
+            sort_order=form_int(form, "sort_order", 0),
         )
         deps.add_flash(request, "Package item added.", "success")
     except Exception as e:
@@ -1188,7 +1224,7 @@ def settings_approvals(request: Request, status: str = ""):
 async def settings_approvals_request(request: Request):
     form = await deps.require_unlocked_form(request, permission="approvals.manage")
     try:
-        payload_raw = (form.get("payload_json") or "").strip()
+        payload_raw = form_str(form, "payload_json", strip=True)
         payload = {}
         if payload_raw:
             try:
@@ -1196,12 +1232,12 @@ async def settings_approvals_request(request: Request):
             except Exception:
                 raise ValueError("payload_json must be valid JSON.")
         aid = services.create_approval_request(
-            form.get("action_type", ""),
-            entity_type=form.get("entity_type", ""),
-            entity_id=form.get("entity_id", ""),
+            form_str(form, "action_type"),
+            entity_type=form_str(form, "entity_type"),
+            entity_id=form_str(form, "entity_id"),
             payload=payload,
-            reason=form.get("reason", ""),
-            notes=form.get("notes", ""),
+            reason=form_str(form, "reason"),
+            notes=form_str(form, "notes"),
         )
         deps.add_flash(request, f"Approval request #{aid} created (pending).", "success")
     except Exception as e:
@@ -1217,8 +1253,8 @@ async def settings_approvals_decide(request: Request, approval_id: int):
     try:
         services.decide_approval(
             approval_id,
-            form.get("decision", ""),
-            notes=form.get("notes", ""),
+            form_str(form, "decision"),
+            notes=form_str(form, "notes"),
         )
         deps.add_flash(request, f"Approval #{approval_id} updated.", "success")
     except Exception as e:
@@ -1233,14 +1269,14 @@ async def settings_approvals_decide(request: Request, approval_id: int):
 async def settings_approvals_execute(request: Request, approval_id: int):
     form = await deps.require_unlocked_form(request, permission="approvals.manage")
     try:
-        result_raw = (form.get("execution_result_json") or "").strip()
+        result_raw = form_str(form, "execution_result_json", strip=True)
         result = {}
         if result_raw:
             try:
                 result = __import__("json").loads(result_raw)
             except Exception:
                 raise ValueError("execution_result_json must be valid JSON.")
-        services.mark_approval_executed(approval_id, result=result, notes=form.get("notes", ""))
+        services.mark_approval_executed(approval_id, result=result, notes=form_str(form, "notes"))
         deps.add_flash(request, f"Approval #{approval_id} marked as executed.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -1254,7 +1290,7 @@ async def settings_approvals_execute(request: Request, approval_id: int):
 async def updates_dismiss(request: Request):
     form = await deps.get_form(request)
     try:
-        deps.verify_csrf(request, form.get("csrf"))
+        deps.verify_csrf(request, form_optional_str(form, "csrf"))
     except Exception:
         # get_form path already covered by CSRF middleware for form posts in most setups; be safe
         pass

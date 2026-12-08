@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+from typing import Any, cast
 
 from .common import _fmt_money, _iso, _short, _today
 
@@ -45,11 +45,14 @@ def _fmt_capabilities(data: dict) -> str:
             if cat and len(cat) <= 60 and "agent_brain" not in cat.lower() and "json" not in cat.lower():
                 extra_areas.append(cat)
     # dedupe preserve order
-    seen=set(); areas=[]
+    seen = set()
+    areas = []
     for a in extra_areas:
-        k=a.lower()
-        if k in seen: continue
-        seen.add(k); areas.append(a)
+        k = a.lower()
+        if k in seen:
+            continue
+        seen.add(k)
+        areas.append(a)
 
     lines = [
         "## What I can help with",
@@ -79,7 +82,8 @@ def _fmt_capabilities(data: dict) -> str:
         "- Approval requests and app version/update status",
         "",
     ]
-    mcp = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
+    mcp_raw = data.get("mcp")
+    mcp = mcp_raw if isinstance(mcp_raw, dict) else {}
     actions_lines = [
         "## Actions & integrations",
         "- I can prepare write actions as proposals, but I only execute them after your explicit confirmation.",
@@ -87,22 +91,26 @@ def _fmt_capabilities(data: dict) -> str:
     ]
     if mcp.get("available"):
         mode = "enabled" if mcp.get("writes_enabled") else "read-only (default)"
-        actions_lines.append(f"- MCP mode: **{mode}**; read tools registered: **{mcp.get('read_tools_registered', 0)}**; write/action tools registered: **{mcp.get('write_tools_registered', 0)}**.")
+        actions_lines.append(
+            f"- MCP mode: **{mode}**; read tools registered: **{mcp.get('read_tools_registered', 0)}**; write/action tools registered: **{mcp.get('write_tools_registered', 0)}**."
+        )
     actions_lines.append("")
     lines.extend(actions_lines)
-    lines.extend([
-        "## Try asking",
-        "- `Today’s ops`",
-        "- `Who owes money?`",
-        "- `Find guest Sara`",
-        "- `Show guest #3 full portfolio`",
-        "- `Reservation #12 balance`",
-        "- `P&L last month`",
-        "- `What expires soon?`",
-        "- `Check for updates`",
-        "",
-        "_Tip: Add a name, ID, or date range for the most accurate answer._",
-    ])
+    lines.extend(
+        [
+            "## Try asking",
+            "- `Today’s ops`",
+            "- `Who owes money?`",
+            "- `Find guest Sara`",
+            "- `Show guest #3 full portfolio`",
+            "- `Reservation #12 balance`",
+            "- `P&L last month`",
+            "- `What expires soon?`",
+            "- `Check for updates`",
+            "",
+            "_Tip: Add a name, ID, or date range for the most accurate answer._",
+        ]
+    )
     if areas:
         lines.insert(3, "**Areas:** " + ", ".join(areas[:12]))
         lines.insert(4, "")
@@ -873,9 +881,9 @@ def _fmt_guest_last_visit(data: dict) -> str:
     if rid:
         lines.append(f"- Reservation: #{rid} ({lv.get('status', '')})")
     if lv.get("room_number") or lv.get("room_id"):
-        lines.append(
-            f"- Room: {lv.get('room_number') or lv.get('room_id')} {('(' + lv.get('room_type') + ')') if lv.get('room_type') else ''}".strip()
-        )
+        room_type = lv.get("room_type")
+        room_type_suffix = ("(" + cast(str, room_type) + ")") if room_type else ""
+        lines.append(f"- Room: {lv.get('room_number') or lv.get('room_id')} {room_type_suffix}".strip())
     if lv.get("check_in_date") or lv.get("check_out_date"):
         lines.append(
             f"- Dates: {lv.get('check_in_date', '')} → {lv.get('check_out_date', '')}"
@@ -1067,7 +1075,13 @@ def _proactive_suggestions(intent: str, data: dict, answer_text: str = "") -> li
                 sug.append(f"Want the full reservation #{rid} summary or folio breakdown?")
             else:
                 sug.append("Want the full reservation summary as well?")
-        elif intent in ("today_ops", "front_desk_ops", "front_desk_arrivals", "front_desk_departures", "front_desk_in_house"):
+        elif intent in (
+            "today_ops",
+            "front_desk_ops",
+            "front_desk_arrivals",
+            "front_desk_departures",
+            "front_desk_in_house",
+        ):
             sug.append("Want housekeeping details, arrivals/departures breakdown, or who owes money?")
         elif intent == "inventory_alerts":
             a = d.get("alerts") or {}
@@ -1089,7 +1103,7 @@ def _proactive_suggestions(intent: str, data: dict, answer_text: str = "") -> li
         elif intent == "compare_periods":
             sug.append("Want a business partner briefing or a deeper P&L/cash-flow breakdown for the current period?")
         elif intent in ("guest_profile", "guest_last_visit", "guest_top_items_last_visit", "guest_last_visit_spend"):
-            gid = d.get("guest_id") or (((d.get("guest") or {}).get("id")))
+            gid = d.get("guest_id") or ((d.get("guest") or {}).get("id"))
             if gid:
                 sug.append(f"Want the full 360° portfolio for guest #{gid} (all stays, POS, payments, invoices)?")
             sug.append("I can also show their booked activities/trips.")
@@ -1109,7 +1123,11 @@ def _proactive_suggestions(intent: str, data: dict, answer_text: str = "") -> li
             rid = d.get("reservation_id") or d.get("id")
             bal = d.get("balance_due") or d.get("balance")
             if bal is not None and float(bal or 0) > 0:
-                sug.append(f"Reservation #{rid} has a balance due — want the folio breakdown?" if rid else "This reservation has a balance due — want the folio breakdown?")
+                sug.append(
+                    f"Reservation #{rid} has a balance due — want the folio breakdown?"
+                    if rid
+                    else "This reservation has a balance due — want the folio breakdown?"
+                )
             else:
                 sug.append("Want the guest portfolio or related reservation group details?")
         elif intent == "top_selling_items":
@@ -1178,9 +1196,7 @@ def _fmt_expiring_batches(data: dict) -> str:
     batches = data.get("batches") or []
     days = data.get("within_days")
     window = f" within {days} day(s)" if days is not None else ""
-    lines = [
-        f"**Summary:** {len(batches)} inventory batch(es) expiring/expired{window} (real, traceable lots)."
-    ]
+    lines = [f"**Summary:** {len(batches)} inventory batch(es) expiring/expired{window} (real, traceable lots)."]
     if not batches:
         lines.append("- None found. Stock looks clear for the selected window.")
         return "\n".join(lines)
@@ -1261,9 +1277,11 @@ def _fmt_app_update_status(data: dict) -> str:
     local = data.get("local") or {}
     lines = ["App version and update status (local, grounded):"]
     lines.append(f"- App version: **{data.get('app_version') or local.get('app_version') or '—'}**")
-    lines.append(
-        f"- Installed commit: `{local.get('commit_short') or '—'}` {('— ' + local.get('commit_subject')) if local.get('commit_subject') else ''} {('(' + local.get('commit_date') + ')') if local.get('commit_date') else ''}"
-    )
+    commit_subject = local.get("commit_subject")
+    commit_date = local.get("commit_date")
+    commit_subject_part = ("— " + cast(str, commit_subject)) if commit_subject else ""
+    commit_date_part = ("(" + cast(str, commit_date) + ")") if commit_date else ""
+    lines.append(f"- Installed commit: `{local.get('commit_short') or '—'}` {commit_subject_part} {commit_date_part}")
     lines.append(f"- Branch: {local.get('branch') or '—'} {'(local changes present)' if local.get('dirty') else ''}")
     if local.get("project_root"):
         lines.append(f"- Project root: {local.get('project_root')}")
