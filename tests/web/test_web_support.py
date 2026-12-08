@@ -88,7 +88,7 @@ def test_support_report_send_record_and_upload(client, monkeypatch):
 
 def test_support_report_send_invalid_json(client):
     set_session(client, unlocked=False, csrf="tok")
-    r = client.post("/support/report/send", data="not json", headers={"content-type": "application/json", "x-csrf-token": "tok"})
+    r = client.post("/support/report/send", content="not json", headers={"content-type": "application/json", "x-csrf-token": "tok"})
     assert r.status_code == 400
 
 

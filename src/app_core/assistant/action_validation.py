@@ -8,7 +8,7 @@ proposals and re-validation before execution.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 from .common import _parse_iso
@@ -143,7 +143,7 @@ def _keys(action_type: str, name: str, *extra: str) -> tuple[str, ...]:
 
 
 def _now_utc() -> datetime:
-    return datetime.utcnow()
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _expires_at(ttl_seconds: int | None = None) -> str:
@@ -162,7 +162,7 @@ def _parse_expiry(expires_at: Any) -> datetime | None:
             s = s[:-1] + "+00:00"
         dt = datetime.fromisoformat(s)
         if dt.tzinfo is not None:
-            dt = dt.astimezone(tz=None).replace(tzinfo=None)
+            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
         return dt
     except Exception:
         try:
@@ -175,7 +175,7 @@ def _is_expired(expires_at: Any, now: datetime | None = None) -> bool:
     dt = _parse_expiry(expires_at)
     if dt is None:
         return False
-    now_dt = now or datetime.utcnow()
+    now_dt = now or _now_utc()
     return now_dt > dt
 
 

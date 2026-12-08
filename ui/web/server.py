@@ -452,6 +452,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 return resp
         finally:
             try:
+                await request.close()
+            except Exception:
+                pass
+            try:
                 if _actor_token is not None and hasattr(services, "reset_current_actor"):
                     services.reset_current_actor(_actor_token)
             except Exception:

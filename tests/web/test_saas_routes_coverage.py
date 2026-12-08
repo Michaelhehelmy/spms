@@ -59,7 +59,7 @@ def test_saas_tenant_provision_validation(client, monkeypatch):
     assert r.status_code == 400
     r = client.post("/api/saas/tenants", json={"tenant_key": "x", "metadata": []}, headers={"X-CSRF-Token": csrf})
     assert r.status_code == 400
-    r = client.post("/api/saas/tenants", data="not json", headers={"Content-Type": "application/json", "X-CSRF-Token": csrf})
+    r = client.post("/api/saas/tenants", content="not json", headers={"Content-Type": "application/json", "X-CSRF-Token": csrf})
     assert r.status_code == 400
 
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -35,8 +35,8 @@ def test_action_validation_helpers_and_normalization(monkeypatch):
 
     exp = av._expires_at(5)
     assert exp.endswith("Z")
-    assert av._is_expired((datetime.utcnow() - timedelta(days=1)).replace(microsecond=0).isoformat()) is True
-    assert av._is_expired((datetime.utcnow() + timedelta(days=1)).replace(microsecond=0).isoformat()) is False
+    assert av._is_expired((datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1)).replace(microsecond=0).isoformat()) is True
+    assert av._is_expired((datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)).replace(microsecond=0).isoformat()) is False
     assert av._parse_expiry("") is None
     assert av._parse_expiry("not-a-date") is None
 

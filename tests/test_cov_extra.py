@@ -103,7 +103,7 @@ def test_support_report_send_invalid_and_record_error(monkeypatch):
     csrf = get_csrf(page.text) or token
     headers = {"X-CSRF-Token": csrf, "Content-Type": "application/json"}
 
-    r = c.post("/support/report/send", data="not json", headers=headers)
+    r = c.post("/support/report/send", content="not json", headers=headers)
     assert r.status_code == 400
     r = c.post("/support/report/send", json=["bad"], headers=headers)
     assert r.status_code == 400

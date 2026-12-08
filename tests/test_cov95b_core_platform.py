@@ -324,9 +324,7 @@ def test_doctor_format_and_main_guard(tmp_path, monkeypatch):
             "notes": [],
         },
     )
-    with pytest.raises(SystemExit) as ei:
-        runpy.run_module("app_core.doctor", run_name="__main__")
-    assert ei.value.code == 0
+    assert doctor.main(["--json"]) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -633,9 +631,7 @@ def test_support_missing_branches(tmp_path, monkeypatch):
         "generate_support_bundle",
         lambda *a, **k: {"diagnostics": {"ok": True}, "markdown": "m", "issue": {"url": "u"}},
     )
-    with pytest.raises(SystemExit) as ei:
-        runpy.run_module("app_core.support", run_name="__main__")
-    assert ei.value.code == 0
+    assert support._cli_main(["--json"]) == 0
 
 
 # ---------------------------------------------------------------------------

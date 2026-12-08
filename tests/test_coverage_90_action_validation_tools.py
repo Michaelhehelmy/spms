@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import inspect
 from types import SimpleNamespace
 
@@ -291,7 +291,7 @@ def test_action_validation_resolvers(monkeypatch):
         _ = av.is_executable_action("execute_record_payment")
     if hasattr(av, "requires_revalidation"):
         assert av.requires_revalidation({}) in (True, False)
-        assert av.requires_revalidation({"revalidated_at": datetime.utcnow().isoformat() + "Z"}) in (True, False)
+        assert av.requires_revalidation({"revalidated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"}) in (True, False)
 
     # payment methods normalization helper if present
     for fn_name in ("_normalize_payment_method", "normalize_payment_method"):

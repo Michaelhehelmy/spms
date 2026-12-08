@@ -16,7 +16,7 @@ import json
 import logging
 import secrets
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from . import action_validation as av
@@ -81,7 +81,7 @@ def _dict_or_empty(value: Any) -> dict[str, Any]:
 
 
 def _now_iso_z() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None).isoformat() + "Z"
 
 
 def _generate_action_id() -> str:
@@ -190,7 +190,7 @@ def _json_loads(value: Any, default: Any) -> Any:
 
 
 def _iso_now() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None).isoformat() + "Z"
 
 
 def _action_source(pending_action: Mapping[str, Any] | None = None, ui_context: Mapping[str, Any] | None = None) -> str:
