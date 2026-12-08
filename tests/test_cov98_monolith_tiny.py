@@ -43,3 +43,22 @@ def test_validate_print_and_front_desk(clean_db):
     assert m._validate_print_target("raw:127.0.0.1:1") == ("raw", ("127.0.0.1",1))
     row={"id":None,"room_id":None,"status":"Checked In","housekeeping_status":"Maintenance"}; out=m._front_desk_row(row,"2026-01-01","x"); assert out["room_maintenance"] is True
     row={"id":None,"room_id":None,"status":"Checked In","housekeeping_status":"Clean"}; assert m._front_desk_row(row,"x","x")["unpaid"] is False
+
+def test_safe_export_fallback_and_print_text_label(tmp_path, monkeypatch):
+    assert m._safe_export_filename("!!!") == "label.txt"
+    exports=tmp_path/"exports"; monkeypatch.setattr(m,"EXPORT_DIR",exports); monkeypatch.setattr(m,"print_to_printer",lambda p,t:(True,"ok")); monkeypatch.setattr(m,"get_label_printer",lambda: None)
+    ok,msg,out=m._print_text_label("hello","label","printer")
+    assert ok is True and Path(out).read_text()=="hello"
+
+
+def test_print_raw_socket_normalizes_and_sends(tmp_path, monkeypatch):
+    p=tmp_path/"x"; p.write_bytes(b"a\nb"); p.chmod(0o600); monkeypatch.setattr(m,"_validate_print_filepath",lambda p: Path(p))
+    sent={}
+    class S:
+        def __enter__(self): return self
+        def __exit__(self,*a): return False
+        def settimeout(self,n): sent["timeout"]=n
+        def connect(self,target): sent["target"]=target
+        def sendall(self,data): sent["data"]=data
+    monkeypatch.setattr(m.socket,"socket",lambda *a: S())
+    m._print_raw_socket("127.0.0.1",9100,str(p)); assert sent["data"]==b"a\r\nb"
