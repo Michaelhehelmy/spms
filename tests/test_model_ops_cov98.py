@@ -36,7 +36,7 @@ def test_download_url_and_host_allowlist(monkeypatch):
     assert mo.is_allowed_download_url("https://evil.example/x")[0] is False
     assert mo.is_allowed_download_url("https://raw.githubusercontent.com/x")[0] is True
     monkeypatch.setattr(mo.services, "get_setting", lambda k, d="": ".github.com, hf.co;" if k == "assistant_model_download_allow_hosts" else d)
-    assert "github.com" in mo.get_download_allow_hosts()
+    assert any(host == "github.com" for host in mo.get_download_allow_hosts())
     assert mo.is_allowed_download_url("https://api.github.com/x")[0] is True
     monkeypatch.setattr(mo.services, "get_setting", lambda k, d="": "" if k == "assistant_model_download_allow_hosts" else d)
 
