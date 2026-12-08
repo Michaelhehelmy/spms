@@ -9,8 +9,6 @@ import os
 import pytest
 
 
-os.environ.setdefault("E2E_DEMO", "1")
-
 from playwright.sync_api import expect
 
 from conftest import (

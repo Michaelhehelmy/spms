@@ -10,8 +10,6 @@ import os
 import pytest
 
 
-os.environ.setdefault("E2E_DEMO", "1")
-
 from conftest import (
     TEST_PASSWORD,
     caption,

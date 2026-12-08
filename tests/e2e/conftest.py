@@ -33,6 +33,11 @@ DEMO_DIR = ROOT / "dist" / "demo-videos"
 
 E2E_DEMO = os.environ.get("E2E_DEMO", "").strip().lower() in {"1", "true", "yes", "on", "demo"}
 
+# Demo-video recording scripts live under test discovery for later video creation,
+# but are not part of normal testing. Opt in explicitly with E2E_DEMO=1.
+if not E2E_DEMO:
+    collect_ignore_glob = ["test_demo*"]
+
 SERVER_ENV = {
     "PM_WEB_SECRET_KEY": "e2e-test-secret-" + "x" * 48,
     "PM_WEB_UNLOCK_RATE_LIMIT": "100",
