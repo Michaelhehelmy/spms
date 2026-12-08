@@ -166,7 +166,10 @@ jobs:
           } >"$body_file"
           # Dedupe by exact open issue title with automation label.
           # shellcheck disable=SC2016
-          existing="$(gh issue list --repo "$REPO" --state open --label "$label" --search "$title in:title" --json number,title --jq --arg t "$title" '.[] | select(.title==$t) | .number' 2>/dev/null | head -n1)"
+          existing="$(
+            gh issue list --repo "$REPO" --state open --label "$label" --search "$title in:title" --json number,title --limit 100 \
+            | python3 -c 'import json,sys; t=sys.argv[1]; rows=json.load(sys.stdin); print(next((str(r["number"]) for r in rows if r.get("title")==t), ""))' "$title"
+          )"
           if [ -n "${existing}" ] && [ "${existing}" != "null" ]; then
             gh issue comment "$existing" --repo "$REPO" --body-file "$body_file" >/dev/null
             echo "Updated existing issue #${existing}"
