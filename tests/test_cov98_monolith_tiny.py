@@ -62,3 +62,11 @@ def test_print_raw_socket_normalizes_and_sends(tmp_path, monkeypatch):
         def sendall(self,data): sent["data"]=data
     monkeypatch.setattr(m.socket,"socket",lambda *a: S())
     m._print_raw_socket("127.0.0.1",9100,str(p)); assert sent["data"]==b"a\r\nb"
+
+def test_current_tenant_safe_and_front_desk_exception(monkeypatch):
+    import app_core.tenant as tenant
+    monkeypatch.setattr(tenant,"get_current_tenant_id",lambda: ""); assert m._current_tenant_id_safe()=="local-default"
+    monkeypatch.setattr(tenant,"get_current_tenant_id",lambda: (_ for _ in ()).throw(RuntimeError("x"))); assert m._current_tenant_id_safe()=="local-default"
+    monkeypatch.setattr(tenant,"get_current_tenant_id",lambda: "t"); assert m._current_tenant_id_safe()=="t"
+    monkeypatch.setattr(m,"get_room",lambda room_id: (_ for _ in ()).throw(RuntimeError("x"))); monkeypatch.setattr(m,"calculate_guest_balance",lambda rid: (_ for _ in ()).throw(RuntimeError("x"))); out=m._front_desk_row({"id":1,"room_id":1},"x","x"); assert out["balance_due"]==0.0
+    monkeypatch.setattr(m,"get_room",lambda room_id: None); monkeypatch.setattr(m,"calculate_guest_balance",lambda rid: "bad"); out=m._front_desk_row({"id":1,"room_id":1},"x","x"); assert out["balance_due"]==0.0
