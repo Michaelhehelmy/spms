@@ -468,7 +468,7 @@ def _fill_create_form(page, base, guest_name):
 def setup_app(page, e2e_server):
     def _setup(name: str = "Acadia Camp"):
         base = e2e_server.base_url
-        page.goto(base + "/setup")
+        page.goto(base + "/setup", wait_until="domcontentloaded")
         # dismiss optional data-contribution notice if it appears
         try:
             notice = page.locator('form[action="/settings/data-contribution/dismiss"] button[type="submit"]')
