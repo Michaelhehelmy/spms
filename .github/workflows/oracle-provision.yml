@@ -2,6 +2,20 @@ name: Oracle provision + deploy
 
 on:
   workflow_dispatch:
+    inputs:
+      deployment_mode:
+        description: Incremental update or full OS/provisioning refresh
+        required: true
+        type: choice
+        options:
+          - incremental
+          - full
+        default: incremental
+      reboot:
+        description: Reboot VM before redeploying (use when SSH/VM is unresponsive)
+        required: false
+        type: boolean
+        default: false
   workflow_run:
     workflows: ["CI"]
     types: [completed]
@@ -51,28 +65,61 @@ jobs:
           chmod 600 "$key_file"
           echo "$key_file" >"$RUNNER_TEMP/spms_key_path"
 
+      - name: Reboot VM when requested
+        if: github.event_name == 'workflow_dispatch' && inputs.reboot
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+        run: |
+          set -uo pipefail
+          key_file="$(cat "$RUNNER_TEMP/spms_key_path")"
+          port="${DEPLOY_SSH_PORT:-22}"
+          ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes \
+            "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" 'sudo -n reboot' || true
+          sleep 10
+          for attempt in {1..30}; do
+            if ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes \
+              "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" true; then
+              echo "VM reachable after reboot attempt ${attempt}"
+              break
+            fi
+            sleep 10
+          done
+          # Fail explicitly instead of deploying against a still-unreachable VM.
+          ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes \
+            "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" true
+
       - name: Provision Oracle + deploy main
         env:
           DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
           DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOYMENT_MODE: ${{ inputs.deployment_mode || 'incremental' }}
           REPO_URL: ${{ env.REPO_URL }}
         run: |
           set -euo pipefail
           key_file="$(cat "$RUNNER_TEMP/spms_key_path")"
           trap 'rm -f "$key_file"' EXIT
           port="${DEPLOY_SSH_PORT:-22}"
-          ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new \
-            "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" bash -s -- "$DEPLOY_PATH" "$REPO_URL" <<'REMOTE'
+          ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes \
+            "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" bash -s -- "$DEPLOY_PATH" "$REPO_URL" "${DEPLOYMENT_MODE:-incremental}" <<'REMOTE'
           set -euo pipefail
           repo="$1"
           repo_url="$2"
+          mode="${3:-incremental}"
+          if [ "$mode" != "incremental" ] && [ "$mode" != "full" ]; then
+            echo "Invalid deployment mode: $mode" >&2
+            exit 1
+          fi
           user="${USER:-opc}"
           group="$(id -gn "$user" 2>/dev/null || printf '%s' "$user")"
 
-          # OS + runtime
-          sudo -n dnf -y update
+          # OS + runtime. Incremental runs install only what is missing; full runs refresh OS packages.
+          if [ "$mode" = "full" ]; then
+            sudo -n dnf -y update
+          fi
           sudo -n dnf -y install git python3.12 python3.12-pip python3.12-devel gcc make libffi-devel openssl-devel
           sudo -n mkdir -p /etc/spms /var/lib/spms
           sudo -n chown -R "$user:$group" /var/lib/spms
