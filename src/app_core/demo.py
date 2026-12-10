@@ -142,7 +142,9 @@ def reset_demo_db(seed_db_path: str | Path | None = None) -> dict[str, Any]:
     # Close active DB connection if present, then replace file.
     try:
         from . import db as dbmod
-
+    except Exception:
+        dbmod = None  # type: ignore[assignment]
+    if dbmod is not None:
         try:
             dbmod.close()
         except Exception:
@@ -151,9 +153,6 @@ def reset_demo_db(seed_db_path: str | Path | None = None) -> dict[str, Any]:
             dbmod._conn = None  # type: ignore[attr-defined]
         except Exception:
             pass
-    except Exception:
-        # If db module cannot be imported, proceed with file copy; caller owns risk.
-        pass
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # Copy to temp then replace for a bit more safety.

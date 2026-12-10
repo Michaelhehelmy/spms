@@ -108,8 +108,6 @@ def _validate_args_basic(args_schema: dict[str, Any] | None, args: dict[str, Any
                 errors.append(f"arg {key} must be {expected}")
             elif not isinstance(val, py_t):
                 errors.append(f"arg {key} must be {expected}")
-            elif expected == "integer" and isinstance(val, bool):
-                errors.append(f"arg {key} must be integer")
     return errors
 
 

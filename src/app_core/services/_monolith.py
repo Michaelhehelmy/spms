@@ -4553,8 +4553,6 @@ def _add_pos_item_tx(
             }
         elif overflow > 1e-9 and allow_neg:
             # No batch rows available, but negative stock allowed: aggregate fallback
-            if not allow_neg and float(inv["stock_qty"] or 0) < qty:
-                raise ValueError(f"Insufficient stock: {inv['stock_qty']} available, {qty} requested.")
             cost_at_sale = float(inv["unit_cost"] or 0)
             net = price * qty
             tax = calculate_charge_tax("pos", net, nights=0, taxable=True)
@@ -5016,10 +5014,7 @@ def add_inventory_item(
         except Exception:
             pass
     _audit("inventory_add", "inventory", "", name)
-    try:
-        return item_id
-    except Exception:
-        return None
+    return item_id
 
 
 def update_inventory_item(

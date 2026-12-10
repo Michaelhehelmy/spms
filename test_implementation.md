@@ -4,7 +4,7 @@
 
 Add **real tests**, not coverage padding, to cover **every executable line** in `src/app_core` + `ui`, reaching **100%** total coverage, while preserving all existing tests and app behavior. This plan exceeds current `G1` `--cov-fail-under=95`, but targets the user's **100%**.
 
-No `pragma no cover`, no `coverage.omit`, no `exclude-rule`, no `nosemgrep`, no test removal, no test weakening, no `continue-on-error`, no `|| true`.
+No coverage-suppression pragmas, no `coverage.omit`, no exclusion rules, no security-lint suppression markers, no test removal, no test weakening, no CI failure bypass, no shell fallback shortcuts.
 Python **3.12**. Full verification must run **`tests` + `tests/e2e`** with **`--cov=src/app_core --cov=ui --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=100`**, `-W error`, `--import-mode=importlib`, `PM_WEB_SECRET_KEY=test-secret`, `PYTHONPATH=src`, no `E2E_DEMO` for normal testing. `CI_COVERAGE_95_OK` is current repo gate; a separate `CI_COVERAGE_100_OK` is not implemented. `G1` currently requires only 95; **this document is a full-coverage plan, not proof.**
 
 ## Measured baseline

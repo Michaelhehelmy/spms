@@ -1099,9 +1099,7 @@ async def assistant_action_confirm(request: Request):
     # Clear on success or terminal failure; keep pending for retryable failures if explicitly marked non-terminal
     if ok or terminal_failure:
         clear_pending_action(request)
-        pending_after = get_pending_action(request)
-    else:
-        pending_after = get_pending_action(request)
+    pending_after = get_pending_action(request)
 
     answer = exec_result.get("answer") or ("Action completed." if ok else "Action failed.")
     meta = f"[action={pending.get('type')} status={'ok' if ok else 'failed'}]"

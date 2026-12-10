@@ -1186,10 +1186,9 @@ def _execute_compound(text: str, slots: dict, ui_context=None):
     uniq = []
     for it, sl in subs:
         key = (it, sl.get("guest_id"), sl.get("reservation_id"), sl.get("report_kind"))
-        if key in seen:
-            continue
-        seen.add(key)
-        uniq.append((it, sl))
+        if key not in seen:
+            seen.add(key)
+            uniq.append((it, sl))
     if not uniq:
         return _execute_single("ambiguous_needs_clarification", text, slots, ui_context=ui_context)
     if len(uniq) == 1:
