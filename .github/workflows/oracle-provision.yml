@@ -65,89 +65,89 @@ jobs:
           port="${DEPLOY_SSH_PORT:-22}"
           ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new \
             "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" bash -s -- "$DEPLOY_PATH" "$REPO_URL" <<'REMOTE'
-set -euo pipefail
-repo="$1"
-repo_url="$2"
-user="${USER:-opc}"
-group="$(id -gn "$user" 2>/dev/null || printf '%s' "$user")"
+          set -euo pipefail
+          repo="$1"
+          repo_url="$2"
+          user="${USER:-opc}"
+          group="$(id -gn "$user" 2>/dev/null || printf '%s' "$user")"
 
-# OS + runtime
-sudo -n dnf -y update
-sudo -n dnf -y install git python3.12 python3.12-pip python3.12-devel gcc make libffi-devel openssl-devel
-sudo -n mkdir -p /etc/spms /var/lib/spms
-sudo -n chown -R "$user:$group" /var/lib/spms
-sudo -n chmod 700 /etc/spms /var/lib/spms
-if sudo -n test -e /etc/spms/spms.env; then sudo -n chmod 600 /etc/spms/spms.env; fi
+          # OS + runtime
+          sudo -n dnf -y update
+          sudo -n dnf -y install git python3.12 python3.12-pip python3.12-devel gcc make libffi-devel openssl-devel
+          sudo -n mkdir -p /etc/spms /var/lib/spms
+          sudo -n chown -R "$user:$group" /var/lib/spms
+          sudo -n chmod 700 /etc/spms /var/lib/spms
+          if sudo -n test -e /etc/spms/spms.env; then sudo -n chmod 600 /etc/spms/spms.env; fi
 
-# Persistent secrets only create if missing; never overwrite or print existing secrets.
-if ! sudo -n test -s /etc/spms/spms.env; then
-  sudo -n sh -c '
-    umask 077
-    K="$(openssl rand -hex 32)"
-    {
-      printf "PM_WEB_SECRET_KEY=%s\n" "$K"
-      printf "PM_DATA_DIR=%s\n" "/var/lib/spms"
-      printf "PM_WEB_COOKIE_SECURE=%s\n" "1"
-      printf "HOST=%s\n" "127.0.0.1"
-      printf "PORT=%s\n" "8000"
-      printf "SPMS_MODE=%s\n" "local"
-      printf "SPMS_STORAGE_BACKEND=%s\n" "local"
-    } > /etc/spms/spms.env
-  '
-fi
+          # Persistent secrets only create if missing; never overwrite or print existing secrets.
+          if ! sudo -n test -s /etc/spms/spms.env; then
+            sudo -n sh -c '
+              umask 077
+              K="$(openssl rand -hex 32)"
+              {
+                printf "PM_WEB_SECRET_KEY=%s\n" "$K"
+                printf "PM_DATA_DIR=%s\n" "/var/lib/spms"
+                printf "PM_WEB_COOKIE_SECURE=%s\n" "1"
+                printf "HOST=%s\n" "127.0.0.1"
+                printf "PORT=%s\n" "8000"
+                printf "SPMS_MODE=%s\n" "local"
+                printf "SPMS_STORAGE_BACKEND=%s\n" "local"
+              } > /etc/spms/spms.env
+            '
+          fi
 
-# Repo, no destructive git operations.
-if [ -d "$repo/.git" ]; then
-  cd "$repo"
-  if ! git diff --quiet || ! git diff --cached --quiet; then
-    echo "Remote tracked working tree is dirty; review and clean it safely before deploy." >&2
-    exit 1
-  fi
-  git checkout main
-  git pull --ff-only origin main
-else
-  git clone "$repo_url" "$repo"
-  cd "$repo"
-  git checkout main
-fi
+          # Repo, no destructive git operations.
+          if [ -d "$repo/.git" ]; then
+            cd "$repo"
+            if ! git diff --quiet || ! git diff --cached --quiet; then
+              echo "Remote tracked working tree is dirty; review and clean it safely before deploy." >&2
+              exit 1
+            fi
+            git checkout main
+            git pull --ff-only origin main
+          else
+            git clone "$repo_url" "$repo"
+            cd "$repo"
+            git checkout main
+          fi
 
-# Python 3.12 + pinned runtime.
-if [ ! -x .venv/bin/python ]; then
-  python3.12 -m venv .venv
-fi
-. .venv/bin/activate
-python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt
+          # Python 3.12 + pinned runtime.
+          if [ ! -x .venv/bin/python ]; then
+            python3.12 -m venv .venv
+          fi
+          . .venv/bin/activate
+          python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt
 
-# systemd unit.
-sudo -n tee /etc/systemd/system/spms-web.service >/dev/null <<UNIT
-[Unit]
-Description=SPMS Web UI
-After=network-online.target
-Wants=network-online.target
+          # systemd unit.
+          sudo -n tee /etc/systemd/system/spms-web.service >/dev/null <<UNIT
+          [Unit]
+          Description=SPMS Web UI
+          After=network-online.target
+          Wants=network-online.target
 
-[Service]
-Type=simple
-User=${user}
-Group=${group}
-WorkingDirectory=${repo}
-EnvironmentFile=/etc/spms/spms.env
-Environment=PYTHONPATH=${repo}/src:${repo}
-ExecStart=${repo}/.venv/bin/python -m uvicorn ui.web.server:app --host 127.0.0.1 --port 8000 --workers 1
-Restart=on-failure
-RestartSec=5
-NoNewPrivileges=true
-PrivateTmp=true
+          [Service]
+          Type=simple
+          User=${user}
+          Group=${group}
+          WorkingDirectory=${repo}
+          EnvironmentFile=/etc/spms/spms.env
+          Environment=PYTHONPATH=${repo}/src:${repo}
+          ExecStart=${repo}/.venv/bin/python -m uvicorn ui.web.server:app --host 127.0.0.1 --port 8000 --workers 1
+          Restart=on-failure
+          RestartSec=5
+          NoNewPrivileges=true
+          PrivateTmp=true
 
-[Install]
-WantedBy=multi-user.target
-UNIT
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
 
-sudo -n tee /etc/sudoers.d/spms-deploy >/dev/null <<SUDOERS
-${user} ALL=(root) NOPASSWD: /usr/bin/systemctl restart spms-web.service cloudflared.service
-${user} ALL=(root) NOPASSWD: /usr/bin/systemctl restart spms-web.service
-SUDOERS
-sudo -n chmod 440 /etc/sudoers.d/spms-deploy
-sudo -n systemctl daemon-reload
-sudo -n systemctl enable --now spms-web.service
-sudo -n systemctl restart spms-web.service
-REMOTE
+          sudo -n tee /etc/sudoers.d/spms-deploy >/dev/null <<SUDOERS
+          ${user} ALL=(root) NOPASSWD: /usr/bin/systemctl restart spms-web.service cloudflared.service
+          ${user} ALL=(root) NOPASSWD: /usr/bin/systemctl restart spms-web.service
+          SUDOERS
+          sudo -n chmod 440 /etc/sudoers.d/spms-deploy
+          sudo -n systemctl daemon-reload
+          sudo -n systemctl enable --now spms-web.service
+          sudo -n systemctl restart spms-web.service
+          REMOTE
