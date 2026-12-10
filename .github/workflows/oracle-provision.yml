@@ -131,6 +131,14 @@ jobs:
             && python3.12 -m pip --version >/dev/null 2>&1; then
             echo "Git, Python 3.12, and pip are usable; skipping dnf."
           else
+            echo "Runtime capability probe results:"
+            echo -n "git: "; command -v git || echo missing
+            echo -n "python3.12: "; command -v python3.12 || echo missing
+            if command -v python3.12 >/dev/null 2>&1; then
+              echo -n "pip: "; python3.12 -m pip --version || echo missing
+            else
+              echo "pip: cannot check (python3.12 missing)"
+            fi
             echo "Installing minimal runtime packages only."
             sudo -n dnf -y install "${minimal_packages[@]}"
           fi
