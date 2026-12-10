@@ -98,28 +98,21 @@ def test_nlu_semantic_classify_margin_caps_confidence(monkeypatch):
 
 
 def test_nlu_classify_intent_no_semantic_unsafe_ml_path(monkeypatch):
-    # Cover line 1354: no-semantic arbitration returns rl when rl is unsupported_or_unsafe.
-    rl = {"intent": "capabilities_help", "confidence": 0.1, "low_confidence": True, "margin": 0.0}
-
-    def fake_rule_classify(text, slots):
-        return dict(rl)
-
-    def fake_exemplar_match(text):
-        # mutate the same dict object (rl_ref) to become unsupported_or_unsafe
-        rl_ref["intent"] = "unsupported_or_unsafe"
-        rl_ref["confidence"] = 0.1
-        rl_ref["low_confidence"] = True
-        return None
-
-    # keep a ref to the dict returned by rule_classify
+    # Cover no-semantic arbitration when rule result is unsupported_or_unsafe.
     holder = {}
-    def fake_rule_classify_capture(text, slots):
-        d = dict(rl)
+    def fake_rule_classify(text, slots):
+        d = {"intent": "capabilities_help", "confidence": 0.1, "low_confidence": True, "margin": 0.0}
         holder["d"] = d
         return d
 
-    monkeypatch.setattr(nlu, "rule_classify", fake_rule_classify_capture)
-    monkeypatch.setattr(feedback_mod, "exemplar_match", lambda text: (holder["d"].update({"intent": "unsupported_or_unsafe", "confidence": 0.1, "low_confidence": True}) or None))
+    def fake_exemplar_match(text):
+        holder["d"]["intent"] = "unsupported_or_unsafe"
+        holder["d"]["confidence"] = 0.1
+        holder["d"]["low_confidence"] = True
+        return None
+
+    monkeypatch.setattr(nlu, "rule_classify", fake_rule_classify)
+    monkeypatch.setattr(feedback_mod, "exemplar_match", fake_exemplar_match)
     monkeypatch.setattr(feedback_mod, "_predict_intent_ml", lambda text: {"intent": "property_stats", "confidence": 0.99, "router": "ml"})
     monkeypatch.setattr(nlu, "semantic_classify", lambda text: None)
     monkeypatch.setattr(nlu, "extract_slots", lambda text, history=None: {})
