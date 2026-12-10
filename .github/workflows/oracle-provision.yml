@@ -155,6 +155,13 @@ jobs:
             '
             echo "Swap after provisioning reserve:"
             free -m
+            # Free RAM on very small VMs by stopping optional Oracle monitoring agents.
+            for monitoring_service in \
+              gomon oci-wlp pmcd pmdaroot pmdaxfs pmdakvm pmdadm pmie pmlogger pmpause pmdaproc pmdalinux; do
+              sudo -n systemctl stop "$monitoring_service" >/dev/null 2>&1 || true
+            done
+            echo "After stopping optional monitoring agents:"
+            free -m
             if sudo -n dnf -y install "${minimal_packages[@]}"; then
               :
             else
