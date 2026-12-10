@@ -155,7 +155,16 @@ jobs:
             '
             echo "Swap after provisioning reserve:"
             free -m
-            sudo -n dnf -y install "${minimal_packages[@]}"
+            if sudo -n dnf -y install "${minimal_packages[@]}"; then
+              :
+            else
+              rc=$?
+              echo "dnf failed with status ${rc}; recent kernel/OOM diagnostics:" >&2
+              free -m || true
+              sudo -n sh -c 'dmesg | tail -40' || sudo -n journalctl -k -n 40 || true
+              ps auxww --sort=-%mem | head -15 || true
+              exit "$rc"
+            fi
           fi
           sudo -n mkdir -p /etc/spms /var/lib/spms
           sudo -n chown -R "$user:$group" /var/lib/spms
