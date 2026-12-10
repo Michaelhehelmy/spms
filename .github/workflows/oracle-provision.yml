@@ -116,11 +116,30 @@ jobs:
           user="${USER:-opc}"
           group="$(id -gn "$user" 2>/dev/null || printf '%s' "$user")"
 
+          echo "VM resources before OS/package checks:"
+          free -m || true
+          df -h "$repo" /tmp || df -h /tmp || true
+
           # OS + runtime. Incremental runs install only what is missing; full runs refresh OS packages.
           if [ "$mode" = "full" ]; then
             sudo -n dnf -y update
           fi
-          sudo -n dnf -y install git python3.12 python3.12-pip python3.12-devel gcc make libffi-devel openssl-devel
+          # True incremental mode must not invoke dnf when runtime packages are already present.
+          required_packages=(git python3.12 python3.12-pip python3.12-devel gcc make libffi-devel openssl-devel)
+          missing_packages=()
+          for package in "${required_packages[@]}"; do
+            if ! rpm -q "$package" >/dev/null 2>&1; then
+              missing_packages+=("$package")
+            fi
+          done
+          if [ "$mode" = "full" ]; then
+            sudo -n dnf -y install "${required_packages[@]}"
+          elif [ "${#missing_packages[@]}" -gt 0 ]; then
+            echo "Installing only missing OS packages: ${missing_packages[*]}"
+            sudo -n dnf -y install "${missing_packages[@]}"
+          else
+            echo "All required OS packages already installed; skipping dnf."
+          fi
           sudo -n mkdir -p /etc/spms /var/lib/spms
           sudo -n chown -R "$user:$group" /var/lib/spms
           sudo -n chmod 700 /etc/spms /var/lib/spms
