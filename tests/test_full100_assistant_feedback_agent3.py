@@ -26,19 +26,22 @@ def test_load_sklearn_and_setfit_cache_paths(monkeypatch, tmp_path):
     fake_setfit_mod.SetFitModel = object
     monkeypatch.setitem(sys.modules, "setfit", fake_setfit_mod)
 
+    monkeypatch.setattr(services, "get_setting", lambda *a, **k: "")
+    monkeypatch.delenv("ASSISTANT_SKLEARN_MODEL", raising=False)
+    monkeypatch.delenv("ASSISTANT_SETFIT_MODEL_DIR", raising=False)
+    monkeypatch.setattr(feedback, "_bundle_model_paths", lambda: {"sklearn_path": "/tmp/fake-sklearn.joblib", "setfit_dir": "/tmp/fake-setfit"})
+
     # sklearn cache hit
     fake_model = object()
     feedback._SKLEARN_CACHE = fake_model
-    feedback._SKLEARN_CACHE_PATH = "C:/fake/model.joblib"
-    monkeypatch.setattr(feedback, "_bundle_model_paths", lambda: {"sklearn_path": "C:/fake/model.joblib", "setfit_dir": "C:/fake/setfit"})
-    monkeypatch.setattr(services, "get_setting", lambda *a, **k: "")
+    feedback._SKLEARN_CACHE_PATH = "/tmp/fake-sklearn.joblib"
     got = feedback._load_sklearn_router()
     assert got is fake_model
 
     # setfit cache hit
     fake_setfit = object()
     feedback._SETFIT_CACHE = fake_setfit
-    feedback._SETFIT_CACHE_PATH = "C:/fake/setfit"
+    feedback._SETFIT_CACHE_PATH = "/tmp/fake-setfit"
     got2 = feedback._load_setfit_router()
     assert got2 is fake_setfit
 

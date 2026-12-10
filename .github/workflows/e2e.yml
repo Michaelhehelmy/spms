@@ -27,8 +27,8 @@ jobs:
           .venv-build/bin/pip install --require-hashes -r requirements/dev-linux-cp312.txt
           .venv-build/bin/pip install --require-hashes -r requirements/e2e-linux-cp312.txt
 
-      - name: Install Chromium
-        run: .venv-build/bin/python -m playwright install chromium --with-deps
+      - name: Install Playwright browsers
+        run: .venv-build/bin/python -m playwright install --with-deps chromium firefox webkit
 
       - name: Run Playwright E2E suite
         run: .venv-build/bin/python -m pytest tests/e2e -q

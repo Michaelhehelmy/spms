@@ -4110,8 +4110,6 @@ def _select_batches_for_sale(conn, item_id, qty_needed, specific_batch_id=None, 
         take = min(avail, qty_needed_f) if avail > 0 else 0.0
         allocs = [(b, take)] if take > 1e-9 else []
         overflow = max(0.0, qty_needed_f - take)
-        if overflow > 1e-9 and not allow_negative:
-            raise ValueError(f"Insufficient quantity in batch {b['lot_code']}.")
         return allocs, overflow
     rows = conn.execute(
         """SELECT * FROM inventory_batches
@@ -8497,23 +8495,20 @@ def apply_demo_data_preset(name, password, confirm_text, allow_existing=False):
 
     # set statuses: past -> checked out (if possible), current -> checked in, future -> reserved
     for rid, ci_dt, co_dt, _stay, _rate in res_ids:
-        try:
-            if co_dt < today - timedelta(days=1):
-                try:
-                    update_reservation_status(rid, "Checked In")
-                except Exception:
-                    pass
-                try:
-                    update_reservation_status(rid, "Checked Out")
-                except Exception:
-                    pass
-            elif ci_dt <= today <= co_dt:
-                try:
-                    update_reservation_status(rid, "Checked In")
-                except Exception:
-                    pass
-        except Exception:
-            pass
+        if co_dt < today - timedelta(days=1):
+            try:
+                update_reservation_status(rid, "Checked In")
+            except Exception:
+                pass
+            try:
+                update_reservation_status(rid, "Checked Out")
+            except Exception:
+                pass
+        elif ci_dt <= today <= co_dt:
+            try:
+                update_reservation_status(rid, "Checked In")
+            except Exception:
+                pass
 
     # expenses spread across categories and recent days
     if cats and n_exp > 0:

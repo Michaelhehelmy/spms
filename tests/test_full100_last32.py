@@ -75,16 +75,22 @@ def test_monolith_integrity_exception_handlers(clean_db, monkeypatch):
         def __init__(self, c): self._c=c
         def execute(self, sql, *a, **k):
             s = str(sql)
-            if "FROM inventory_batches b" in s and "LEFT JOIN inventory i" in s:
+            # _integrity_check_inventory_batches queries
+            if "FROM inventory_batches b" in s and "b.item_id NOT IN" in s:
                 raise RuntimeError("boom1")
-            if "b.quantity_remaining < 0" in s:
+            if "quantity_remaining < -1e-9" in s:
                 raise RuntimeError("boom2")
-            if "JOIN inventory_batches b ON b.id = p.batch_id" in s:
+            if "p.batch_id IS NOT NULL AND p.batch_id NOT IN" in s:
                 raise RuntimeError("boom3")
-            if "stock_without_batches" in s or ("FROM inventory i" in s and "NOT EXISTS" in s):
+            if "JOIN inventory_batches b ON b.id = p.batch_id" in s and "p.inventory_item_id != b.item_id" in s:
                 raise RuntimeError("boom4")
-            if "SELECT COUNT(*) FROM inventory_batches" in s:
+            if "stock_without_batches" in s or ("FROM inventory i" in s and "NOT EXISTS" in s and "inventory_batches b WHERE b.item_id = i.id" in s):
                 raise RuntimeError("boom5")
+            # verify_ledger_integrity stats/balance sample
+            if "SELECT COUNT(*) FROM inventory_batches" in s:
+                raise RuntimeError("boom6")
+            if "SELECT id FROM reservations WHERE status IN" in s and "LIMIT 100" in s:
+                raise RuntimeError("boom7")
             return real_execute(sql, *a, **k)
         def __getattr__(self,n): return getattr(self._c,n)
     monkeypatch.setattr(db, "connect", lambda: W(conn))

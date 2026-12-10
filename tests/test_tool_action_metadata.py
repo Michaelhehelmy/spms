@@ -118,7 +118,7 @@ def test_action_metadata_exists_for_proposals():
             assert meta.get("tier") in {"safe_write", "critical_write"}, at
 
 
-def test_policy_evaluate_accepts_tier_metadata_backward_compat():
+def test_policy_evaluate_accepts_tier_metadata_backward_compat(clean_db):
     # Backward compat: old call style still works
     d = policy.evaluate(message="hello", intent="greeting", action_type="")
     assert d["effect"] in {"allow", "ask", "deny"}

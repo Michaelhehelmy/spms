@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -62,7 +63,7 @@ def test_module_main_entrypoint_lists_tools():
 
     proc = subprocess.run(
         [sys.executable, "-m", "app_core.mcp_server", "--list-tools"],
-        cwd="/home/michael/spms",
+        cwd=str(Path(__file__).resolve().parents[1]),
         env=env,
         capture_output=True,
         text=True,

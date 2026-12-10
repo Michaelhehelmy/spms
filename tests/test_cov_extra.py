@@ -73,7 +73,7 @@ def test_discover_bundles_local_cocamp_dir(tmp_path, monkeypatch):
 
 
 # --- support route ---
-def test_support_report_page_exception_handlers(monkeypatch):
+def test_support_report_page_exception_handlers(clean_db, monkeypatch):
     monkeypatch.setattr("ui.web.routes.support.services.get_setting", lambda k, d="": (_ for _ in ()).throw(RuntimeError("boom")))
     monkeypatch.setattr("ui.web.routes.support.collect_support_diagnostics", lambda **k: {})
     monkeypatch.setattr("ui.web.routes.support.cleanup_support_reports", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
@@ -94,7 +94,7 @@ def test_support_report_page_exception_handlers(monkeypatch):
     assert r.status_code == 200
 
 
-def test_support_report_send_invalid_and_record_error(monkeypatch):
+def test_support_report_send_invalid_and_record_error(clean_db, monkeypatch):
     from tests.web.conftest import get_csrf, set_session
     c = _client()
     # establish session/csrf
@@ -172,7 +172,7 @@ def test_discover_bundles_handles_manifest_exception(tmp_path, monkeypatch):
 
 
 # --- server startup exception branches ---
-def test_server_startup_handles_assistant_startup_errors(monkeypatch):
+def test_server_startup_handles_assistant_startup_errors(clean_db, monkeypatch):
     import app_core.services as services
     from app_core.assistant import model_pull, training_data_share
     monkeypatch.setattr(services, "init_db", lambda: None)
