@@ -120,25 +120,19 @@ jobs:
           free -m || true
           df -h "$repo" /tmp || df -h /tmp || true
 
-          # OS + runtime. Incremental runs install only what is missing; full runs refresh OS packages.
+          # OS + runtime. Incremental checks actual capabilities and installs only the minimum.
+          full_packages=(git python3.12 python3.12-pip python3.12-devel gcc make libffi-devel openssl-devel)
+          minimal_packages=(git python3.12 python3.12-pip)
           if [ "$mode" = "full" ]; then
             sudo -n dnf -y update
-          fi
-          # True incremental mode must not invoke dnf when runtime packages are already present.
-          required_packages=(git python3.12 python3.12-pip python3.12-devel gcc make libffi-devel openssl-devel)
-          missing_packages=()
-          for package in "${required_packages[@]}"; do
-            if ! rpm -q "$package" >/dev/null 2>&1; then
-              missing_packages+=("$package")
-            fi
-          done
-          if [ "$mode" = "full" ]; then
-            sudo -n dnf -y install "${required_packages[@]}"
-          elif [ "${#missing_packages[@]}" -gt 0 ]; then
-            echo "Installing only missing OS packages: ${missing_packages[*]}"
-            sudo -n dnf -y install "${missing_packages[@]}"
+            sudo -n dnf -y install "${full_packages[@]}"
+          elif command -v git >/dev/null 2>&1 \
+            && command -v python3.12 >/dev/null 2>&1 \
+            && python3.12 -m pip --version >/dev/null 2>&1; then
+            echo "Git, Python 3.12, and pip are usable; skipping dnf."
           else
-            echo "All required OS packages already installed; skipping dnf."
+            echo "Installing minimal runtime packages only."
+            sudo -n dnf -y install "${minimal_packages[@]}"
           fi
           sudo -n mkdir -p /etc/spms /var/lib/spms
           sudo -n chown -R "$user:$group" /var/lib/spms
