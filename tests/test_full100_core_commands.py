@@ -58,6 +58,8 @@ def test_create_reservation_by_room_number_and_error_branches(clean_db, monkeypa
 
     # hit room_number resolution branch (546-549)
     # get_all_rooms() returns sqlite3.Row which lacks .get(); patch to dicts to exercise command branch
+    original_get_all_rooms = services.get_all_rooms
+    original_get_room = services.get_room
     monkeypatch.setattr(services, "get_all_rooms", lambda: [dict(r) for r in rooms])
     monkeypatch.setattr(services, "get_room", lambda room_id: dict(rooms[0]))
     rid = commands.execute_action(
@@ -73,12 +75,9 @@ def test_create_reservation_by_room_number_and_error_branches(clean_db, monkeypa
         _ctx(),
     ).unwrap()
     assert isinstance(rid, int)
-    # restore so later checks use real behavior
-    monkeypatch.undo()
-
-    rooms = services.get_all_rooms()
-    room_number = str(rooms[0]["room_number"])
-
+    # Restore only local service patches; leave clean_db patches intact.
+    monkeypatch.setattr(services, "get_all_rooms", original_get_all_rooms)
+    monkeypatch.setattr(services, "get_room", original_get_room)
     # room lookup exception branch (555-556) via provider whose get_room throws
     class BadProvider:
         def get_all_rooms(self):

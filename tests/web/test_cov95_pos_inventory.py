@@ -51,7 +51,7 @@ def _insert_batch(item_id, lot="LOT-COV", received_at=None, expiry_date="2099-12
     return cur.lastrowid
 
 
-def test_pos_inventory_enrich_and_trace_missing_branches():
+def test_pos_inventory_enrich_and_trace_missing_branches(web_env):
     import ui.web.routes.pos_inventory as pr
     import uuid
 
