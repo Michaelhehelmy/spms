@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-fastapi = pytest.importorskip("fastapi")
+import fastapi
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 

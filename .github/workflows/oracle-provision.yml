@@ -75,8 +75,12 @@ jobs:
           set -uo pipefail
           key_file="$(cat "$RUNNER_TEMP/spms_key_path")"
           port="${DEPLOY_SSH_PORT:-22}"
-          ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes \
-            "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" 'sudo -n reboot' || true
+          if ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes \
+            "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" 'sudo -n reboot'; then
+            echo "Reboot requested"
+          else
+            echo "SSH disconnected or reboot command returned nonzero; checking reachability"
+          fi
           sleep 10
           for attempt in {1..30}; do
             if ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes \
@@ -113,23 +117,37 @@ jobs:
             echo "Invalid deployment mode: $mode" >&2
             exit 1
           fi
-          user="${USER:-opc}"
-          group="$(id -gn "$user" 2>/dev/null || printf '%s' "$user")"
+          user="${USER:-ubuntu}"
+          group="$(id -gn "$user" 2>/dev/null)"; if [ -z "$group" ]; then group="$user"; fi
 
           echo "VM resources before OS/package checks:"
-          free -m || true
-          df -h "$repo" /tmp || df -h /tmp || true
+          free -m
+          df -h /tmp
 
-          # OS + runtime. Incremental checks actual capabilities and installs only the minimum.
-          full_packages=(git python3.12 python3.12-pip python3.12-devel gcc make libffi-devel openssl-devel)
-          minimal_packages=(git python3.12 python3.12-pip)
+          # OS + runtime. Supports Ubuntu 24.04 (apt) + Oracle Linux 9.4+ (dnf).
+          if command -v apt-get >/dev/null 2>&1; then
+            os_package_manager=apt
+          elif command -v dnf >/dev/null 2>&1; then
+            os_package_manager=dnf
+          else
+            echo "Neither apt-get nor dnf is available." >&2
+            exit 1
+          fi
+
           if [ "$mode" = "full" ]; then
-            sudo -n dnf -y update
-            sudo -n dnf -y install "${full_packages[@]}"
+            if [ "$os_package_manager" = apt ]; then
+              sudo -n apt-get update
+              sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
+              sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                git python3.12 python3.12-venv python3.12-dev python3-pip gcc make libffi-dev libssl-dev
+            else
+              sudo -n dnf -y update
+              sudo -n dnf -y install git python3.12 python3.12-pip python3.12-devel gcc make libffi-devel openssl-devel
+            fi
           elif command -v git >/dev/null 2>&1 \
             && command -v python3.12 >/dev/null 2>&1 \
             && python3.12 -m pip --version >/dev/null 2>&1; then
-            echo "Git, Python 3.12, and pip are usable; skipping dnf."
+            echo "Git, Python 3.12, and pip are usable; skipping package manager."
           else
             echo "Runtime capability probe results:"
             echo -n "git: "; command -v git || echo missing
@@ -140,13 +158,15 @@ jobs:
               echo "pip: cannot check (python3.12 missing)"
             fi
             echo "Installing minimal runtime packages only."
-            # Low-memory VMs can OOM-kill dnf while solving; add, don't replace, swap.
+            # Low-memory VMs can OOM-kill package solving; add, don't replace, swap.
             sudo -n sh -c '
               set -euo pipefail
               swap_file=/swapfile-spms
               if ! swapon --show=NAME --noheadings | grep -qx "$swap_file"; then
                 if [ ! -f "$swap_file" ]; then
-                  fallocate -l 1G "$swap_file" || dd if=/dev/zero of="$swap_file" bs=1M count=1024 status=none
+                  if ! fallocate -l 1G "$swap_file"; then
+                    dd if=/dev/zero of="$swap_file" bs=1M count=1024 status=none
+                  fi
                 fi
                 chmod 600 "$swap_file"
                 mkswap "$swap_file"
@@ -158,19 +178,34 @@ jobs:
             # Free RAM on very small VMs by stopping optional Oracle monitoring agents.
             for monitoring_service in \
               gomon oci-wlp pmcd pmdaroot pmdaxfs pmdakvm pmdadm pmie pmlogger pmpause pmdaproc pmdalinux; do
-              sudo -n systemctl stop "$monitoring_service" >/dev/null 2>&1 || true
+              if sudo -n systemctl stop "$monitoring_service" >/dev/null 2>&1; then :; fi
             done
             echo "After stopping optional monitoring agents:"
             free -m
-            if sudo -n dnf -y install "${minimal_packages[@]}"; then
-              :
+            if [ "$os_package_manager" = apt ]; then
+              if sudo -n apt-get update \
+                && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                  python3.12 python3.12-venv python3.12-dev python3-pip git gcc make libffi-dev libssl-dev; then
+                :
+              else
+                rc=$?
+                echo "apt-get failed with status ${rc}; recent kernel/OOM diagnostics:" >&2
+                free -m
+                if sudo -n sh -c 'dmesg | tail -40'; then :; elif sudo -n journalctl -k -n 40; then :; fi
+                ps auxww --sort=-%mem | head -15
+                exit "$rc"
+              fi
             else
-              rc=$?
-              echo "dnf failed with status ${rc}; recent kernel/OOM diagnostics:" >&2
-              free -m || true
-              sudo -n sh -c 'dmesg | tail -40' || sudo -n journalctl -k -n 40 || true
-              ps auxww --sort=-%mem | head -15 || true
-              exit "$rc"
+              if sudo -n dnf -y install git python3.12 python3.12-pip; then
+                :
+              else
+                rc=$?
+                echo "dnf failed with status ${rc}; recent kernel/OOM diagnostics:" >&2
+                free -m
+                if sudo -n sh -c 'dmesg | tail -40'; then :; elif sudo -n journalctl -k -n 40; then :; fi
+                ps auxww --sort=-%mem | head -15
+                exit "$rc"
+              fi
             fi
           fi
           sudo -n mkdir -p /etc/spms /var/lib/spms

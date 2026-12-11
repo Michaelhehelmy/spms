@@ -93,7 +93,6 @@ def test_create_fastapi_router_import_error(monkeypatch):
 
 
 def test_fastapi_router_http_error_paths(monkeypatch):
-    pytest.importorskip("fastapi")
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
