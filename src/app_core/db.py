@@ -13,6 +13,7 @@ Safety notes:
 import sqlite3
 import threading
 from contextlib import contextmanager
+from typing import Any
 
 from . import paths
 
@@ -21,7 +22,7 @@ BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
 SCHEMA_VERSION = 28
 
-_conn = None
+_conn: sqlite3.Connection | None = None
 _lock = threading.RLock()
 # Per-thread connections for non-main threads (uvicorn worker threads): sharing
 # one connection across threads without serialization caused intermittent
@@ -29,8 +30,8 @@ _lock = threading.RLock()
 # make concurrent connections to the same file safe; transaction() still
 # serializes writers process-wide via _lock. The main thread keeps the legacy
 # _conn global semantics (existing tests reset it to force reconnect).
-_local = threading.local()
-_conns: dict[int, object] = {}
+_conns: dict[int, sqlite3.Connection] = {}
+_conn_paths: dict[int, Any] = {}
 _main_ident = threading.main_thread().ident
 
 
@@ -50,7 +51,7 @@ def _apply_pragmas(conn):
         pass
 
 
-def _open_new():
+def _open_new() -> sqlite3.Connection:
     paths.ensure_data_dirs()
     conn = sqlite3.connect(str(DB_PATH), check_same_thread=False, timeout=30.0)
     conn.row_factory = sqlite3.Row
@@ -63,7 +64,7 @@ def _open_new():
     return conn
 
 
-def connect():
+def connect() -> sqlite3.Connection:
     global _conn
     ident = threading.get_ident()
     if ident == _main_ident:
@@ -77,7 +78,7 @@ def connect():
             return _conn
     with _lock:
         cached = _conns.get(ident)
-        if cached is not None and getattr(_local, "db_path", None) == DB_PATH:
+        if cached is not None and _conn_paths.get(ident) == DB_PATH:
             return cached
         if cached is not None:
             try:
@@ -86,7 +87,7 @@ def connect():
                 pass
         conn = _open_new()
         _conns[ident] = conn
-        _local.db_path = DB_PATH
+        _conn_paths[ident] = DB_PATH
         return conn
 
 
@@ -94,9 +95,14 @@ def close():
     global _conn
     with _lock:
         conns = list(_conns.values())
+        # Legacy _conn may be a connection not registered in _conns (e.g. swapped
+        # in by callers/tests); close it too, exactly once.
+        if _conn is not None and all(_conn is not c for c in conns):
+            conns.append(_conn)
         _conns.clear()
-        _local.db_path = None
+        _conn_paths.clear()
         _conn = None
+    first_exc: BaseException | None = None
     for conn in conns:
         try:
             # Best-effort: do not mask app errors on shutdown, but avoid leaving txn open.
@@ -106,8 +112,11 @@ def close():
             pass
         try:
             conn.close()
-        except Exception:
-            pass
+        except BaseException as exc:  # legacy behavior: close errors propagate after cleanup
+            if first_exc is None:
+                first_exc = exc
+    if first_exc is not None:
+        raise first_exc
 
 
 def is_initialized() -> bool:
