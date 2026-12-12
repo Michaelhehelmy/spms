@@ -26,6 +26,8 @@ CF_ACCESS_AUD_ENV = "SPMS_CF_ACCESS_AUD"
 CF_ACCESS_JWKS_URL_ENV = "SPMS_CF_ACCESS_JWKS_URL"
 CF_ACCESS_AUTHENTICATED_USER_EMAIL_HEADER = "Cf-Access-Authenticated-User-Email"
 CF_ACCESS_JWT_ASSERTION_HEADER = "Cf-Access-Jwt-Assertion"
+CF_ACCESS_TENANT_GROUP_PREFIX_ENV = "SPMS_CF_ACCESS_TENANT_GROUP_PREFIX"
+_DEFAULT_TENANT_GROUP_PREFIX = "tenant-"
 
 _DEFAULT_TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 
@@ -363,7 +365,19 @@ def verify_cloudflare_access_request(headers: Any) -> tuple[bool, str, dict[str,
                 options={"require": ["exp", "iat"]},
             )
             claim_email = str(claims.get("email") or email or "").strip() or None
-            return True, "jwt_verified", {"email": claim_email, "mode": "jwt"}
+            raw_groups = claims.get("groups") if isinstance(claims, dict) else None
+            groups = (
+                [str(g)[:128] for g in list(raw_groups)[:32] if str(g).strip()]
+                if isinstance(raw_groups, (list, tuple))
+                else []
+            )
+            tenant_claim = str(claims.get("tenant_id") or "").strip() if isinstance(claims, dict) else ""
+            return True, "jwt_verified", {
+                "email": claim_email,
+                "mode": "jwt",
+                "groups": groups,
+                "tenant_id": tenant_claim or None,
+            }
         except Exception as e:
             return False, "jwt_verification_failed", {"error": "jwt_verification_failed", "detail": str(e)}
 
@@ -372,6 +386,40 @@ def verify_cloudflare_access_request(headers: Any) -> tuple[bool, str, dict[str,
         return True, "header_present", {"email": email, "mode": "header_presence"}
 
     return False, "missing_access_identity", {"error": "missing_access_identity"}
+
+
+def cloudflare_access_tenant_group_prefix() -> str:
+    raw = str(os.environ.get(CF_ACCESS_TENANT_GROUP_PREFIX_ENV, "") or "").strip()
+    return raw if raw else _DEFAULT_TENANT_GROUP_PREFIX
+
+
+def cloudflare_access_tenant_id(details: Any) -> str | None:
+    """Derive the tenant slug from a verified Access identity's details.
+
+    Precedence: explicit `tenant_id` JWT claim, then the first Access group
+    named `<prefix><slug>` (default prefix `tenant-`). Only canonical,
+    unreserved slugs are accepted; anything else returns None (caller falls
+    back to host/header routing).
+    """
+    if not isinstance(details, dict):
+        return None
+    try:
+        from app_core import tenant as _tenant
+
+        explicit = str(details.get("tenant_id") or "").strip()
+        if explicit and _tenant.is_valid_tenant_slug(explicit):
+            return explicit
+        prefix = cloudflare_access_tenant_group_prefix()
+        groups = details.get("groups") or []
+        for group in groups:
+            name = str(group or "").strip()
+            if prefix and name.startswith(prefix):
+                slug = name[len(prefix) :].strip()
+                if _tenant.is_valid_tenant_slug(slug):
+                    return slug
+    except Exception:
+        return None
+    return None
 
 
 def cloudflare_diagnostics() -> dict[str, Any]:
@@ -389,4 +437,5 @@ def cloudflare_diagnostics() -> dict[str, Any]:
         "cloudflare_access_jwt_verify_enabled": cloudflare_access_jwt_verify_enabled(),
         "cloudflare_access_jwks_configured": bool(_cloudflare_access_jwks_url()),
         "cloudflare_access_aud_configured": bool(str(os.environ.get(CF_ACCESS_AUD_ENV, "") or "").strip()),
+        "cloudflare_access_tenant_group_prefix": cloudflare_access_tenant_group_prefix(),
     }

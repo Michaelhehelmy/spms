@@ -1,0 +1,27 @@
+# REFERENCE ONLY — this file is not run directly.
+# scripts/provision_tenant.py generates the authoritative per-tenant copy at
+# <DATA_DIR>/tenants/<slug>/docker-compose.yml, beside that tenant's spms.env
+# (mode 600, never commit it). Copy this pattern there; do not hand-edit the
+# generated file (rerunning the provision script keeps existing files).
+#
+# Layout notes:
+# - Ports publish on LOOPBACK ONLY (127.0.0.1:<port>:8000). Put the reverse
+#   proxy / tunnel (Caddy, nginx, Cloudflare Tunnel) in front for public TLS;
+#   never publish 0.0.0.0:<port> for a tenant.
+# - The bind mount ./:/data makes the tenant dir itself the container /data,
+#   so container /data/property_manager.db is exactly the host file
+#   tenants/<slug>/property_manager.db that host-side helpers (backup script,
+#   app_core.paths) use. From <slug>/, DATA_DIR is ../.. — e.g. tenant backups
+#   land at ../../backups/<slug>/backup-<UTC timestamp>.db.
+# - Healthcheck (/healthz) is baked into the image; no per-tenant duplicate.
+services:
+  spms-app:
+    image: ghcr.io/michaelhehelmy/spms:cloud-latest
+    container_name: spms-<slug>
+    env_file:
+      - ./spms.env
+    ports:
+      - "127.0.0.1:18001:8000"
+    volumes:
+      - ./:/data
+    restart: unless-stopped

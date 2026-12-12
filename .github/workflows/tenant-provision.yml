@@ -1,0 +1,107 @@
+name: Provision tenant (factory)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tenant_slug:
+        description: "Tenant slug (canonical, e.g. sunrise-camp)"
+        required: true
+        type: string
+      display_name:
+        description: "Display name (optional)"
+        required: false
+        default: ""
+        type: string
+      plan:
+        description: "Plan name"
+        required: false
+        default: "local_free"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d8838078e36cf38b85af677262 # v4
+
+      - name: Guard - skip when deploy secrets missing
+        id: guard
+        env:
+          PROD_DEPLOY_SSH_HOST: ${{ secrets.PROD_DEPLOY_SSH_HOST }}
+          PROD_DEPLOY_SSH_USER: ${{ secrets.PROD_DEPLOY_SSH_USER }}
+          PROD_DEPLOY_SSH_KEY: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
+          PROD_DEPLOY_PATH: ${{ secrets.PROD_DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in PROD_DEPLOY_SSH_HOST PROD_DEPLOY_SSH_USER PROD_DEPLOY_SSH_KEY PROD_DEPLOY_PATH; do
+            if [ -z "${!v:-}" ]; then
+              echo "::warning::Missing required secret ${v}; skipping tenant provisioning."
+              missing=1
+            fi
+          done
+          if [ "$missing" = "1" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Provision tenant on host (provision + compose up + loopback healthz smoke)
+        if: ${{ steps.guard.outputs.configured == 'true' }}
+        env:
+          PROD_DEPLOY_SSH_HOST: ${{ secrets.PROD_DEPLOY_SSH_HOST }}
+          PROD_DEPLOY_SSH_USER: ${{ secrets.PROD_DEPLOY_SSH_USER }}
+          PROD_DEPLOY_SSH_KEY: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
+          PROD_DEPLOY_PATH: ${{ secrets.PROD_DEPLOY_PATH }}
+          PROD_DEPLOY_SSH_PORT: ${{ secrets.PROD_DEPLOY_SSH_PORT }}
+          TENANT_SLUG: ${{ inputs.tenant_slug }}
+          DISPLAY_NAME: ${{ inputs.display_name }}
+          PLAN: ${{ inputs.plan }}
+        run: |
+          set -euo pipefail
+          # Validate inputs before anything is interpolated into the remote shell.
+          # The host-side provision script re-validates the slug (incl. reserved names).
+          if ! printf '%s' "$TENANT_SLUG" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$'; then
+            echo "::error::Invalid tenant_slug format" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$PLAN" | grep -Eq '^[A-Za-z0-9_-]+$'; then
+            echo "::error::Invalid plan format" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$PROD_DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh_port="${PROD_DEPLOY_SSH_PORT:-22}"
+          ssh -i ~/.ssh/id_deploy -p "$ssh_port" -o StrictHostKeyChecking=accept-new \
+            "${PROD_DEPLOY_SSH_USER}@${PROD_DEPLOY_SSH_HOST}" \
+            bash -s -- "$PROD_DEPLOY_PATH" "$TENANT_SLUG" "$DISPLAY_NAME" "$PLAN" <<'REMOTE'
+          set -euo pipefail
+          repo="$1"
+          slug="$2"
+          display_name="$3"
+          plan="$4"
+          cd "$repo"
+          out=$(PYTHONPATH=src .venv/bin/python scripts/provision_tenant.py "$slug" --name "$display_name" --plan "$plan")
+          printf '%s\n' "$out"
+          tenant_dir=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tenant_dir"])')
+          host_port=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["port"])')
+          cd "$tenant_dir"
+          docker compose up -d
+          for attempt in $(seq 1 15); do
+            if curl -fsS "http://127.0.0.1:${host_port}/healthz" >/dev/null; then
+              echo "healthz OK on loopback port ${host_port}"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'healthz failed on loopback port' >&2
+          docker compose ps >&2
+          exit 1
+          REMOTE

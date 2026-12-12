@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <meta name="description" content="SPMS is a local-first property management system. Install on Windows, macOS, Linux, Android, or iSH and run the web UI anywhere on your network.">
   <title>SPMS</title>
   <link rel="icon" type="image/png" href="icons/favicon-32.png">
@@ -155,6 +156,47 @@
     .footer-links { display: flex; flex-wrap: wrap; gap: 14px 18px; }
     .footer-links a { color: var(--muted); }
     .footer-links a:hover { color: var(--text); }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --bg: #f7f8fa;
+        --bg-soft: #eef1f5;
+        --bg-muted: #e4eaf1;
+        --text: #161c24;
+        --muted: #4b5a6a;
+        --dim: #6b7a8a;
+        --line: #d9e0e8;
+        --line-strong: #9fb0c3;
+        --accent: #161c24;
+        --ok: #157347;
+        --warn: #92600a;
+        --err: #b3261e;
+      }
+      a:hover { color: var(--text); }
+      .nav {
+        background: rgba(255,255,255,.85);
+        border-bottom-color: rgba(217,224,232,.9);
+      }
+      .nav-cta:hover { border-color: var(--line-strong); background: rgba(22,28,36,.04); }
+      .eyebrow { background: rgba(22,28,36,.03); }
+      .dot { box-shadow: 0 0 0 4px rgba(21,115,71,.14); }
+      .btn:hover { border-color: var(--line-strong); background: rgba(22,28,36,.04); }
+      .btn.primary { background: var(--text); color: #fff; border-color: var(--text); }
+      .btn.primary:hover { background: #2a3646; border-color: #2a3646; color: #fff; }
+      .panel {
+        background: linear-gradient(180deg, rgba(22,28,36,.02), rgba(22,28,36,.01));
+      }
+      .panel-side { background: rgba(22,28,36,.02); }
+      .cmd {
+        background: #eef1f5; border-color: var(--line); color: var(--text);
+      }
+      .install-card { background: rgba(22,28,36,.02); }
+      .install-card pre {
+        background: #eef1f5; border-color: var(--line); color: var(--text);
+      }
+      .file { border-color: var(--line-strong); background: rgba(22,28,36,.02); }
+      .subtle a { text-decoration-color: var(--line-strong); }
+    }
     @media (max-width: 920px) {
       .panel-grid, .report, .section-head { grid-template-columns: 1fr; }
       .panel-main { border-right: 0; border-bottom: 1px solid var(--line); }
@@ -180,6 +222,7 @@
       </a>
       <div class="nav-links">
         <a href="#download">Download</a>
+        <a href="#cloud">Cloud</a>
         <a href="#features">Features</a>
         <a href="#install">Install</a>
         <a href="https://github.com/Michaelhehelmy/spms#readme" target="_blank" rel="noopener">Docs</a>
@@ -237,6 +280,33 @@
             <div id="native-fallback" class="subtle" style="margin-top:16px;"></div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="section" id="cloud">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>SinaiCamps Cloud.</h2>
+          </div>
+          <p>Prefer not to run a server? Use the hosted subscription instead of a self-install, and open your app in any browser.</p>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-card">
+            <h3>Your own subdomain</h3>
+            <p>Your tenant app gets its own address, for example:</p>
+            <pre><code>https://sunrise-camp.spmsos.com</code></pre>
+          </div>
+          <div class="install-card">
+            <h3>Managed for you</h3>
+            <p>Updates and backups are managed for you, so you can focus on running your camp instead of maintaining a server.</p>
+            <div class="actions">
+              <a class="btn small" href="#download">Compare with self-install</a>
+            </div>
+          </div>
+        </div>
+        <div class="subtle" style="margin-top:18px;">SinaiCamps Cloud is a manual subscription — subscribe, get your subdomain, and sign in. No server to install or update yourself.</div>
       </div>
     </section>
 

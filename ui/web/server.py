@@ -190,7 +190,11 @@ def _cloudflare_access_guard(request: Request):
     if _cloudflare_access_exempt(path):
         return None
     try:
-        ok, reason, details = cloudflare.verify_cloudflare_access_request(request.headers)
+        _verdict = getattr(request.state, "cloudflare_access_verdict", None)
+        if _verdict is not None:
+            ok, reason, details = _verdict
+        else:
+            ok, reason, details = cloudflare.verify_cloudflare_access_request(request.headers)
     except Exception:
         ok, reason, details = False, "access_check_error", {}
     if ok:
@@ -272,6 +276,17 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     resolved_tenant = tenant.resolve_tenant_from_headers(request.headers)
             except Exception:
                 resolved_tenant = "local-default"
+            # Cloudflare Access identity (when enabled) outranks host/header routing.
+            try:
+                if cloudflare.cloudflare_access_enabled():
+                    _verdict = cloudflare.verify_cloudflare_access_request(request.headers)
+                    request.state.cloudflare_access_verdict = _verdict
+                    if _verdict[0]:
+                        _access_tenant = cloudflare.cloudflare_access_tenant_id(_verdict[2])
+                        if _access_tenant:
+                            resolved_tenant = _access_tenant
+            except Exception:
+                pass
             _tenant_token = tenant.set_current_tenant_id(resolved_tenant)
             request.state.tenant_id = tenant.get_current_tenant_id()
         except Exception:
