@@ -50,7 +50,16 @@ def test_no_console_errors_on_key_pages(e2e_server, page, setup_app, unlock):
             bad_responses.clear()
             page.goto(base + path)
             page.wait_for_load_state("networkidle", timeout=15000)
-            errors = [e for e in page._console_errors if "Service Worker script" not in e]
+            errors = [
+                e
+                for e in page._console_errors
+                if "Service Worker script" not in e
+                # Benign: the widget's /assistant/state poll from the previous
+                # document is aborted by this navigation (client-side ERR_ABORTED,
+                # no HTTP response). Real server errors still surface via
+                # bad_responses below and non-abort console errors.
+                and not e.endswith("/assistant/state -> net::ERR_ABORTED")
+            ]
             assert errors == [], f"console errors on {path}: {errors[:3]}; bad responses: {bad_responses[:5]}"
             assert bad_responses == [], f"HTTP>=400 responses on {path}: {bad_responses[:5]}"
     finally:
