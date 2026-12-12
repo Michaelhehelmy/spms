@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="SPMS is a local-first property management system. Install on Windows, macOS, Linux, Android, or iSH and run the web UI anywhere on your network.">
-  <title>SPMS</title>
+  <meta name="description" content="SPMS OS is a local-first property management system. Install on Windows, macOS, Linux, Android, or iSH and run the web UI anywhere on your network.">
+  <title>SPMS OS</title>
   <link rel="icon" type="image/png" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <style>
@@ -218,7 +218,7 @@
     <div class="wrap nav-inner">
       <a class="brand" href="#">
         <img src="icons/icon-192.png" alt="" width="28" height="28">
-        <span>SPMS</span>
+        <span>SPMS OS</span>
       </a>
       <div class="nav-links">
         <a href="#download">Download</a>
@@ -236,7 +236,7 @@
       <div class="wrap">
         <div class="eyebrow"><span class="dot"></span><span>Local-first property management</span></div>
         <h1>The open property management system.</h1>
-        <p>SPMS runs on your own machine or server. Manage reservations, guests, housekeeping, POS, accounting, and reports from a fast web UI — on desktop, tablet, or phone.</p>
+        <p>SPMS OS runs on your own machine or server. Manage reservations, guests, housekeeping, POS, accounting, and reports from a fast web UI — on desktop, tablet, or phone.</p>
         <div class="hero-actions">
           <a id="hero-download" class="btn primary" href="https://github.com/Michaelhehelmy/spms/releases/latest" target="_blank" rel="noopener">Download latest</a>
           <a class="btn" href="#install">Install with command</a>
@@ -322,7 +322,7 @@
         <div class="features">
           <div class="feature">
             <h3>Local-first</h3>
-            <p>Run SPMS on your own hardware. Your database, exports, invoices, and runtime data stay in your environment.</p>
+            <p>Run SPMS OS on your own hardware. Your database, exports, invoices, and runtime data stay in your environment.</p>
           </div>
           <div class="feature">
             <h3>Web UI anywhere</h3>
@@ -338,7 +338,7 @@
           </div>
           <div class="feature">
             <h3>Grounded assistant</h3>
-            <p>Co-Camp helps with SPMS workflows using deterministic tools, policy checks, and explicit confirmations for sensitive actions.</p>
+            <p>Co-Camp helps with SPMS OS workflows using deterministic tools, policy checks, and explicit confirmations for sensitive actions.</p>
           </div>
           <div class="feature">
             <h3>Open source</h3>
@@ -376,7 +376,7 @@ curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/in
           </div>
           <div class="install-card">
             <h3>iOS / iSH</h3>
-            <p>No native iOS package. Run SPMS on a host or iSH and open it in Safari.</p>
+            <p>No native iOS package. Run SPMS OS on a host or iSH and open it in Safari.</p>
             <pre><code>apk add --no-cache curl
 curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | MODE=web sh</code></pre>
           </div>
@@ -398,7 +398,7 @@ curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/in
           <div class="panel" style="padding:24px;">
             <div class="label">Upload report</div>
             <div class="field">
-              <label for="report-file">SPMS JSON report</label>
+              <label for="report-file">SPMS OS JSON report</label>
               <input id="report-file" class="file" type="file" accept=".json,application/json">
             </div>
             <div class="actions">
@@ -426,7 +426,7 @@ curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/in
   <footer class="footer">
     <div class="wrap footer-inner">
       <div>
-        <div class="brand" style="margin-bottom:8px;"><img src="icons/icon-192.png" alt="" width="24" height="24"><span>SPMS</span></div>
+        <div class="brand" style="margin-bottom:8px;"><img src="icons/icon-192.png" alt="" width="24" height="24"><span>SPMS OS</span></div>
         <div>Local-first property management system.</div>
       </div>
       <div class="footer-links">
@@ -474,8 +474,8 @@ curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/in
         windows: { title: 'Windows — recommended install', desc: 'Use the PowerShell installer, or download a native Windows build from Releases when available. Re-run to update.', cmd: INSTALL_WIN, alt: 'Recovery: <code>$env:REPAIR=\'1\'; irm ... | iex</code>. Web local: set <code>MODE=web HOST=127.0.0.1 PORT=8000 PM_WEB_SECRET_KEY=...</code>.' },
         macos: { title: 'macOS — recommended install', desc: 'Use the shell installer, or download a native macOS build from Releases when available. Re-run to update.', cmd: INSTALL_SH, alt: 'Recovery: <code>REPAIR=1</code>. Native macOS assets appear in Releases when published.' },
         linux: { title: 'Linux — recommended install', desc: 'Use the shell installer, or download a native Linux build from Releases when available. Re-run to update.', cmd: INSTALL_SH, alt: 'Recovery: <code>REPAIR=1</code>. For web mode: <code>MODE=web HOST=127.0.0.1 PORT=8000 PM_WEB_SECRET_KEY="$(openssl rand -hex 32)" sh</code>.' },
-        android: { title: 'Android (Termux) — recommended install', desc: 'Install in Termux. Re-run to update. If web dependencies fail to build, run SPMS on a supported host.', cmd: INSTALL_TERMUX, alt: 'Recovery: <code>REPAIR=1</code>. For LAN web access, bind <code>0.0.0.0</code> and set a strong <code>PM_WEB_SECRET_KEY</code>.' },
-        ios: { title: 'iPhone/iPad — run on a host', desc: 'No native iOS package is provided. Run SPMS on iSH or another host, then open it in Safari over LAN/VPN/HTTPS.', cmd: INSTALL_ISH, alt: 'Use HTTPS for shared/remote access. Keep runtime data in <code>PM_DATA_DIR</code> outside the app bundle.' }
+        android: { title: 'Android (Termux) — recommended install', desc: 'Install in Termux. Re-run to update. If web dependencies fail to build, run SPMS OS on a supported host.', cmd: INSTALL_TERMUX, alt: 'Recovery: <code>REPAIR=1</code>. For LAN web access, bind <code>0.0.0.0</code> and set a strong <code>PM_WEB_SECRET_KEY</code>.' },
+        ios: { title: 'iPhone/iPad — run on a host', desc: 'No native iOS package is provided. Run SPMS OS on iSH or another host, then open it in Safari over LAN/VPN/HTTPS.', cmd: INSTALL_ISH, alt: 'Use HTTPS for shared/remote access. Keep runtime data in <code>PM_DATA_DIR</code> outside the app bundle.' }
       };
 
       function matchAssets(assets, info) {

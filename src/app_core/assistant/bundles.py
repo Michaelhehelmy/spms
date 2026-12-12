@@ -174,7 +174,7 @@ def _builtin_default_bundle() -> Bundle:
             return b
     return Bundle(
         id=DEFAULT_BUNDLE_ID,
-        name="SPMS Default",
+        name="SPMS OS Default",
         version="1.0.0",
         description="Built-in SPMS assistant brain and local model defaults.",
         source="builtin",

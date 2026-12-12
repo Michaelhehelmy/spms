@@ -29,3 +29,19 @@ def test_provisioned_tenant_host_is_served(client, host_routing):
 def test_non_tenant_host_unaffected(client, host_routing):
     r = client.get("/", headers={"Host": "testserver"})
     assert r.status_code != 404
+
+
+def test_host_alias_to_default_tenant_is_served(client, host_routing, monkeypatch):
+    monkeypatch.setenv(
+        tenant.TENANT_HOST_ALIASES_ENV,
+        "acacia.spmsos.com=local-default,spmsos.acaciacamp.com=local-default",
+    )
+    for host in ("acacia.spmsos.com", "spmsos.acaciacamp.com"):
+        r = client.get("/", headers={"Host": host})
+        assert r.status_code != 404, host
+
+
+def test_host_alias_to_unprovisioned_tenant_404s(client, host_routing, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_HOST_ALIASES_ENV, "ghost.spmsos.com=ghost-camp")
+    r = client.get("/", headers={"Host": "ghost.spmsos.com"})
+    assert r.status_code == 404

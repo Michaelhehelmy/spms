@@ -24,6 +24,7 @@ TENANT_HEADER_ENABLED_ENV = "SPMS_TENANT_HEADER_ENABLED"
 TENANT_ID_ENV = "SPMS_TENANT_ID"
 TENANT_BASE_DOMAIN_ENV = "SPMS_TENANT_BASE_DOMAIN"
 TENANT_HOST_ROUTING_ENV = "SPMS_TENANT_HOST_ROUTING"
+TENANT_HOST_ALIASES_ENV = "SPMS_TENANT_HOST_ALIASES"
 DEFAULT_TENANT_BASE_DOMAIN = "spmsos.com"
 RESERVED_TENANT_SLUGS = frozenset(
     {
@@ -186,10 +187,39 @@ def resolve_tenant_from_host(host: Any) -> str | None:
     return slug
 
 
+def tenant_alias_map() -> dict[str, str]:
+    """Explicit hostname → tenant aliases from `SPMS_TENANT_HOST_ALIASES`.
+
+    Format: comma-separated `host=tenant` pairs, e.g.
+    `acacia.spmsos.com=local-default,spmsos.acaciacamp.com=local-default`.
+    Aliases let several hostnames (including other zones) serve one tenant.
+    """
+    raw = str(os.environ.get(TENANT_HOST_ALIASES_ENV, "") or "")
+    out: dict[str, str] = {}
+    for part in raw.split(","):
+        host, sep, tid = part.partition("=")
+        if not sep:
+            continue
+        h = host.strip().lower().split(":", 1)[0].rstrip(".")
+        t = normalize_tenant_key(tid, default="")
+        if h and t:
+            out[h] = t
+    return out
+
+
+def resolve_tenant_alias(host: Any) -> str | None:
+    """Return the aliased tenant for an exact hostname match, or None."""
+    h = str(host or "").strip().lower().split(":", 1)[0].rstrip(".")
+    if not h:
+        return None
+    return tenant_alias_map().get(h)
+
+
 def resolve_tenant_from_request(request: Any = None) -> str:
     """Resolve tenant from a request-like object (expects `.headers`).
 
-    Host routing (when enabled) takes precedence over the opt-in header.
+    Precedence (host routing enabled): exact hostname alias → tenant
+    subdomain slug → opt-in header. Host routing disabled: header only.
     """
     headers = None
     try:
@@ -198,9 +228,13 @@ def resolve_tenant_from_request(request: Any = None) -> str:
         headers = None
     if tenant_host_routing_enabled() and headers is not None:
         try:
-            slug = resolve_tenant_from_host(headers.get("host"))
+            host_value = headers.get("host")
         except Exception:
-            slug = None
+            host_value = None
+        alias = resolve_tenant_alias(host_value)
+        if alias:
+            return alias
+        slug = resolve_tenant_from_host(host_value)
         if slug:
             return slug
     return resolve_tenant_from_headers(headers)
@@ -222,6 +256,7 @@ def tenant_diagnostics() -> dict[str, Any]:
         "env_tenant_id": str(os.environ.get(TENANT_ID_ENV, "") or ""),
         "host_routing_enabled": tenant_host_routing_enabled(),
         "base_domain": tenant_base_domain(),
+        "host_aliases": sorted(tenant_alias_map().keys()),
         "db_path": db_path,
     }
 

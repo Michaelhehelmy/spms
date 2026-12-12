@@ -292,10 +292,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         except Exception:
             _tenant_token = None
         # Host-routed tenants must be provisioned; never serve (or auto-create) an unknown tenant DB.
+        # Effective tenant covers slug, alias, and Access-derived resolution.
         try:
             if tenant.tenant_host_routing_enabled():
-                _slug = tenant.resolve_tenant_from_host(request.headers.get("host"))
-                if _slug is not None and not tenant.is_tenant_provisioned(_slug):
+                _effective = tenant.get_current_tenant_id()
+                if _effective != tenant.DEFAULT_TENANT_ID and not tenant.is_tenant_provisioned(_effective):
                     if _tenant_token is not None:
                         try:
                             tenant.reset_current_tenant_id(_tenant_token)

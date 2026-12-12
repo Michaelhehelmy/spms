@@ -193,7 +193,7 @@
 </div>
 
 <div class="panel" style="margin-top:14px"><h3>LAN / Network access (PWA &amp; other devices)</h3>
-  <p class="muted">To access SPMS from phones/tablets/other PCs on the same network, run the server on host <code>0.0.0.0</code> (launcher menu: <strong>LAN mode</strong> or <code>--host 0.0.0.0</code>) with a fixed port and <strong>SQLite-safe <code>--workers 1</code></strong>.</p>
+  <p class="muted">To access SPMS OS from phones/tablets/other PCs on the same network, run the server on host <code>0.0.0.0</code> (launcher menu: <strong>LAN mode</strong> or <code>--host 0.0.0.0</code>) with a fixed port and <strong>SQLite-safe <code>--workers 1</code></strong>.</p>
   <ul class="muted" style="margin:6px 0 10px 18px">
     <li><strong>Stable same IP:</strong> set a static/DHCP-reserved LAN IP for this machine so the URL stays the same across restarts (required for a PWA to auto-reconnect to the same origin).</li>
     <li><strong>Install PWA from LAN URL:</strong> open the same <code>http://&lt;LAN-IP&gt;:&lt;port&gt;</code> on each device and use “Add to Home Screen / Install app”. Keep the same IP+port when starting the server.</li>
@@ -210,7 +210,7 @@
 </div>
 
 <div class="panel" style="margin-top:14px"><h3>Assistant Brain Bundle</h3>
-  <p class="muted">Select which assistant brain/package SPMS uses. Bundles can provide persona, brain config, and optional local model artifacts.</p>
+  <p class="muted">Select which assistant brain/package SPMS OS uses. Bundles can provide persona, brain config, and optional local model artifacts.</p>
   <table>
     <tr><th>Active bundle</th><td><strong>{{ active_assistant_bundle }}</strong></td></tr>
   </table>
@@ -563,13 +563,13 @@
     <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
     <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px">
       <input type="checkbox" name="enabled" value="1" {% if training_share.enabled %}checked{% endif %} style="margin-top:3px"/>
-      <span><strong>Share sanitized training data with SPMS maintainers</strong> <span class="muted">(one toggle)</span></span>
+      <span><strong>Share sanitized training data with SPMS OS maintainers</strong> <span class="muted">(one toggle)</span></span>
     </label>
     <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px">
       <input type="checkbox" name="consent" value="1" {% if training_share.enabled %}checked{% endif %} style="margin-top:3px"/>
       <span class="muted">I explicitly consent. I understand only sanitized training data will be shared (no raw guest PII/secrets intended), uploads are automatic only after this opt-in (monthly, when online, above 1MB gate), and I can disable sharing anytime.</span>
     </label>
-    <input type="hidden" name="consent_text" value="I explicitly consent to share sanitized SPMS training data for model improvement."/>
+    <input type="hidden" name="consent_text" value="I explicitly consent to share sanitized SPMS OS training data for model improvement."/>
     <button type="submit">Save sharing preference</button>
     <span class="muted">Requires unlock. Takes effect immediately.</span>
   </form>

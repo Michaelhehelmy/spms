@@ -10,7 +10,7 @@ def test_discover_has_default(monkeypatch):
     monkeypatch.setattr(bundles.services, "get_setting", lambda k, d="": d)
     found = bundles.discover_bundles()
     assert bundles.DEFAULT_BUNDLE_ID in found
-    assert found[bundles.DEFAULT_BUNDLE_ID].name == "SPMS Default"
+    assert found[bundles.DEFAULT_BUNDLE_ID].name == "SPMS OS Default"
 
 
 def test_load_legacy_manifest_normalizes():

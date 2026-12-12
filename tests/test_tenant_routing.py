@@ -105,6 +105,28 @@ def test_hostname_resolution(tenant_env, monkeypatch):
     assert tenant.resolve_tenant_from_host("Sunrise.spmsos.com") == "sunrise"
 
 
+def test_hostname_aliases_resolve_to_mapped_tenant(tenant_env, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_HOST_ROUTING_ENV, "1")
+    monkeypatch.setenv(
+        tenant.TENANT_HOST_ALIASES_ENV,
+        "acacia.spmsos.com=local-default, spmsos.acaciacamp.com=local-default, campx.spmsos.com=campx",
+    )
+    assert tenant.resolve_tenant_alias("acacia.spmsos.com") == "local-default"
+    assert tenant.resolve_tenant_alias("spmsos.acaciacamp.com:443") == "local-default"
+    assert tenant.resolve_tenant_alias("unknown.example.com") is None
+
+    def _req(host):
+        return type("R", (), {"headers": {"host": host}})()
+
+    # Alias wins over slug rules; slug still works for tenant subdomains.
+    assert tenant.resolve_tenant_from_request(_req("acacia.spmsos.com")) == "local-default"
+    assert tenant.resolve_tenant_from_request(_req("campx.spmsos.com")) == "campx"
+    assert tenant.resolve_tenant_from_request(_req("other.spmsos.com")) == "other"
+    # Aliases are inert while host routing is disabled.
+    monkeypatch.delenv(tenant.TENANT_HOST_ROUTING_ENV)
+    assert tenant.resolve_tenant_from_request(_req("acacia.spmsos.com")) == "local-default"
+
+
 def test_env_tenant_fallback_and_explicit_override(tenant_env, monkeypatch):
     monkeypatch.setenv("SPMS_TENANT_ID", "edge-camp")
     assert tenant.get_current_tenant_id() == "edge-camp"

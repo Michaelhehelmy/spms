@@ -125,7 +125,7 @@ def _llm_config():
     """Local-only config. No external endpoints or OpenAI API calls."""
     smart_enabled = False
     bundle_id = "spms_default"
-    bundle_name = "SPMS Default"
+    bundle_name = "SPMS OS Default"
     try:
         from .bundles import get_active_bundle
 

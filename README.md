@@ -1,6 +1,6 @@
-# SPMS (Super Property Management System)
+# SPMS OS
 
-SPMS (Super Property Management System) — local-first property management with a shared backend and a web frontend:
+SPMS OS — local-first property management with a shared backend and a web frontend:
 
 - **Web UI:** FastAPI + HTMX server (`ui.web.server:app`, `launcher.py`, `main.py`) for browser access on desktop/mobile, LAN, or behind a reverse proxy.
 
