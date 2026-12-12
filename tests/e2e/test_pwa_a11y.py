@@ -32,12 +32,29 @@ def test_no_console_errors_on_key_pages(e2e_server, page, setup_app, unlock):
     setup_app()
     unlock()
     page._console_errors.clear()
-    for path in KEY_PAGES:
-        page._console_errors.clear()
-        page.goto(base + path)
-        page.wait_for_load_state("networkidle", timeout=15000)
-        errors = [e for e in page._console_errors if "Service Worker script" not in e]
-        assert errors == [], f"console errors on {path}: {errors[:3]}"
+    # Capture URLs behind HTTP>=400 resource loads so a failure names the resource
+    # (Chromium console text alone is just "Failed to load resource: ... 500").
+    bad_responses: list[str] = []
+
+    def _on_response(resp):
+        try:
+            if resp.status >= 400:
+                bad_responses.append(f"{resp.status} {resp.url}")
+        except Exception:
+            pass
+
+    page.on("response", _on_response)
+    try:
+        for path in KEY_PAGES:
+            page._console_errors.clear()
+            bad_responses.clear()
+            page.goto(base + path)
+            page.wait_for_load_state("networkidle", timeout=15000)
+            errors = [e for e in page._console_errors if "Service Worker script" not in e]
+            assert errors == [], f"console errors on {path}: {errors[:3]}; bad responses: {bad_responses[:5]}"
+            assert bad_responses == [], f"HTTP>=400 responses on {path}: {bad_responses[:5]}"
+    finally:
+        page.remove_listener("response", _on_response)
 
 
 def test_mobile_viewport_key_pages(e2e_server, browser):

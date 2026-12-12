@@ -1,8 +1,10 @@
-"""Property manager — database layer. Single persistent connection with WAL.
+"""Property manager — database layer. Per-thread connections with WAL.
 
 Safety notes:
-- Single shared connection with RLock serialization; all writes should go through
-  transaction()/execute helpers to preserve --workers 1 / single-process correctness.
+- One connection per thread (main thread uses the legacy _conn global); writers
+  are serialized process-wide by transaction()/_lock to preserve --workers 1 /
+  single-process correctness. Raw reads on a thread's own connection are safe
+  to run concurrently (WAL + busy_timeout).
 - WAL + foreign_keys + busy_timeout are enforced on every (re)connect.
 - Migrations are idempotent and guarded by PRAGMA user_version and provenance markers.
 - Runtime data (DB/exports/invoices under paths.DATA_DIR) is never deleted by this module.
@@ -21,6 +23,15 @@ SCHEMA_VERSION = 28
 
 _conn = None
 _lock = threading.RLock()
+# Per-thread connections for non-main threads (uvicorn worker threads): sharing
+# one connection across threads without serialization caused intermittent
+# partial-transaction/cursor errors (HTTP 500s) under load. WAL + busy_timeout
+# make concurrent connections to the same file safe; transaction() still
+# serializes writers process-wide via _lock. The main thread keeps the legacy
+# _conn global semantics (existing tests reset it to force reconnect).
+_local = threading.local()
+_conns: dict[int, object] = {}
+_main_ident = threading.main_thread().ident
 
 
 def _apply_pragmas(conn):
@@ -39,44 +50,69 @@ def _apply_pragmas(conn):
         pass
 
 
+def _open_new():
+    paths.ensure_data_dirs()
+    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    # Keep default autocommit mode for explicit transaction control.
+    try:
+        conn.isolation_level = None
+    except Exception:
+        pass
+    _apply_pragmas(conn)
+    return conn
+
+
 def connect():
     global _conn
-    if _conn is not None:
-        return _conn
-    with _lock:
+    ident = threading.get_ident()
+    if ident == _main_ident:
         if _conn is not None:
             return _conn
-        paths.ensure_data_dirs()
-        _conn = sqlite3.connect(str(DB_PATH), check_same_thread=False, timeout=30.0)
-        _conn.row_factory = sqlite3.Row
-        # Keep default autocommit mode for explicit transaction control.
-        try:
-            _conn.isolation_level = None
-        except Exception:
-            pass
-        _apply_pragmas(_conn)
-        return _conn
+        with _lock:
+            if _conn is not None:
+                return _conn
+            _conn = _open_new()
+            _conns[ident] = _conn
+            return _conn
+    with _lock:
+        cached = _conns.get(ident)
+        if cached is not None and getattr(_local, "db_path", None) == DB_PATH:
+            return cached
+        if cached is not None:
+            try:
+                cached.close()
+            except Exception:
+                pass
+        conn = _open_new()
+        _conns[ident] = conn
+        _local.db_path = DB_PATH
+        return conn
 
 
 def close():
     global _conn
     with _lock:
-        if _conn is not None:
-            try:
-                # Best-effort: do not mask app errors on shutdown, but avoid leaving txn open.
-                if _conn.in_transaction:
-                    _conn.execute("ROLLBACK")
-            except Exception:
-                pass
-            try:
-                _conn.close()
-            finally:
-                _conn = None
+        conns = list(_conns.values())
+        _conns.clear()
+        _local.db_path = None
+        _conn = None
+    for conn in conns:
+        try:
+            # Best-effort: do not mask app errors on shutdown, but avoid leaving txn open.
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 def is_initialized() -> bool:
-    """Public readiness helper: whether a shared DB connection is currently open."""
-    return _conn is not None
+    """Public readiness helper: whether any DB connection is currently open."""
+    return _conn is not None or bool(_conns)
 
 
 @contextmanager
