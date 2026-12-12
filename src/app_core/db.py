@@ -30,7 +30,9 @@ _lock = threading.RLock()
 # make concurrent connections to the same file safe; transaction() still
 # serializes writers process-wide via _lock. The main thread keeps the legacy
 # _conn global semantics (existing tests reset it to force reconnect).
-_conns: dict[int, sqlite3.Connection] = {}
+# Connections are keyed by (thread ident, effective DB path) so tenant routing
+# (file-per-tenant, see effective_db_path) never returns another tenant's conn.
+_conns: dict[tuple[int, str], sqlite3.Connection] = {}
 _conn_paths: dict[int, Any] = {}
 _main_ident = threading.main_thread().ident
 
@@ -51,9 +53,31 @@ def _apply_pragmas(conn):
         pass
 
 
-def _open_new() -> sqlite3.Connection:
+def effective_db_path() -> Any:
+    """DB file for the current tenant context (default tenant: DB_PATH as-is).
+
+    Non-default tenants live at <DATA_DIR>/tenants/<slug>/property_manager.db.
+    Any resolution failure falls back to DB_PATH (legacy single-tenant behavior).
+    """
+    try:
+        from . import tenant as _tenant
+
+        key = _tenant.normalize_tenant_key(_tenant.get_current_tenant_id(), default=_tenant.DEFAULT_TENANT_ID)
+        if key == _tenant.DEFAULT_TENANT_ID:
+            return DB_PATH
+        return paths.tenant_db_path(key)
+    except Exception:
+        return DB_PATH
+
+
+def _open_new(db_path: Any = None) -> sqlite3.Connection:
     paths.ensure_data_dirs()
-    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False, timeout=30.0)
+    target = db_path if db_path is not None else DB_PATH
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    conn = sqlite3.connect(str(target), check_same_thread=False, timeout=30.0)
     conn.row_factory = sqlite3.Row
     # Keep default autocommit mode for explicit transaction control.
     try:
@@ -67,27 +91,34 @@ def _open_new() -> sqlite3.Connection:
 def connect() -> sqlite3.Connection:
     global _conn
     ident = threading.get_ident()
+    eff_path = effective_db_path()
+    eff_key = str(eff_path)
     if ident == _main_ident:
-        if _conn is not None:
+        # Legacy fast path: a connection swapped in via _conn by callers/tests
+        # (not opened by us, hence absent from the cache) is returned as-is.
+        if _conn is not None and all(_conn is not c for c in _conns.values()):
             return _conn
         with _lock:
-            if _conn is not None:
+            cached_main = _conns.get((ident, eff_key))
+            if cached_main is not None:
+                _conn = cached_main
+                return cached_main
+            if _conn is not None and (
+                _conn_paths.get(ident) == eff_path or all(_conn is not c for c in _conns.values())
+            ):
+                # Opened for this path, or swapped in by a caller while waiting.
                 return _conn
-            _conn = _open_new()
-            _conns[ident] = _conn
+            _conn = _open_new(eff_path)
+            _conns[(ident, eff_key)] = _conn
+            _conn_paths[ident] = eff_path
             return _conn
     with _lock:
-        cached = _conns.get(ident)
-        if cached is not None and _conn_paths.get(ident) == DB_PATH:
-            return cached
+        cached = _conns.get((ident, eff_key))
         if cached is not None:
-            try:
-                cached.close()
-            except Exception:
-                pass
-        conn = _open_new()
-        _conns[ident] = conn
-        _conn_paths[ident] = DB_PATH
+            return cached
+        conn = _open_new(eff_path)
+        _conns[(ident, eff_key)] = conn
+        _conn_paths[ident] = eff_path
         return conn
 
 

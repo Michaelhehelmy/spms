@@ -11,12 +11,41 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import sqlite3
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
-from typing import Any, Mapping
+from pathlib import Path
+from typing import Any, Iterator, Mapping
 
 DEFAULT_TENANT_ID = "local-default"
 TENANT_HEADER_NAME = "X-SPMS-Tenant"
 TENANT_HEADER_ENABLED_ENV = "SPMS_TENANT_HEADER_ENABLED"
+TENANT_ID_ENV = "SPMS_TENANT_ID"
+TENANT_BASE_DOMAIN_ENV = "SPMS_TENANT_BASE_DOMAIN"
+TENANT_HOST_ROUTING_ENV = "SPMS_TENANT_HOST_ROUTING"
+DEFAULT_TENANT_BASE_DOMAIN = "spmsos.com"
+RESERVED_TENANT_SLUGS = frozenset(
+    {
+        "www",
+        "app",
+        "api",
+        "admin",
+        "support",
+        "mail",
+        "status",
+        "tunnel",
+        "login",
+        "signup",
+        "billing",
+        "dashboard",
+        "static",
+        "assets",
+        "health",
+        "localhost",
+    }
+)
+_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
 
 _current_tenant_id: ContextVar[str] = ContextVar("spms_current_tenant_id", default=DEFAULT_TENANT_ID)
 
@@ -49,10 +78,46 @@ def normalize_tenant_key(value: Any, *, default: str = DEFAULT_TENANT_ID) -> str
     return key or default
 
 
+def safe_tenant_slug(value: Any) -> str:
+    """Filesystem-safe tenant slug: lowercase alnum/underscore/dash, collapsed.
+
+    The result is always a single path component (no separators or traversal).
+    Returns "" when nothing usable remains.
+    """
+    key = normalize_tenant_key(value, default="").lower()
+    key = re.sub(r"[^a-z0-9_-]+", "-", key)
+    key = re.sub(r"-{2,}", "-", key).strip("-_")
+    return key
+
+
+def is_valid_tenant_slug(value: Any) -> bool:
+    """True when value is a canonical, registrable tenant slug."""
+    slug = str(value or "")
+    return bool(slug) and slug == safe_tenant_slug(slug) and bool(_SLUG_RE.fullmatch(slug)) and slug not in RESERVED_TENANT_SLUGS
+
+
 def get_current_tenant_id() -> str:
-    """Return the current tenant id for this context (defaults to local-default)."""
+    """Return the current tenant id for this context (defaults to local-default).
+
+    When no non-default tenant was set in this context, `SPMS_TENANT_ID`
+    (CLI/worker processes) pins the tenant for the process.
+    """
     value = str(_current_tenant_id.get() or "").strip()
+    if not value or value == DEFAULT_TENANT_ID:
+        env_tenant = str(os.environ.get(TENANT_ID_ENV, "") or "").strip()
+        if env_tenant:
+            return normalize_tenant_key(env_tenant, default=DEFAULT_TENANT_ID)
     return value or DEFAULT_TENANT_ID
+
+
+@contextmanager
+def tenant_context(tenant_id: Any) -> Iterator[str]:
+    """Temporarily set the current tenant for this context (reset on exit)."""
+    token = set_current_tenant_id(tenant_id)  # noqa: F821 - defined below at runtime
+    try:
+        yield get_current_tenant_id()
+    finally:
+        reset_current_tenant_id(token)
 
 
 def set_current_tenant_id(tenant_id: str | None) -> Token[str]:
@@ -90,24 +155,74 @@ def resolve_tenant_from_headers(headers: Mapping[str, Any] | None = None) -> str
     return normalize_tenant_key(raw, default=DEFAULT_TENANT_ID)
 
 
+def tenant_host_routing_enabled() -> bool:
+    """Return True when `<tenant>.<base-domain>` host routing is enabled."""
+    return _truthy_env(TENANT_HOST_ROUTING_ENV)
+
+
+def tenant_base_domain() -> str:
+    raw = str(os.environ.get(TENANT_BASE_DOMAIN_ENV, "") or "").strip().lower()
+    for sep in ("://", "/", ":"):
+        if sep in raw:
+            raw = raw.split(sep, 1)[-1] if sep == "://" else raw.split(sep, 1)[0]
+    return raw.strip(".") or DEFAULT_TENANT_BASE_DOMAIN
+
+
+def resolve_tenant_from_host(host: Any) -> str | None:
+    """Resolve tenant slug from a Host header value, or None.
+
+    Only single-label subdomains of the configured base domain qualify
+    (`<tenant>.spmsos.com`); reserved labels never resolve to a tenant.
+    """
+    h = str(host or "").strip().lower().split(":", 1)[0].rstrip(".")
+    base = tenant_base_domain()
+    if not h or not base or not h.endswith("." + base):
+        return None
+    slug = h[: -(len(base) + 1)]
+    if not slug or "." in slug or slug in RESERVED_TENANT_SLUGS:
+        return None
+    if not _SLUG_RE.fullmatch(slug):
+        return None
+    return slug
+
+
 def resolve_tenant_from_request(request: Any = None) -> str:
-    """Resolve tenant from a request-like object (expects `.headers`)."""
+    """Resolve tenant from a request-like object (expects `.headers`).
+
+    Host routing (when enabled) takes precedence over the opt-in header.
+    """
     headers = None
     try:
         headers = getattr(request, "headers", None) if request is not None else None
     except Exception:
         headers = None
+    if tenant_host_routing_enabled() and headers is not None:
+        try:
+            slug = resolve_tenant_from_host(headers.get("host"))
+        except Exception:
+            slug = None
+        if slug:
+            return slug
     return resolve_tenant_from_headers(headers)
 
 
 def tenant_diagnostics() -> dict[str, Any]:
     """Small, safe diagnostics snapshot for tenant context."""
+    db_path = ""
+    try:
+        db_path = str(_db().effective_db_path())
+    except Exception:
+        db_path = ""
     return {
         "tenant_id": get_current_tenant_id(),
         "default_tenant_id": DEFAULT_TENANT_ID,
         "source": "contextvar",
         "header_resolution_enabled": tenant_header_enabled(),
         "header_name": TENANT_HEADER_NAME,
+        "env_tenant_id": str(os.environ.get(TENANT_ID_ENV, "") or ""),
+        "host_routing_enabled": tenant_host_routing_enabled(),
+        "base_domain": tenant_base_domain(),
+        "db_path": db_path,
     }
 
 
@@ -266,3 +381,86 @@ def provision_tenant(
         db.execute("UPDATE saas_tenants SET " + set_sql + " WHERE tenant_key=?", tuple(params))  # nosec B608 - fixed column names; values bound
     updated = get_tenant(key)
     return updated or existing
+
+
+def _control_db_path() -> Path:
+    """Path of the control-plane (default tenant) database file."""
+    return Path(str(_db().DB_PATH))
+
+
+def is_tenant_provisioned(tenant_key: Any) -> bool:
+    """True when the tenant is registered (active) in the control database.
+
+    Reads the control DB directly (read-only) so the answer is independent of
+    the current tenant context/routing.
+    """
+    key = normalize_tenant_key(tenant_key, default="")
+    if not key:
+        return False
+    if key == DEFAULT_TENANT_ID:
+        return True
+    control = _control_db_path()
+    if not control.exists():
+        return False
+    conn = None
+    try:
+        # Normal (read-write) connection on purpose: a mode=ro connection can
+        # silently miss WAL frames written by other connections in this process.
+        conn = sqlite3.connect(str(control), timeout=5.0)
+        row = conn.execute(
+            "SELECT status FROM saas_tenants WHERE lower(tenant_key)=lower(?) LIMIT 1",
+            (key,),
+        ).fetchone()
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return bool(row is not None and str(row[0] or "").strip().lower() == "active")
+
+
+def provision_tenant_data(
+    tenant_key: str,
+    *,
+    name: str | None = None,
+    plan_name: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Provision a tenant's data file and register it in the control DB.
+
+    Steps: initialize control DB (idempotent) → create tenant directories →
+    init/migrate/seed the tenant DB under the tenant context → register the
+    tenant row in the control DB. `tenant_key` must be a canonical slug
+    (see `is_valid_tenant_slug`); the default tenant only registers.
+    """
+    raw = str(tenant_key or "").strip()
+    slug = safe_tenant_slug(raw)
+    if not slug or slug != raw or not _SLUG_RE.fullmatch(slug) or slug in RESERVED_TENANT_SLUGS:
+        raise ValueError(f"tenant_key must be a canonical slug like 'sunrise-camp', got {tenant_key!r}")
+
+    from app_core import services
+
+    if slug == DEFAULT_TENANT_ID:
+        with tenant_context(DEFAULT_TENANT_ID):
+            services.init_db()
+        return provision_tenant(slug, name=name, plan_name=plan_name, metadata=metadata)
+
+    # Control plane first (idempotent init of the default DB file).
+    with tenant_context(DEFAULT_TENANT_ID):
+        services.init_db()
+
+    # Tenant data directories + schema/seed under the tenant context.
+    from app_core import paths as _paths
+
+    _paths.tenant_data_dir(slug)
+    _paths.ensure_tenant_data_dirs(slug)
+    with tenant_context(slug):
+        services.init_db()
+
+    meta: dict[str, Any] = dict(metadata or {})
+    meta["tenant_db"] = f"tenants/{slug}/property_manager.db"
+    with tenant_context(DEFAULT_TENANT_ID):
+        return provision_tenant(slug, name=name, plan_name=plan_name, metadata=meta)

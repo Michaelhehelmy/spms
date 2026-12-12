@@ -99,6 +99,44 @@ def ensure_data_dirs() -> None:
     BASE_DIR = DATA_DIR
 
 
+def _tenant_slug(value: object) -> str:
+    """Filesystem-safe tenant slug via app_core.tenant (lazy: avoid cycles)."""
+    try:
+        from app_core.tenant import safe_tenant_slug
+
+        return safe_tenant_slug(value)
+    except Exception:
+        return ""
+
+
+def tenant_data_dir(tenant_id: object = None) -> Path:
+    """Data root for a tenant: default tenant uses DATA_DIR itself."""
+    slug = _tenant_slug(tenant_id)
+    if not slug or slug == "local-default":
+        return Path(DATA_DIR)
+    return Path(DATA_DIR) / "tenants" / slug
+
+
+def tenant_db_path(tenant_id: object = None) -> Path:
+    return tenant_data_dir(tenant_id) / "property_manager.db"
+
+
+def tenant_export_dir(tenant_id: object = None) -> Path:
+    return tenant_data_dir(tenant_id) / "exports"
+
+
+def tenant_invoice_dir(tenant_id: object = None) -> Path:
+    return tenant_data_dir(tenant_id) / "invoices"
+
+
+def ensure_tenant_data_dirs(tenant_id: object = None) -> Path:
+    """Create (if needed) and return the tenant data root with exports/invoices."""
+    root = tenant_data_dir(tenant_id)
+    for p in (root, root / "exports", root / "invoices"):
+        p.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 def check_runtime_permissions() -> dict:
     """Read-only runtime path/permission checks (no mutation, no sensitive data)."""
     try:

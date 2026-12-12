@@ -46,6 +46,46 @@ BASE_DIR = paths.BASE_DIR
 DATA_DIR = paths.DATA_DIR
 EXPORT_DIR = paths.EXPORT_DIR
 INVOICE_DIR = paths.INVOICE_DIR
+
+
+def _current_tenant_slug() -> str:
+    """Filesystem slug for the current tenant ('' for the default tenant)."""
+    try:
+        from app_core import tenant as _tenant
+
+        key = _tenant.normalize_tenant_key(_tenant.get_current_tenant_id(), default=_tenant.DEFAULT_TENANT_ID)
+        if key == _tenant.DEFAULT_TENANT_ID:
+            return ""
+        return _tenant.safe_tenant_slug(key)
+    except Exception:
+        return ""
+
+
+def _exports_dir():
+    slug = _current_tenant_slug()
+    if not slug:
+        return EXPORT_DIR
+    d = paths.tenant_export_dir(slug)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _invoices_dir():
+    slug = _current_tenant_slug()
+    if not slug:
+        return INVOICE_DIR
+    d = paths.tenant_invoice_dir(slug)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _analytics_dir():
+    slug = _current_tenant_slug()
+    if not slug:
+        return _svc_attr("ANALYTICS_EXPORT_DIR", ANALYTICS_EXPORT_DIR)
+    d = _exports_dir() / "analytics"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 CURRENCY = "EGP"
 DATE_FMT = "%Y-%m-%d"
 DATETIME_FMT = "%Y-%m-%d %H:%M:%S"
@@ -138,7 +178,7 @@ def _traceability_text(lot_code=None, batch_id=None, expiry_date=None, received_
 
 
 def _allowed_print_roots():
-    roots = [EXPORT_DIR, INVOICE_DIR, DATA_DIR]
+    roots = [EXPORT_DIR, INVOICE_DIR, DATA_DIR, _exports_dir(), _invoices_dir()]
     try:
         roots.extend([paths.DATA_DIR, paths.EXPORT_DIR, paths.INVOICE_DIR])
     except Exception:
@@ -533,11 +573,11 @@ def reset_to_defaults(password):
 
 
 def export_settings_to_json():
-    EXPORT_DIR.mkdir(exist_ok=True)
+    _exports_dir().mkdir(exist_ok=True)
     data = {
         k: v for k, v in get_all_settings().items() if k in SETTINGS_CATALOG and SETTINGS_CATALOG[k][1] != "internal"
     }
-    path = EXPORT_DIR / f"settings_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+    path = _exports_dir() / f"settings_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     return str(path)
 
@@ -1413,9 +1453,10 @@ def _list_invoice_files_for_reservation(rid):
     rid = int(rid)
     files = []
     try:
-        INVOICE_DIR.mkdir(exist_ok=True)
+        inv_dir = _invoices_dir()
+        inv_dir.mkdir(exist_ok=True)
         for pat in (f"invoice_Res{rid}_*.txt", f"invoice_Res{rid}_*.pdf"):
-            for fp in sorted(INVOICE_DIR.glob(pat), reverse=True):
+            for fp in sorted(inv_dir.glob(pat), reverse=True):
                 try:
                     st = fp.stat()
                     files.append(
@@ -3993,13 +4034,13 @@ def _safe_export_filename(base: str, suffix: str = ".txt") -> str:
 
 
 def _print_text_label(text, filename_base, printer=None, fmt="code128"):
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    _exports_dir().mkdir(parents=True, exist_ok=True)
     filename = _safe_export_filename(filename_base, ".txt")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", str(filename)):
         raise ValueError("Invalid label filename.")
     import os as _os
 
-    base = EXPORT_DIR.resolve()
+    base = _exports_dir().resolve()
     # Write using dir_fd + validated basename to confine operation to export directory.
     dir_fd = None
     try:
@@ -6698,8 +6739,8 @@ def print_to_printer(filepath, printer=None):
 
 
 def test_print(printer=None):
-    EXPORT_DIR.mkdir(exist_ok=True)
-    path = EXPORT_DIR / "printer_test.txt"
+    _exports_dir().mkdir(exist_ok=True)
+    path = _exports_dir() / "printer_test.txt"
     display_name = get_app_display_name().upper()
     path.write_text(f"{display_name} PRINTER TEST\n{datetime.now()}\n", encoding="utf-8")
     return _svc_attr("print_to_printer", print_to_printer)(str(path), printer)
@@ -7581,9 +7622,9 @@ def report_front_desk_summary(date=None):
 
 
 def backup_now():
-    EXPORT_DIR.mkdir(exist_ok=True)
+    _exports_dir().mkdir(exist_ok=True)
     src = db.connect()
-    dst_path = EXPORT_DIR / f"backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
+    dst_path = _exports_dir() / f"backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
     import sqlite3 as _s
 
     dst = _s.connect(str(dst_path))
@@ -8165,7 +8206,7 @@ def _dataset_by_name(name, start, end):
 
 
 def _confined_export_path(path, root=None):
-    root = Path(root or _svc_attr("ANALYTICS_EXPORT_DIR", ANALYTICS_EXPORT_DIR)).resolve()
+    root = Path(root or _analytics_dir()).resolve()
     root.mkdir(parents=True, exist_ok=True)
     p = Path(path).resolve()
     if root != p and root not in p.parents:
@@ -8174,13 +8215,13 @@ def _confined_export_path(path, root=None):
 
 
 def _write_json(path, payload, root=None):
-    p = _confined_export_path(path, root=_svc_attr("ANALYTICS_EXPORT_DIR", ANALYTICS_EXPORT_DIR))
+    p = _confined_export_path(path, root=root or _analytics_dir())
     p.write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
 
 
 def _write_csv(path, rows, root=None):
     rows = list(rows or [])
-    p = _confined_export_path(path, root=_svc_attr("ANALYTICS_EXPORT_DIR", ANALYTICS_EXPORT_DIR))
+    p = _confined_export_path(path, root=root or _analytics_dir())
     if not rows:
         p.write_text("", encoding="utf-8")
         return
@@ -8209,9 +8250,9 @@ def export_analytics_preset(preset, start, end, formats=None):
     except ValueError:
         raise ValueError("Dates must be YYYY-MM-DD.")
     formats = list(formats or spec.get("formats") or ["json"])
-    _svc_attr("ANALYTICS_EXPORT_DIR", ANALYTICS_EXPORT_DIR).mkdir(parents=True, exist_ok=True)
+    _analytics_dir().mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    base = _svc_attr("ANALYTICS_EXPORT_DIR", ANALYTICS_EXPORT_DIR) / f"{preset}_{start}_{end}_{stamp}"
+    base = _analytics_dir() / f"{preset}_{start}_{end}_{stamp}"
     metadata = _export_metadata(preset, start, end)
     datasets = {}
     text_sections = []
@@ -8652,10 +8693,11 @@ def _collect_seed_config_data():
 def export_seed_config():
     """Export editable master/seed data (rooms, rate plans, inventory, expense categories, meals, activities) to JSON."""
     paths.ensure_data_dirs()
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    exp_dir = _exports_dir()
+    exp_dir.mkdir(parents=True, exist_ok=True)
     data = _collect_seed_config_data()
-    path = (EXPORT_DIR / f"seed_config_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json").resolve()
-    if EXPORT_DIR.resolve() not in path.parents:
+    path = (exp_dir / f"seed_config_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json").resolve()
+    if exp_dir.resolve() not in path.parents:
         raise ValueError("Refusing to write seed config outside export directory.")
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     try:
@@ -8671,7 +8713,8 @@ def export_seed_config():
 def export_inventory_seed_csv(template=False):
     """Export inventory master data (or a template with examples) as CSV for easy spreadsheet/barcode seeding."""
     paths.ensure_data_dirs()
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    exp_dir = _exports_dir()
+    exp_dir.mkdir(parents=True, exist_ok=True)
     if template:
         rows = [
             {
@@ -8724,8 +8767,8 @@ def export_inventory_seed_csv(template=False):
         ]
         fname = f"inventory_seed_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
         audit = "inventory_seed_export"
-    path = (EXPORT_DIR / fname).resolve()
-    if EXPORT_DIR.resolve() not in path.parents:
+    path = (exp_dir / fname).resolve()
+    if exp_dir.resolve() not in path.parents:
         raise ValueError("Refusing to write inventory CSV outside export directory.")
     with path.open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=INVENTORY_SEED_CSV_FIELDS, extrasaction="ignore")

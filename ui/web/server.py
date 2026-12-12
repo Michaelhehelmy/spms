@@ -276,6 +276,19 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             request.state.tenant_id = tenant.get_current_tenant_id()
         except Exception:
             _tenant_token = None
+        # Host-routed tenants must be provisioned; never serve (or auto-create) an unknown tenant DB.
+        try:
+            if tenant.tenant_host_routing_enabled():
+                _slug = tenant.resolve_tenant_from_host(request.headers.get("host"))
+                if _slug is not None and not tenant.is_tenant_provisioned(_slug):
+                    if _tenant_token is not None:
+                        try:
+                            tenant.reset_current_tenant_id(_tenant_token)
+                        except Exception:
+                            pass
+                    return JSONResponse({"detail": "Unknown tenant"}, status_code=404)
+        except Exception:
+            pass
         # Evaluate per-browser unlock expiry and slide activity for unlocked sessions.
         if deps.is_unlocked(request):
             deps.touch_web_unlock(request)

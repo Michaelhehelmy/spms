@@ -12,9 +12,40 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Iterator, Protocol, runtime_checkable
+
+
+def _resolve_tenant(tenant_id: str | None) -> str:
+    """Explicit tenant wins; otherwise fall back to the current tenant context."""
+    if tenant_id:
+        return str(tenant_id)
+    try:
+        from . import tenant as _tenant
+
+        return _tenant.get_current_tenant_id()
+    except Exception:
+        return "local-default"
+
+
+@contextmanager
+def job_tenant_context(job: Any) -> Iterator[None]:
+    """Run a job body under its tenant context.
+
+    Worker threads do not inherit contextvars, so dequeue consumers should
+    wrap execution in this context manager (job.tenant_id was captured at
+    enqueue time).
+    """
+    tenant_id = str(getattr(job, "tenant_id", "") or "local-default")
+    try:
+        from . import tenant as _tenant
+
+        with _tenant.tenant_context(tenant_id):
+            yield
+    except Exception:
+        yield
 
 
 class JobStatus:
@@ -105,7 +136,7 @@ class JobQueue(Protocol):
         job_type: str,
         payload: dict[str, Any] | None = None,
         *,
-        tenant_id: str = "local-default",
+        tenant_id: str | None = None,
         idempotency_key: str | None = None,
         max_attempts: int = 3,
         job_id: str | None = None,
@@ -146,13 +177,13 @@ class InMemoryJobQueue:
         job_type: str,
         payload: dict[str, Any] | None = None,
         *,
-        tenant_id: str = "local-default",
+        tenant_id: str | None = None,
         idempotency_key: str | None = None,
         max_attempts: int = 3,
         job_id: str | None = None,
     ) -> Job:
         with self._lock:
-            tenant = str(tenant_id or "local-default")
+            tenant = _resolve_tenant(tenant_id)
             idem = str(idempotency_key).strip() if idempotency_key not in (None, "") else None
             existing = self._find_idempotent(tenant, idem)
             if existing is not None:
@@ -315,14 +346,14 @@ class SQLiteJobQueue:
         job_type: str,
         payload: dict[str, Any] | None = None,
         *,
-        tenant_id: str = "local-default",
+        tenant_id: str | None = None,
         idempotency_key: str | None = None,
         max_attempts: int = 3,
         job_id: str | None = None,
     ) -> Job:
         conn = self._connect()
         lock = self._lock()
-        tenant = str(tenant_id or "local-default")
+        tenant = _resolve_tenant(tenant_id)
         idem = str(idempotency_key).strip() if idempotency_key not in (None, "") else None
         with lock:
             existing = self._get_by_idempotency(conn, tenant, idem)

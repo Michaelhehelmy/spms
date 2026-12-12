@@ -275,6 +275,28 @@ class MCPServer:
     def call_tool(
         self, name: str, arguments: dict[str, Any] | None = None, *, ctx: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        """Call a tool by name, honoring ctx['tenant_id'] when present.
+
+        File-per-tenant routing keys off the tenant contextvar, so an explicit
+        MCP tenant is applied for the duration of the call (and always reset).
+        """
+        tenant_id = str((ctx or {}).get("tenant_id") or "").strip()
+        if not tenant_id:
+            return self._call_tool_dispatch(name, arguments, ctx=ctx)
+        try:
+            from app_core import tenant as _tenant
+
+            token = _tenant.set_current_tenant_id(tenant_id)
+        except Exception:
+            return self._call_tool_dispatch(name, arguments, ctx=ctx)
+        try:
+            return self._call_tool_dispatch(name, arguments, ctx=ctx)
+        finally:
+            _tenant.reset_current_tenant_id(token)
+
+    def _call_tool_dispatch(
+        self, name: str, arguments: dict[str, Any] | None = None, *, ctx: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Call a tool by name through canonical registry/executor.
 
         Write tools are denied when writes are disabled.
