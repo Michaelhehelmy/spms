@@ -56,8 +56,12 @@ def _apply_pragmas(conn):
 def effective_db_path() -> Any:
     """DB file for the current tenant context (default tenant: DB_PATH as-is).
 
-    Non-default tenants live at <DATA_DIR>/tenants/<slug>/property_manager.db.
-    Any resolution failure falls back to DB_PATH (legacy single-tenant behavior).
+    Non-default tenants live at <DATA_DIR>/tenants/<slug>/property_manager.db,
+    but only once provisioned (tenant dir/file exists — provisioning creates
+    the dir, then init_db creates the file). Unprovisioned tenant keys fall
+    back to DB_PATH (legacy scaffold behavior for header-resolved tenants);
+    host routing additionally 404s unprovisioned tenants at the web edge.
+    Any resolution failure falls back to DB_PATH.
     """
     try:
         from . import tenant as _tenant
@@ -65,7 +69,10 @@ def effective_db_path() -> Any:
         key = _tenant.normalize_tenant_key(_tenant.get_current_tenant_id(), default=_tenant.DEFAULT_TENANT_ID)
         if key == _tenant.DEFAULT_TENANT_ID:
             return DB_PATH
-        return paths.tenant_db_path(key)
+        tenant_path = paths.tenant_db_path(key)
+        if tenant_path.exists() or tenant_path.parent.exists():
+            return tenant_path
+        return DB_PATH
     except Exception:
         return DB_PATH
 

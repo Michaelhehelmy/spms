@@ -85,7 +85,10 @@ def test_provision_rejects_invalid_slugs(tenant_env, bad):
 def test_traversal_slug_cannot_escape_tenants_dir(tenant_env):
     with tenant.tenant_context("../evil"):
         path = db.effective_db_path()
-    assert path.is_relative_to(tenant_env / "tenants")
+    # Sanitized slug can never traverse out of the data dir: it either routes
+    # under tenants/<slug>/ (provisioned) or falls back to the default DB file.
+    assert path.is_relative_to(tenant_env)
+    assert ".." not in path.parts
     assert path.name == "property_manager.db"
 
 
@@ -153,3 +156,13 @@ def test_exports_dirs_are_tenant_scoped(tenant_env):
         assert services._exports_dir() == tenant_env / "tenants" / "sunrise-camp" / "exports"
         assert services._invoices_dir() == tenant_env / "tenants" / "sunrise-camp" / "invoices"
         assert services._analytics_dir() == tenant_env / "tenants" / "sunrise-camp" / "exports" / "analytics"
+
+
+def test_unprovisioned_tenant_falls_back_to_default_db(tenant_env):
+    # Legacy header-scaffold behavior: a tenant that was never provisioned
+    # (no tenants/<slug>/ dir) reads the default DB instead of an empty file.
+    services.init_db()
+    with tenant.tenant_context("acmeco"):
+        assert db.effective_db_path() == tenant_env / "property_manager.db"
+        services.set_setting("business_name", "Fallback Camp")
+    assert services.get_setting("business_name", "") == "Fallback Camp"

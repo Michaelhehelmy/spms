@@ -62,30 +62,26 @@ def _current_tenant_slug() -> str:
 
 
 def _exports_dir():
+    # Pure path resolution (no mkdir): creating tenants/<slug>/ here would
+    # materialize an unprovisioned tenant DB on the next routed connect().
     slug = _current_tenant_slug()
     if not slug:
         return EXPORT_DIR
-    d = paths.tenant_export_dir(slug)
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return paths.tenant_export_dir(slug)
 
 
 def _invoices_dir():
     slug = _current_tenant_slug()
     if not slug:
         return INVOICE_DIR
-    d = paths.tenant_invoice_dir(slug)
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return paths.tenant_invoice_dir(slug)
 
 
 def _analytics_dir():
     slug = _current_tenant_slug()
     if not slug:
         return _svc_attr("ANALYTICS_EXPORT_DIR", ANALYTICS_EXPORT_DIR)
-    d = _exports_dir() / "analytics"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return _exports_dir() / "analytics"
 CURRENCY = "EGP"
 DATE_FMT = "%Y-%m-%d"
 DATETIME_FMT = "%Y-%m-%d %H:%M:%S"
