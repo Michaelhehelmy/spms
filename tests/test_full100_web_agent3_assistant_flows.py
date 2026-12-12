@@ -148,6 +148,8 @@ def test_assistant_ask_slot_fill_cancel_and_complete_and_missing(client, monkeyp
     # Covers 538-625, 675, 678-679
     from ui.web.routes import assistant as ar
 
+    services.set_setting("assistant_writes_enabled", "true")
+
     token = _set_session(client, unlocked=True, extra={
         ar.PENDING_WRITE_DRAFT_SESSION_KEY: {"action_type": "create_reservation", "args": {"guest_name": "Jane"}}
     })

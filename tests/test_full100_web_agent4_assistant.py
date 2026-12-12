@@ -290,6 +290,7 @@ def test_assistant_ask_slot_fill_draft_merge_and_still_needs(monkeypatch):
     monkeypatch.setattr(deps, "pop_flashes", lambda request: [])
     monkeypatch.setattr(deps, "csrf_token", lambda request: "tok")
     monkeypatch.setattr(ar, "_assistant_allowed", lambda request: True)
+    monkeypatch.setattr(ar, "_assistant_writes_enabled", lambda: True)
 
     resp = asyncio.run(ar.assistant_ask(req))
     assert resp.status_code == 200

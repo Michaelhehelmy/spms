@@ -1,9 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-  <meta name="theme-color" content="#121a33"/>
+  <meta name="color-scheme" content="light dark"/>
+  <script>(function(){try{var p=localStorage.getItem('spms-theme');if(['light','dark','system'].indexOf(p)<0)p='system';var r=p==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePref=p;}catch(e){document.documentElement.dataset.theme='dark';document.documentElement.dataset.themePref='system';}})();</script>
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f6fc"/>
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121a33"/>
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="{{ brand_name }}"/>
@@ -14,7 +17,7 @@
   <link rel="icon" type="image/png" href="/static/icons/favicon-32.png"/>
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png"/>
   <link rel="stylesheet" href="/static/app.css"/>
-  <script src="https://unpkg.com/htmx.org@1.9.12" integrity="sha384-ujb1lZYygJmzgSwoxRggbCHcjc0rB2XoQrxeTUQyRjrOnlCoYta87iKBWq3EsdM2" crossorigin="anonymous"></script>
+  <script src="/static/htmx.min.js" integrity="sha384-ujb1lZYygJmzgSwoxRggbCHcjc0rB2XoQrxeTUQyRjrOnlCoYta87iKBWq3EsdM2" crossorigin="anonymous"></script>
   <script src="/static/app.js" defer></script>
   <script src="/static/assistant_widget.js" defer></script>
 </head>
@@ -43,6 +46,7 @@
     <a class="nav-link" href="/support/report" title="Report an issue with sanitized diagnostics (opens GitHub issue form)"><span class="nav-dot"></span>Report issue</a>
     <div class="nav-divider"></div>
     <div class="nav-footer">
+      <button type="button" class="ghost" id="theme-toggle" title="Theme: Auto (system) — click to cycle system / light / dark"><span aria-hidden="true">🎨</span> Theme: <span id="theme-toggle-label">Auto (system)</span></button>
       {% if unlocked %}
       <form method="post" action="/lock" class="inline" title="Lock protected actions (super-password actions will require unlock again)"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="warn" type="submit" title="Lock protected actions">🔒 Lock session</button></form>
       {% else %}

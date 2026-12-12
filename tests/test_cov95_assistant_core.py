@@ -254,6 +254,7 @@ def test_runtime_branches(monkeypatch):
 
 
 def test_engine_extract_and_propose_branches(monkeypatch):
+    monkeypatch.setattr(engine, "_assistant_writes_enabled", lambda: True)
     # _extract_write_args: amount parse exception, lot_code string, guest name, item_name extraction
     text = 'add pos item coffee to reservation #1 amount bad qty 2 batch LOTX for John Doe room 3 activity 4 on 2026-01-01 to 2026-01-02 "note"'
     args = engine._extract_write_args(text, {"reservation_id": 1, "date_start": "2026-01-01", "date_end": "2026-01-02"})

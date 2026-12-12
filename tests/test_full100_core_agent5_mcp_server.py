@@ -29,7 +29,7 @@ def test_http_call_tool_invalid_json_falls_back_to_empty_body():
     # /status is a no-arg tool; invalid JSON should be treated as empty args.
     resp = client.post(
         "/tools/mcp_status/call",
-        data="{not-json",
+        content="{not-json",
         headers={"content-type": "application/json"},
     )
 

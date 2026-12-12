@@ -109,7 +109,8 @@
   {% set pol_denied = pol_effect == 'deny' %}
   {% set pol_ask = pol_effect == 'ask' %}
   {% set conf_required = true if pol_denied else (pol.get('requires_confirmation', true) if pol is mapping else true) %}
-  <div class="msg-row assistant" id="assistant-pending-action">
+  <div class="modal-backdrop assistant-action-modal-backdrop" id="assistant-pending-action" role="dialog" aria-modal="true" aria-label="Confirm assistant action">
+    <div class="msg-row assistant assistant-action-modal">
     <div class="bubble" style="border:1px solid var(--border, #ddd);">
       <div class="msg-head"><span class="role-assistant">Proposed action</span>{% if pending_action.type %}<span class="muted" style="font-weight:500">· {{ pending_action.type }}</span>{% endif %}{% if pending_action.tier %}<span class="muted" style="font-weight:500">· {{ pending_action.tier }}</span>{% endif %}</div>
       <div class="msg-body">
@@ -146,17 +147,18 @@
                 <input type="password" name="password" autocomplete="current-password" placeholder="Required for this action" style="font-size:12px;"/>
               </label>
             {% endif %}
-            <button type="submit" title="Confirm and execute this proposed action">Confirm action</button>
+            <button type="submit" title="Confirm and execute this proposed action">Allow</button>
           </form>
           {% endif %}
           <form hx-post="/assistant/action/cancel" hx-target="#assistant-messages" hx-swap="innerHTML" style="margin:0;">
             <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
             <input type="hidden" name="action_id" value="{{ pending_action.id }}"/>
-            <button type="submit" class="warn ghost" title="Cancel this proposed action">Cancel</button>
+            <button type="submit" class="warn ghost" title="Cancel this proposed action">Disallow</button>
           </form>
         </div>
-        <div class="muted" style="margin-top:6px; font-size:12px;">{{ 'Action blocked by policy.' if pol_denied else 'Nothing is executed until you explicitly confirm.' }}</div>
+        <div class="muted" style="margin-top:6px; font-size:12px;">{{ 'Action blocked by policy.' if pol_denied else 'Nothing is executed until you explicitly Allow it.' }}</div>
       </div>
+    </div>
     </div>
   </div>
 {% endif %}

@@ -279,6 +279,13 @@ SETTINGS_CATALOG = {
         "system",
         "Persist bounded, sanitized assistant session memory for continuity (no secrets/PII beyond policy).",
     ),
+    "assistant_writes_enabled": (
+        "Assistant Writes Enabled",
+        "bool",
+        "false",
+        "system",
+        "Allow the assistant in an unlocked chat session to propose write actions. Nothing executes without explicit Allow confirmation in the modal; critical-tier actions also require password proof.",
+    ),
     "assistant_session_memory_ttl_minutes": (
         "Assistant Session Memory TTL (minutes)",
         "int",

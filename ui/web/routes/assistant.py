@@ -344,6 +344,19 @@ def _assistant_allowed(request: Request) -> bool:
     return (not req) or deps.is_unlocked(request)
 
 
+def _assistant_writes_enabled() -> bool:
+    """Assistant write proposals are gated by the in-chat toggle (default off)."""
+    try:
+        return str(read_service("get_setting", "assistant_writes_enabled", "false")).strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+    except Exception:
+        return False
+
+
 def _show_assistant_debug() -> bool:
     return os.environ.get("SPMS_ASSISTANT_DEBUG", "").lower() in ("1", "true", "yes") or os.environ.get(
         "ASSISTANT_DEBUG_META", ""
@@ -358,6 +371,7 @@ def _messages_ctx(request: Request, **extra: Any) -> dict[str, Any]:
         "history": shown,
         "history_base": max(0, len(hist) - len(shown)),
         "pending_action": get_pending_action(request),
+        "assistant_writes_enabled": _assistant_writes_enabled(),
         "csrf_token": deps.csrf_token(request),
         "intents": assistant.INTENT_LABELS,
         "show_assistant_debug": _show_assistant_debug(),
@@ -389,6 +403,7 @@ def assistant_page(request: Request):
         "history": _history(request)[-20:],
         "history_base": max(0, len(_history(request)) - 20),
         "pending_action": pending,
+        "assistant_writes_enabled": _assistant_writes_enabled(),
         "assistant_locked": not _assistant_allowed(request),
         "llm": assistant.get_llm_config(),
         "intents": assistant.INTENT_LABELS,
@@ -451,11 +466,59 @@ def assistant_state(request: Request):
         "ok": True,
         "history": safe_hist,
         "pending_action": _json_safe_value(pending) if isinstance(pending, dict) else None,
+        "writes_enabled": _assistant_writes_enabled(),
         "csrf_token": deps.csrf_token(request),
         "intents": list(assistant.INTENT_LABELS) if hasattr(assistant, "INTENT_LABELS") else [],
         "show_assistant_debug": _show_assistant_debug(),
     }
     return Response(content=json.dumps(payload, default=str, separators=(",", ":")), media_type="application/json")
+
+
+@router.post("/assistant/writes-toggle")
+async def assistant_writes_toggle(request: Request):
+    """Toggle assistant write proposals for this deployment (unlocked sessions only).
+
+    Enabling only allows the assistant to *propose* writes; execution still
+    requires explicit Allow confirmation of the pending-action modal.
+    """
+    form, payload = await _get_request_data(request)
+    want_json = (
+        (request.headers.get("accept", "").find("application/json") >= 0)
+        or (request.headers.get("x-requested-with") == "assistant-widget")
+        or (str((payload or {}).get("widget") or (form.get("widget") if form is not None else "") or "") == "1")
+    )
+    if not _assistant_allowed(request):
+        if want_json:
+            return {
+                "ok": False,
+                "error": "Unlock required to change assistant writes.",
+                "writes_enabled": _assistant_writes_enabled(),
+                "ui_actions": [{"type": "navigate", "url": "/unlock?next=/assistant"}],
+            }
+        return guarded_unlock_redirect(
+            request, "/unlock?next=/assistant", "Unlock required to change assistant writes."
+        )
+    fields = _parse_body_fields(
+        form, payload, "enabled", "writes_enabled", "assistant_writes_enabled", "value", "on"
+    )
+    truthy = {"1", "true", "yes", "on"}
+    enabled = any(
+        str(fields.get(k, "")).strip().lower() in truthy
+        for k in ("enabled", "writes_enabled", "assistant_writes_enabled", "value", "on")
+    )
+    services.set_setting("assistant_writes_enabled", "true" if enabled else "false")
+    if want_json:
+        return {"ok": True, "writes_enabled": enabled}
+    return flash_redirect(
+        request,
+        "/assistant",
+        (
+            "Assistant writes enabled — proposals will ask for your Allow."
+            if enabled
+            else "Assistant writes disabled — assistant is read-only."
+        ),
+        "success",
+    )
 
 
 @router.post("/assistant/ask")
@@ -561,68 +624,84 @@ async def assistant_ask(request: Request):
                     for kv in re.finditer(r"\b([a-z_]+)\s*[:=]\s*([^\s,]+)", message or "", re.I):
                         merged_args[kv.group(1).lower()] = kv.group(2)
                     draft["args"] = merged_args
-                    proposal = create_proposal(cast(str, draft.get("action_type")), merged_args, ui_context=chat_ctx)
-                    pre = (proposal.get("prechecks") or {}) if isinstance(proposal, dict) else {}
-                    pol = (proposal.get("policy") or {}) if isinstance(proposal, dict) else {}
-                    denied = (
-                        str((proposal or {}).get("status") or "") == "denied" or str(pol.get("effect") or "") == "deny"
-                    )
-                    ok_prop = (
-                        bool(pre.get("ok")) and not denied if pre else (bool((proposal or {}).get("ok")) and not denied)
-                    )
-                    if ok_prop:
+                    if not _assistant_writes_enabled():
                         clear_pending_write_draft(request)
-                        summary = (proposal or {}).get("summary") or "Proposed action"
                         result = {
                             "ok": True,
                             "intent": draft.get("action_type"),
                             "confidence": 1.0,
-                            "tools_used": ["validate_entities"],
-                            "data": {"proposal": proposal, "prechecks": pre, "args": merged_args, "policy": pol},
-                            "answer": f"**Proposed action (requires your confirmation):** {summary}\n\nReview the details and confirm when ready.",
-                            "proposed_action": proposal,
-                            "source": "action_proposal",
-                            "needs_confirmation": True,
-                            "policy": pol,
+                            "tools_used": [],
+                            "data": {"writes_enabled": False, "args": merged_args},
+                            "answer": "Assistant writes are currently **disabled**, so I can't propose that action. Enable **Assistant writes** with the toggle at the top of the assistant panel — you'll still confirm every write yourself (Allow/Disallow) before anything runs.",
+                            "proposed_action": None,
+                            "source": "writes_disabled",
+                            "needs_confirmation": False,
                             "slots": merged_args,
                             "ui_actions": [],
                         }
                     else:
-                        try:
-                            from app_core.assistant.actions import get_action_metadata as _gam
-
-                            req = _gam(draft.get("action_type") or "").get("required_slots") or []
-                            missing = [s for s in req if s not in merged_args or merged_args.get(s) in (None, "", [])]
-                        except Exception:
-                            missing = []
-                        if missing:
-                            set_pending_write_draft(request, draft)
+                        proposal = create_proposal(cast(str, draft.get("action_type")), merged_args, ui_context=chat_ctx)
+                        pre = (proposal.get("prechecks") or {}) if isinstance(proposal, dict) else {}
+                        pol = (proposal.get("policy") or {}) if isinstance(proposal, dict) else {}
+                        denied = (
+                            str((proposal or {}).get("status") or "") == "denied" or str(pol.get("effect") or "") == "deny"
+                        )
+                        ok_prop = (
+                            bool(pre.get("ok")) and not denied if pre else (bool((proposal or {}).get("ok")) and not denied)
+                        )
+                        if ok_prop:
+                            clear_pending_write_draft(request)
+                            summary = (proposal or {}).get("summary") or "Proposed action"
                             result = {
-                                "ok": False,
+                                "ok": True,
                                 "intent": draft.get("action_type"),
                                 "confidence": 1.0,
                                 "tools_used": ["validate_entities"],
-                                "data": {
-                                    "proposal": proposal,
-                                    "prechecks": pre,
-                                    "args": merged_args,
-                                    "policy": pol,
-                                    "missing_slots": missing,
-                                    "write_draft": draft,
-                                },
-                                "answer": "I still need: **"
-                                + ", ".join(missing[:8])
-                                + "**. Reply with those details, or say `cancel`.",
-                                "proposed_action": None,
-                                "source": "action_slot_fill",
-                                "needs_clarification": True,
+                                "data": {"proposal": proposal, "prechecks": pre, "args": merged_args, "policy": pol},
+                                "answer": f"**Proposed action (requires your confirmation):** {summary}\n\nReview the details and confirm when ready.",
+                                "proposed_action": proposal,
+                                "source": "action_proposal",
+                                "needs_confirmation": True,
                                 "policy": pol,
                                 "slots": merged_args,
                                 "ui_actions": [],
                             }
                         else:
-                            clear_pending_write_draft(request)
-                            result = _call_assistant_chat(message, history_for_chat, chat_ctx)
+                            try:
+                                from app_core.assistant.actions import get_action_metadata as _gam
+
+                                req = _gam(draft.get("action_type") or "").get("required_slots") or []
+                                missing = [s for s in req if s not in merged_args or merged_args.get(s) in (None, "", [])]
+                            except Exception:
+                                missing = []
+                            if missing:
+                                set_pending_write_draft(request, draft)
+                                result = {
+                                    "ok": False,
+                                    "intent": draft.get("action_type"),
+                                    "confidence": 1.0,
+                                    "tools_used": ["validate_entities"],
+                                    "data": {
+                                        "proposal": proposal,
+                                        "prechecks": pre,
+                                        "args": merged_args,
+                                        "policy": pol,
+                                        "missing_slots": missing,
+                                        "write_draft": draft,
+                                    },
+                                    "answer": "I still need: **"
+                                    + ", ".join(missing[:8])
+                                    + "**. Reply with those details, or say `cancel`.",
+                                    "proposed_action": None,
+                                    "source": "action_slot_fill",
+                                    "needs_clarification": True,
+                                    "policy": pol,
+                                    "slots": merged_args,
+                                    "ui_actions": [],
+                                }
+                            else:
+                                clear_pending_write_draft(request)
+                                result = _call_assistant_chat(message, history_for_chat, chat_ctx)
             else:
                 result = _call_assistant_chat(message, history_for_chat, chat_ctx)
         except Exception:

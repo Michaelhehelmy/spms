@@ -8,6 +8,11 @@ from pathlib import Path
 # ui.web.deps initializes its serializer at import time; some non-web tests
 # import ui.web modules, so set this early to avoid key mismatches.
 os.environ.setdefault("PM_WEB_SECRET_KEY", "test-secret")
+# TestClient/E2E use plain http; an ambient PM_WEB_COOKIE_SECURE=1 (e.g. from a
+# production-like shell env) makes httpx/browsers drop the Secure session cookie
+# on http round-trips, breaking CSRF/flash/pending-action flows. Force it off
+# for the test process; tests exercising the secure flag set it via monkeypatch.
+os.environ["PM_WEB_COOKIE_SECURE"] = "0"
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"

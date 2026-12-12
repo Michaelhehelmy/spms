@@ -3,7 +3,7 @@
 <div class="page-header">
   <div>
     <h2>Manager Assistant</h2>
-    <p class="page-subtitle">Grounded, read-only chat over real backend data — answers stream in with a live typing effect.</p>
+    <p class="page-subtitle">Grounded chat over real backend data — writes stay off until you enable <strong>Assistant writes</strong> above; every write needs your Allow in the modal.</p>
   </div>
   <div class="status-chip">brain <code>{{ llm.bundle_name or llm.bundle_id or 'SPMS Default' }}</code> · mode <code>{{ llm.response_mode }}</code> · provider <code>{{ llm.provider }}</code>{% if llm.enabled %} · model <code>{{ llm.model }}</code>{% endif %}</div>
 </div>
@@ -19,7 +19,17 @@
 
 <div class="assistant-grid" style="display:grid; grid-template-columns: minmax(300px, 1.4fr) minmax(260px, 0.7fr); gap:14px; align-items:start;">
   <div class="panel chat-shell">
-    <div class="panel-header"><h3>Conversation</h3><span class="muted" style="font-size:12px">Live, grounded responses</span></div>
+    <div class="panel-header"><h3>Conversation</h3>
+      {% if not assistant_locked %}
+      <form method="post" action="/assistant/writes-toggle" class="writes-toggle-form" title="Allow the assistant to propose writes — you still Allow/Disallow each one in the modal">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+        <label class="writes-toggle"><input type="checkbox" id="assistant-writes-toggle" name="writes_enabled" value="1" {% if assistant_writes_enabled %}checked{% endif %} onchange="this.form.submit()"/> Assistant writes</label>
+        <span class="muted" style="font-size:12px">{{ 'on — writes ask for your Allow' if assistant_writes_enabled else 'off — read-only chat' }}</span>
+      </form>
+      {% else %}
+      <span class="muted" style="font-size:12px">Live, grounded responses</span>
+      {% endif %}
+    </div>
 
     {% if assistant_locked %}
       <div class="flash error">Assistant is locked because <code>assistant_require_unlock</code> is enabled. <a href="/unlock?next=/assistant">Unlock</a> to use it (sensitive financial/guest data).</div>

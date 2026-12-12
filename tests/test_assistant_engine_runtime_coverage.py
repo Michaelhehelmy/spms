@@ -38,6 +38,7 @@ def test_engine_helpers_and_write_arg_extraction(monkeypatch):
 
 
 def test_engine_maybe_propose_action_and_execute_single(monkeypatch, clean_db):
+    services.set_setting("assistant_writes_enabled", "true")
     # propose action: missing info branches
     r = engine._maybe_propose_action("propose_add_pos_item", "add item to reservation", {}, ui_context={})
     assert r and r["intent"] == "action_needs_info"

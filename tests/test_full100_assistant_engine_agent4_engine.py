@@ -6,6 +6,7 @@ import app_core.assistant.engine as engine
 def test_maybe_propose_action_policy_denied(monkeypatch):
     """Covers engine.py 257-268 (denied action proposal path)."""
     import app_core.assistant.actions as actions
+    monkeypatch.setattr(engine, "_assistant_writes_enabled", lambda: True)
 
     monkeypatch.setattr(
         actions,
@@ -38,6 +39,7 @@ def test_maybe_propose_action_policy_denied(monkeypatch):
 def test_maybe_propose_action_ok_includes_policy_note(monkeypatch):
     """Covers engine.py 288 (policy note in allowed proposal)."""
     import app_core.assistant.actions as actions
+    monkeypatch.setattr(engine, "_assistant_writes_enabled", lambda: True)
 
     monkeypatch.setattr(
         actions,
@@ -67,6 +69,7 @@ def test_maybe_propose_action_ok_includes_policy_note(monkeypatch):
 def test_maybe_propose_action_validation_failed_uses_proposal_errors(monkeypatch):
     """Covers engine.py 308 (errs fallback from proposal.errors)."""
     import app_core.assistant.actions as actions
+    monkeypatch.setattr(engine, "_assistant_writes_enabled", lambda: True)
 
     monkeypatch.setattr(
         actions,
@@ -97,6 +100,7 @@ def test_maybe_propose_action_validation_failed_uses_proposal_errors(monkeypatch
 def test_maybe_propose_action_missing_slots_metadata_exception(monkeypatch):
     """Covers engine.py 319-320 (metadata lookup exception)."""
     import app_core.assistant.actions as actions
+    monkeypatch.setattr(engine, "_assistant_writes_enabled", lambda: True)
 
     monkeypatch.setattr(
         actions,
@@ -130,6 +134,7 @@ def test_maybe_propose_action_missing_slots_metadata_exception(monkeypatch):
 def test_maybe_propose_action_missing_slots_with_errors(monkeypatch):
     """Covers engine.py 355 (issues found appended when missing slots and errs)."""
     import app_core.assistant.actions as actions
+    monkeypatch.setattr(engine, "_assistant_writes_enabled", lambda: True)
 
     monkeypatch.setattr(
         actions,

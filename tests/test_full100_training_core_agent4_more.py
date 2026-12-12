@@ -169,7 +169,7 @@ def test_mcp_server_http_call_tool_bad_json_and_unknown_tool(monkeypatch):
     r = client.post(
         "/mcp/tools/nope/call",
         headers={"Authorization": "Bearer tok", "Content-Type": "application/json"},
-        data="{not-json",
+        content="{not-json",
     )
     assert r.status_code == 404
     assert r.json()["detail"]["error"] == "unknown_tool"

@@ -24,7 +24,7 @@ def test_memory_load_expiry_paths(clean_db, monkeypatch):
     sid = "sess-expiry"
 
     # naive datetime (no tzinfo) that is expired -> should add tzinfo (line 104) then clear
-    naive_expired = (datetime.utcnow() - timedelta(minutes=5)).isoformat()
+    naive_expired = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=5)).isoformat()
     with db.connect() as conn:
         conn.execute(
             "INSERT OR REPLACE INTO assistant_session_memory(session_id, actor_user_id, memory_json, updated_at, expires_at) VALUES (?,?,?,?,?)",

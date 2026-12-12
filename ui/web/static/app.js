@@ -103,4 +103,34 @@
       });
     });
   }
+
+  // Theme: system default (prefers-color-scheme) with light/dark override, persisted locally.
+  (function setupThemeToggle() {
+    const btn = document.getElementById('theme-toggle');
+    const label = document.getElementById('theme-toggle-label');
+    const rootEl = document.documentElement;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    function pref() {
+      try {
+        const p = localStorage.getItem('spms-theme');
+        return ['light', 'dark', 'system'].indexOf(p) >= 0 ? p : 'system';
+      } catch (e) { return 'system'; }
+    }
+    function resolve(p) { return p === 'system' ? (mq.matches ? 'dark' : 'light') : p; }
+    function apply() {
+      const p = pref();
+      rootEl.dataset.themePref = p;
+      rootEl.dataset.theme = resolve(p);
+      if (label) label.textContent = p === 'system' ? 'Auto (system)' : (p === 'dark' ? 'Dark' : 'Light');
+      if (btn) btn.title = 'Theme: ' + (p === 'system' ? 'Auto (system)' : p) + ' — click to cycle system / light / dark';
+    }
+    if (btn) btn.addEventListener('click', function () {
+      const order = ['system', 'light', 'dark'];
+      const next = order[(order.indexOf(pref()) + 1) % order.length];
+      try { localStorage.setItem('spms-theme', next); } catch (e) {}
+      apply();
+    });
+    if (mq.addEventListener) mq.addEventListener('change', function () { if (pref() === 'system') apply(); });
+    apply();
+  })();
 })();

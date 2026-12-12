@@ -1,6 +1,6 @@
 (function(){
   const OPEN_KEY = 'pm_assistant_widget_open_v1';
-  let serverState = { history: [], pending_action: null, intents: [], show_assistant_debug: false };
+  let serverState = { history: [], pending_action: null, intents: [], show_assistant_debug: false, writes_enabled: false };
   let syncing = false;
 
   function $(sel, root){ return (root||document).querySelector(sel); }
@@ -86,18 +86,19 @@
     if(pa.preview){ details += '<details style="margin-top:6px;"><summary>Preview</summary><pre style="white-space:pre-wrap;font-size:11px;margin:4px 0 0;">'+jsonPre(pa.preview)+'</pre></details>'; }
     var expiry = pa.expires_at ? '<div class="pm-aw-meta" style="margin-top:6px;">Expires: '+esc(pa.expires_at)+'</div>' : '';
     var pw = (!denied && pa.requires_password) ? '<div style="margin-top:6px;"><input type="password" class="pm-aw-pw" placeholder="Password/Proof (if required)" style="width:100%;box-sizing:border-box;"/></div>' : '';
-    var confirmBtn = denied ? '' : '<button type="button" class="pm-aw-btn pm-aw-confirm" data-action-id="'+esc(paid)+'">Confirm</button>';
+    var confirmBtn = denied ? '' : '<button type="button" class="pm-aw-btn pm-aw-confirm" data-action-id="'+esc(paid)+'">Allow</button>';
     return ''
-      + '<div class="pm-aw-pending" data-action-id="'+esc(paid)+'" style="margin:8px 0;padding:8px;border:1px solid #d9d9d9;border-radius:8px;background:#fff;">'
+      + '<div class="pm-aw-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm assistant action">'
+      + '<div class="pm-aw-pending" data-action-id="'+esc(paid)+'" style="margin:8px 0;padding:8px;border:1px solid #d9d9d9;border-radius:8px;background:var(--surface,#fff);color:var(--text,#111);">'
       +   '<div style="font-weight:600;">Proposed action</div>'
       +   '<div style="margin-top:4px;">'+summary+(pa.type||pa.action_type?' <span class="pm-aw-meta">('+esc(pa.type||pa.action_type)+')</span>':'')+'</div>'
       +   desc + polHtml + warnings + details + expiry + pw
       +   '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">'
       +     confirmBtn
-      +     '<button type="button" class="pm-aw-btn pm-aw-cancel" data-action-id="'+esc(paid)+'">Cancel</button>'
+      +     '<button type="button" class="pm-aw-btn pm-aw-cancel" data-action-id="'+esc(paid)+'">Disallow</button>'
       +   '</div>'
-      +   '<div class="pm-aw-meta" style="margin-top:6px;">'+(denied ? 'Action blocked by policy.' : 'No mutation runs until you explicitly confirm.')+'</div>'
-      + '</div>';
+      +   '<div class="pm-aw-meta" style="margin-top:6px;">'+(denied ? 'Action blocked by policy.' : 'No mutation runs until you explicitly Allow it.')+'</div>'
+      + '</div></div>';
   }
 
   function feedbackHtml(m){
@@ -150,6 +151,8 @@
     var ctx = currentUiContext();
     var badge = $('#pm-aw-context', root);
     if(badge){ badge.textContent = (ctx.path + (ctx.tab?('?tab='+ctx.tab):'')); }
+    var wt = $('#pm-aw-writes-toggle', root);
+    if(wt){ wt.checked = !!serverState.writes_enabled; }
 
     $all('.pm-aw-confirm', root).forEach(function(btn){ btn.onclick = function(){ confirmPending(btn.getAttribute('data-action-id'), btn); }; });
     $all('.pm-aw-cancel', root).forEach(function(btn){ btn.onclick = function(){ cancelPending(btn.getAttribute('data-action-id')); }; });
@@ -169,6 +172,7 @@
           serverState.pending_action = data.pending_action || null;
           serverState.intents = data.intents || [];
           serverState.show_assistant_debug = !!data.show_assistant_debug;
+          serverState.writes_enabled = !!data.writes_enabled;
           if(data.csrf_token) serverState.csrf_token = data.csrf_token;
           try { sessionStorage.setItem('pm_assistant_widget_v1', JSON.stringify({open:isOpen(), messages: serverState.history, pendingAction: serverState.pending_action})); } catch(e){}
         }
@@ -307,7 +311,7 @@
       + '<button type="button" class="pm-aw-fab" id="pm-aw-fab" title="Open assistant">💬 Assistant</button>'
       + '<div class="pm-aw-panel" role="dialog" aria-label="Assistant">'
       + '  <div class="pm-aw-header"><div><strong>Assistant</strong><div class="pm-aw-ctx" id="pm-aw-context"></div></div>'
-      + '    <div class="pm-aw-actions"><a href="/assistant" class="pm-aw-btn" id="pm-aw-open-full" title="Open full assistant page" style="text-decoration:none;">Full</a><button type="button" class="pm-aw-btn" id="pm-aw-clear" title="Clear chat">Clear</button><button type="button" class="pm-aw-btn" id="pm-aw-close" title="Close">✕</button></div>'
+      + '    <div class="pm-aw-actions"><label class="pm-aw-writes" title="Allow assistant to propose writes (you still Allow/Disallow each one)"><input type="checkbox" id="pm-aw-writes-toggle"/> Writes</label><a href="/assistant" class="pm-aw-btn" id="pm-aw-open-full" title="Open full assistant page" style="text-decoration:none;">Full</a><button type="button" class="pm-aw-btn" id="pm-aw-clear" title="Clear chat">Clear</button><button type="button" class="pm-aw-btn" id="pm-aw-close" title="Close">✕</button></div>'
       + '  </div>'
       + '  <div class="pm-aw-messages" id="pm-aw-messages"></div>'
       + '  <div class="pm-aw-status" id="pm-aw-status"></div>'
@@ -318,6 +322,17 @@
     $('#pm-aw-fab', root).addEventListener('click', function(){ var open=!isOpen(); saveOpen(open); render(); if(open){ syncState(); var i=$('#pm-aw-input',root); if(i) i.focus(); } });
     $('#pm-aw-close', root).addEventListener('click', function(){ saveOpen(false); render(); });
     $('#pm-aw-clear', root).addEventListener('click', function(){ clearChat(); trackAction({type:'clear_chat'}); });
+    $('#pm-aw-writes-toggle', root).addEventListener('change', async function(e){
+      var on = e.target.checked;
+      try{
+        var fd = new FormData();
+        fd.append('csrf', getCsrf());
+        fd.append('widget', '1');
+        fd.append('enabled', on ? '1' : '0');
+        await fetch('/assistant/writes-toggle', {method:'POST', body: fd, headers: {'X-Requested-With':'assistant-widget','Accept':'application/json'}});
+      }catch(err){}
+      syncState();
+    });
     $('#pm-aw-form', root).addEventListener('submit', function(e){ e.preventDefault(); var i=$('#pm-aw-input',root); var v=i?i.value:''; if(i) i.value=''; sendMessage(v); });
     $('#pm-aw-input', root).addEventListener('keydown', function(e){ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); $('#pm-aw-form',root).dispatchEvent(new Event('submit', {cancelable:true,bubbles:true})); } });
 

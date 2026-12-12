@@ -112,6 +112,7 @@ def test_assistant_pending_action_html_shows_policy_and_hides_confirm_on_deny(cl
     assert "Resolved details" in html
     # confirm button should not be rendered for denied actions
     assert "Confirm action" not in html
+    assert ">Allow<" not in html
     assert "Action blocked by policy" in html
 
 
@@ -189,4 +190,6 @@ def test_assistant_pending_action_html_shows_ask_confirmation(client, monkeypatc
     assert "safety-ask-sensitive-writes" in html
     assert "Confirmation required" in html
     assert "Resolved details" in html
-    assert "Confirm action" in html
+    assert ">Allow<" in html
+    assert ">Disallow<" in html
+    assert "assistant-action-modal-backdrop" in html

@@ -76,6 +76,8 @@ def tool_list_capabilities(args=None):
             }
             mcp_status = {
                 "available": True,
+                "assistant_writes_enabled": str(services.get_setting("assistant_writes_enabled", "false")).strip().lower()
+                in {"1", "true", "yes", "on"},
                 "writes_enabled": writes_enabled,
                 "default_mode": "read_only" if not writes_enabled else "writes_enabled",
                 "read_tools_registered": read_count,
@@ -93,6 +95,7 @@ def tool_list_capabilities(args=None):
             "notes": [
                 "I use real app data and only take actions when you explicitly confirm them.",
                 "MCP write tools are disabled by default; enable SPMS_MCP_ALLOW_WRITES=true only in trusted environments.",
+                "Assistant chat writes follow the Assistant writes toggle at the top of the assistant panel (default off); every write still needs your Allow confirmation.",
             ],
         }
     except Exception:

@@ -103,7 +103,7 @@ def test_fastapi_router_http_error_paths(monkeypatch):
     client = TestClient(app)
 
     # 454-455: invalid json body falls back to {}
-    res = client.post("/mcp/tools/nope/call", data="not-json", headers={"content-type": "application/json"})
+    res = client.post("/mcp/tools/nope/call", content="not-json", headers={"content-type": "application/json"})
     # FastAPI may parse body itself; to hit our except we need request.json() to fail.
     # our endpoint catches Exception and sets body={}
     assert res.status_code == 404

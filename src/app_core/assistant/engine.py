@@ -18,6 +18,21 @@ from .tools import execute_tool
 logger = logging.getLogger(__name__)
 
 
+def _assistant_writes_enabled() -> bool:
+    """Assistant write proposals require the explicit top toggle (default off)."""
+    try:
+        from .. import services
+
+        return str(services.get_setting("assistant_writes_enabled", "false")).strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+    except Exception:
+        return False
+
+
 def _extract_write_args(text: str, slots: dict, ui_context=None):
     t = (text or "").strip()[:2000]
     tl = _norm_text(t)[:2000]
@@ -243,6 +258,22 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
 
     if not action_type:
         return None
+
+    if not _assistant_writes_enabled():
+        return {
+            "ok": True,
+            "intent": action_type,
+            "tools_used": [],
+            "data": {"action": action_type, "writes_enabled": False, "args": args},
+            "answer": (
+                "Assistant writes are currently **disabled**, so I can't propose that action. "
+                "Enable **Assistant writes** with the toggle at the top of the assistant panel — "
+                "you'll still confirm every write yourself (Allow/Disallow) before anything runs."
+            ),
+            "proposed_action": None,
+            "source": "writes_disabled",
+            "needs_confirmation": False,
+        }
 
     try:
         from .actions import create_proposal

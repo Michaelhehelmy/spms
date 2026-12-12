@@ -42,6 +42,9 @@ SERVER_ENV = {
     "PM_WEB_SECRET_KEY": "e2e-test-secret-" + "x" * 48,
     "PM_WEB_UNLOCK_RATE_LIMIT": "100",
     "PM_WEB_UNLOCK_RATE_WINDOW_SEC": "600",
+    # E2E drives the app over plain http on 127.0.0.1; a Secure session cookie
+    # would not round-trip in every browser, so keep it off for the test server.
+    "PM_WEB_COOKIE_SECURE": "0",
     "PYTHONPATH": f"{SRC}{os.pathsep}{ROOT}",
 }
 

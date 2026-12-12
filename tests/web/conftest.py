@@ -10,6 +10,10 @@ from pathlib import Path
 
 # Must be set before importing ui.web.deps so the serializer secret is deterministic.
 os.environ.setdefault("PM_WEB_SECRET_KEY", "test-secret")
+# Plain-http TestClient must round-trip the session cookie; never inherit an
+# ambient PM_WEB_COOKIE_SECURE=1 (see tests/conftest.py). Secure-flag behavior
+# is covered by tests that monkeypatch this env explicitly.
+os.environ["PM_WEB_COOKIE_SECURE"] = "0"
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
