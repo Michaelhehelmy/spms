@@ -20,6 +20,15 @@
         {% endfor %}
       </select>
     </label>
+    {% if password_unset %}
+    <label>Super password (required — protects settings, payments, and sensitive actions)
+      <input type="password" name="password" autocomplete="new-password" minlength="8" required/>
+    </label>
+    <label>Confirm super password
+      <input type="password" name="confirm_password" autocomplete="new-password" minlength="8" required/>
+    </label>
+    <p class="help">Keep it safe: recovery codes are shown once after setup from Settings. The separate Cloudflare sign-in gate does not replace this app password.</p>
+    {% endif %}
     <div class="help-box" style="margin:10px 0">Attribution: Gifted with love from Michael Helmy to <strong><span id="setup_attr_name">{{ (brand.name if brand and brand.name not in ['Sukoon Camp','My Property'] else 'your property name') }}</span></strong></div>
     <div style="margin-top:12px">
       <button type="submit" class="primary">Next → Save &amp; Continue</button>

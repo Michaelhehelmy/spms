@@ -27,6 +27,7 @@ CF_ACCESS_JWKS_URL_ENV = "SPMS_CF_ACCESS_JWKS_URL"
 CF_ACCESS_AUTHENTICATED_USER_EMAIL_HEADER = "Cf-Access-Authenticated-User-Email"
 CF_ACCESS_JWT_ASSERTION_HEADER = "Cf-Access-Jwt-Assertion"
 CF_ACCESS_TENANT_GROUP_PREFIX_ENV = "SPMS_CF_ACCESS_TENANT_GROUP_PREFIX"
+CF_ACCESS_EXEMPT_HOSTS_ENV = "SPMS_CF_ACCESS_EXEMPT_HOSTS"
 _DEFAULT_TENANT_GROUP_PREFIX = "tenant-"
 
 _DEFAULT_TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
@@ -350,20 +351,36 @@ def verify_cloudflare_access_request(headers: Any) -> tuple[bool, str, dict[str,
         jwt_assertion = ""
 
     wants_jwt_verify = cloudflare_access_jwt_verify_enabled()
-    aud = str(os.environ.get(CF_ACCESS_AUD_ENV, "") or "").strip()
+    # One Access application per tenant hostname means one AUD per tenant;
+    # the env may list several comma-separated audiences (single process
+    # serving many tenant hostnames validates any of them).
+    auds = [a.strip() for a in str(os.environ.get(CF_ACCESS_AUD_ENV, "") or "").split(",") if a.strip()]
     jwks_url = _cloudflare_access_jwks_url()
-    if wants_jwt_verify and jwt_assertion and aud and jwks_url:
+    if wants_jwt_verify and jwt_assertion and auds and jwks_url:
         try:
-            import jwt  # PyJWT optional dependency
+            import jwt  # PyJWT (runtime dep, hash-pinned)
+
             jwks_client = jwt.PyJWKClient(jwks_url)
             signing_key = jwks_client.get_signing_key_from_jwt(jwt_assertion)
-            claims = jwt.decode(
-                jwt_assertion,
-                signing_key.key,
-                algorithms=["RS256"],
-                audience=aud,
-                options={"require": ["exp", "iat"]},
-            )
+            if len(auds) == 1:
+                claims = jwt.decode(
+                    jwt_assertion,
+                    signing_key.key,
+                    algorithms=["RS256"],
+                    audience=auds[0],
+                    options={"require": ["exp", "iat"]},
+                )
+            else:
+                claims = jwt.decode(
+                    jwt_assertion,
+                    signing_key.key,
+                    algorithms=["RS256"],
+                    options={"require": ["exp", "iat"], "verify_aud": False},
+                )
+                claim_aud = claims.get("aud") if isinstance(claims, dict) else None
+                claim_auds = [str(a) for a in claim_aud] if isinstance(claim_aud, (list, tuple)) else [str(claim_aud or "")]
+                if not any(a in auds for a in claim_auds):
+                    return False, "jwt_aud_mismatch", {"error": "jwt_aud_mismatch"}
             claim_email = str(claims.get("email") or email or "").strip() or None
             raw_groups = claims.get("groups") if isinstance(claims, dict) else None
             groups = (
@@ -386,6 +403,22 @@ def verify_cloudflare_access_request(headers: Any) -> tuple[bool, str, dict[str,
         return True, "header_present", {"email": email, "mode": "header_presence"}
 
     return False, "missing_access_identity", {"error": "missing_access_identity"}
+
+
+def cloudflare_access_exempt_hosts() -> set[str]:
+    """Hostnames exempt from the Access guard/tenant derivation (comma list).
+
+    Single-process deployments use this for operator hosts (e.g. the primary
+    camp domain + registration host) that rely on the in-app unlock password
+    instead of Cloudflare Access, while tenant hostnames stay gated.
+    """
+    raw = str(os.environ.get(CF_ACCESS_EXEMPT_HOSTS_ENV, "") or "")
+    return {h.strip().lower().split(":", 1)[0].rstrip(".") for h in raw.split(",") if h.strip()}
+
+
+def cloudflare_access_host_exempt(host: Any) -> bool:
+    h = str(host or "").strip().lower().split(":", 1)[0].rstrip(".")
+    return bool(h) and h in cloudflare_access_exempt_hosts()
 
 
 def cloudflare_access_tenant_group_prefix() -> str:
@@ -437,5 +470,8 @@ def cloudflare_diagnostics() -> dict[str, Any]:
         "cloudflare_access_jwt_verify_enabled": cloudflare_access_jwt_verify_enabled(),
         "cloudflare_access_jwks_configured": bool(_cloudflare_access_jwks_url()),
         "cloudflare_access_aud_configured": bool(str(os.environ.get(CF_ACCESS_AUD_ENV, "") or "").strip()),
+        "cloudflare_access_aud_count": len(
+            [a for a in str(os.environ.get(CF_ACCESS_AUD_ENV, "") or "").split(",") if a.strip()]
+        ),
         "cloudflare_access_tenant_group_prefix": cloudflare_access_tenant_group_prefix(),
     }

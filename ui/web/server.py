@@ -190,6 +190,11 @@ def _cloudflare_access_guard(request: Request):
     if _cloudflare_access_exempt(path):
         return None
     try:
+        if cloudflare.cloudflare_access_host_exempt(request.headers.get("host")):
+            return None
+    except Exception:
+        pass
+    try:
         _verdict = getattr(request.state, "cloudflare_access_verdict", None)
         if _verdict is not None:
             ok, reason, details = _verdict
@@ -276,9 +281,14 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     resolved_tenant = tenant.resolve_tenant_from_headers(request.headers)
             except Exception:
                 resolved_tenant = "local-default"
-            # Cloudflare Access identity (when enabled) outranks host/header routing.
+            # Cloudflare Access identity (when enabled) outranks host/header routing,
+            # but must agree with a tenant-specific host/alias when both are present.
+            # Operator hosts listed in SPMS_CF_ACCESS_EXEMPT_HOSTS skip Access entirely.
+            _access_tenant = None
             try:
-                if cloudflare.cloudflare_access_enabled():
+                if cloudflare.cloudflare_access_enabled() and not cloudflare.cloudflare_access_host_exempt(
+                    request.headers.get("host")
+                ):
                     _verdict = cloudflare.verify_cloudflare_access_request(request.headers)
                     request.state.cloudflare_access_verdict = _verdict
                     if _verdict[0]:
@@ -287,10 +297,36 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                             resolved_tenant = _access_tenant
             except Exception:
                 pass
+            _tenant_mismatch = bool(
+                _access_tenant
+                and resolved_tenant == _access_tenant
+                and tenant.tenant_host_routing_enabled()
+                and _access_tenant != tenant.DEFAULT_TENANT_ID
+            )
+            if _tenant_mismatch:
+                try:
+                    _host_tenant = tenant.resolve_tenant_alias(request.headers.get("host")) or tenant.resolve_tenant_from_host(
+                        request.headers.get("host")
+                    )
+                except Exception:
+                    _host_tenant = None
+                _tenant_mismatch = bool(
+                    _host_tenant
+                    and _host_tenant != tenant.DEFAULT_TENANT_ID
+                    and _host_tenant != _access_tenant
+                )
+            request.state.cloudflare_access_tenant_mismatch = _tenant_mismatch
             _tenant_token = tenant.set_current_tenant_id(resolved_tenant)
             request.state.tenant_id = tenant.get_current_tenant_id()
         except Exception:
             _tenant_token = None
+        if getattr(request.state, "cloudflare_access_tenant_mismatch", False):
+            if _tenant_token is not None:
+                try:
+                    tenant.reset_current_tenant_id(_tenant_token)
+                except Exception:
+                    pass
+            return JSONResponse({"detail": "Access tenant does not match tenant host"}, status_code=403)
         # Host-routed tenants must be provisioned; never serve (or auto-create) an unknown tenant DB.
         # Effective tenant covers slug, alias, and Access-derived resolution.
         try:

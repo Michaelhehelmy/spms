@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sqlite3
+from datetime import datetime, timezone
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from pathlib import Path
@@ -25,6 +26,9 @@ TENANT_ID_ENV = "SPMS_TENANT_ID"
 TENANT_BASE_DOMAIN_ENV = "SPMS_TENANT_BASE_DOMAIN"
 TENANT_HOST_ROUTING_ENV = "SPMS_TENANT_HOST_ROUTING"
 TENANT_HOST_ALIASES_ENV = "SPMS_TENANT_HOST_ALIASES"
+TENANT_REGISTRATION_ENABLED_ENV = "SPMS_TENANT_REGISTRATION_ENABLED"
+TENANT_REGISTRATION_AUTO_APPROVE_ENV = "SPMS_TENANT_REGISTRATION_AUTO_APPROVE"
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 DEFAULT_TENANT_BASE_DOMAIN = "spmsos.com"
 RESERVED_TENANT_SLUGS = frozenset(
     {
@@ -499,3 +503,90 @@ def provision_tenant_data(
     meta["tenant_db"] = f"tenants/{slug}/property_manager.db"
     with tenant_context(DEFAULT_TENANT_ID):
         return provision_tenant(slug, name=name, plan_name=plan_name, metadata=meta)
+
+
+# ── Public registration (cloud signup) ───────────────────────────────────
+
+
+def tenant_registration_enabled() -> bool:
+    """Public tenant registration is opt-in (env-gated, default off)."""
+    return _truthy_env(TENANT_REGISTRATION_ENABLED_ENV)
+
+
+def tenant_registration_auto_approve() -> bool:
+    """When true, registrations provision immediately instead of pending review."""
+    return _truthy_env(TENANT_REGISTRATION_AUTO_APPROVE_ENV)
+
+
+def _validate_registration_slug(raw: str) -> str:
+    slug = safe_tenant_slug(raw)
+    if not slug or slug != raw or not _SLUG_RE.fullmatch(slug):
+        raise ValueError("Subdomain must be lowercase letters, numbers, and hyphens (e.g. sunrise-camp).")
+    if slug in RESERVED_TENANT_SLUGS or slug == DEFAULT_TENANT_ID:
+        raise ValueError("That subdomain is reserved. Please choose another.")
+    return slug
+
+
+def request_tenant_registration(slug_raw: Any, *, camp_name: Any, owner_email: Any) -> dict[str, Any]:
+    """Register a tenant request in the control DB (pending unless auto-approve).
+
+    Raises ValueError with a user-facing message on validation failures.
+    Registry reads/writes always happen under the default (control) context.
+    """
+    slug = _validate_registration_slug(str(slug_raw or "").strip())
+    name = str(camp_name or "").strip()
+    if not name:
+        raise ValueError("Camp/property name is required.")
+    email = str(owner_email or "").strip().lower()
+    if not _EMAIL_RE.fullmatch(email):
+        raise ValueError("A valid owner email is required.")
+
+    with tenant_context(DEFAULT_TENANT_ID):
+        existing = get_tenant(slug)
+        if existing is not None and str(existing.get("status") or "").strip().lower() != "rejected":
+            raise ValueError("That subdomain is already registered. Please choose another.")
+        from app_core import paths as _paths
+
+        if _paths.tenant_db_path(slug).exists():
+            raise ValueError("That subdomain is already registered. Please choose another.")
+        metadata: dict[str, Any] = {
+            "owner_email": email,
+            "camp_name": name,
+            "source": "web-register",
+            "requested_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if tenant_registration_auto_approve():
+            row = provision_tenant_data(slug, name=name, plan_name="local_free", metadata=metadata)
+            merged = {**metadata, **dict(row.get("metadata") or {})}
+            return provision_tenant(slug, status="active", metadata=merged)
+        return provision_tenant(
+            slug, name=name, plan_name="local_free", status="pending", metadata=metadata, allow_update=True
+        )
+
+
+def approve_tenant_registration(slug_raw: Any) -> dict[str, Any]:
+    """Approve a pending registration: provision its data file and activate it."""
+    slug = _validate_registration_slug(str(slug_raw or "").strip())
+    with tenant_context(DEFAULT_TENANT_ID):
+        row = get_tenant(slug)
+        if row is None:
+            raise LookupError(f"Unknown tenant registration: {slug}")
+        if str(row.get("status") or "").strip().lower() == "rejected":
+            raise ValueError("Registration was rejected; submit a new request.")
+        meta = dict(row.get("metadata") or {})
+        name = str(row.get("name") or slug)
+        plan = str(row.get("plan_name") or "local_free")
+    provision_tenant_data(slug, name=name, plan_name=plan, metadata=meta)
+    meta.update({"approved_at": datetime.now(timezone.utc).isoformat(), "tenant_db": f"tenants/{slug}/property_manager.db"})
+    with tenant_context(DEFAULT_TENANT_ID):
+        updated = provision_tenant(slug, status="active", metadata=meta)
+    return updated or row
+
+
+def reject_tenant_registration(slug_raw: Any) -> dict[str, Any]:
+    """Reject a registration (status=rejected; slug can be re-requested later)."""
+    slug = _validate_registration_slug(str(slug_raw or "").strip())
+    with tenant_context(DEFAULT_TENANT_ID):
+        if get_tenant(slug) is None:
+            raise LookupError(f"Unknown tenant registration: {slug}")
+        return provision_tenant(slug, status="rejected")

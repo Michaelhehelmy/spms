@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from app_core import cloudflare, demo, entitlements, mode, storage, tenant
+from ui.web.rendering import render
+
+_REGISTER_RATE_LIMIT_ENV = "SPMS_TENANT_REGISTER_RATE_LIMIT_PER_HOUR"
 
 router = APIRouter(tags=["saas"])
 
@@ -126,6 +131,98 @@ async def saas_tenants_provision(request: Request):
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, "tenant": row}
+
+
+def _register_rate_limit() -> int:
+    try:
+        return max(1, min(int(os.environ.get(_REGISTER_RATE_LIMIT_ENV, "5") or "5"), 100))
+    except Exception:
+        return 5
+
+
+def _registration_available() -> bool:
+    return tenant.tenant_registration_enabled() and tenant.get_current_tenant_id() == tenant.DEFAULT_TENANT_ID
+
+
+@router.get("/register")
+def register_page(request: Request):
+    """Public cloud signup form (default/control host only, env-gated)."""
+    if not _registration_available():
+        raise HTTPException(status_code=404, detail="Registration is not available")
+    return render(
+        request,
+        "register.html",
+        {"title": "Register your camp — SPMS OS Cloud", "tenant_base_domain": tenant.tenant_base_domain()},
+    )
+
+
+@router.post("/register")
+async def register_submit(request: Request):
+    """Process a public tenant registration request.
+
+    Creates a *pending* control-DB registration (or provisions immediately
+    when SPMS_TENANT_REGISTRATION_AUTO_APPROVE=1). Honeypot + Turnstile (when
+    configured) + per-IP rate limiting guard the public endpoint.
+    """
+    if not _registration_available():
+        raise HTTPException(status_code=404, detail="Registration is not available")
+    from ui.web import deps
+
+    want_json = (request.headers.get("accept", "").find("application/json") >= 0) or (
+        request.headers.get("x-requested-with") == "assistant-widget"
+    )
+    form = await deps.get_form(request)
+
+    def _fail(message: str, status_code: int = 400):
+        deps.record_auth_failure(request, scope="register", window_sec=3600)
+        if want_json:
+            return JSONResponse({"ok": False, "detail": message}, status_code=status_code)
+        deps.add_flash(request, message, "error")
+        r = deps.redirect("/register")
+        deps.save_session(r, deps.get_session(request))
+        return r
+
+    try:
+        deps.enforce_auth_rate_limit(
+            request, scope="register", limit=_register_rate_limit(), window_sec=3600
+        )
+    except HTTPException as e:
+        return _fail(str(e.detail), status_code=getattr(e, "status_code", 429) or 429)
+
+    # Honeypot: bots fill every field; humans never see this one.
+    if str(form.get("website") or "").strip():
+        return _fail("Invalid submission.")
+
+    try:
+        deps.enforce_turnstile(request, form, action="register")
+    except HTTPException as e:
+        return _fail(str(getattr(e, "detail", "") or "Bot verification failed. Please try again."))
+
+    slug = str(form.get("tenant_slug") or form.get("slug") or "").strip()
+    camp_name = str(form.get("camp_name") or form.get("display_name") or "").strip()
+    owner_email = str(form.get("owner_email") or form.get("email") or "").strip()
+    try:
+        row = tenant.request_tenant_registration(slug, camp_name=camp_name, owner_email=owner_email)
+    except ValueError as e:
+        return _fail(str(e))
+
+    hostname = f"{row['tenant_key']}.{tenant.tenant_base_domain()}"
+    if str(row.get("status") or "").lower() == "active":
+        message = (
+            f"Your camp is ready: https://{hostname} — open it to complete first-run setup "
+            "(set your super password). Sign-in is protected by Cloudflare Access."
+        )
+    else:
+        message = (
+            "Registration received — it's awaiting approval. "
+            f"Once approved, your app will be at https://{hostname}."
+        )
+    if want_json:
+        return {"ok": True, "status": row.get("status"), "tenant": row, "hostname": hostname}
+    deps.add_flash(request, message, "success")
+    r = deps.redirect("/register")
+    deps.save_session(r, deps.get_session(request))
+    return r
 
 
 @router.post("/api/demo/reset")

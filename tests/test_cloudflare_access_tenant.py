@@ -72,3 +72,23 @@ def test_jwt_verify_surfaces_groups_and_tenant(monkeypatch):
     assert reason == "jwt_verified"
     assert details["groups"] == ["tenant-sunrise-camp"]
     assert cloudflare.cloudflare_access_tenant_id(details) == "sunrise-camp"
+
+
+def test_jwt_verify_multiple_audiences(monkeypatch):
+    monkeypatch.setenv(cloudflare.CF_ACCESS_ENABLED_ENV, "1")
+    monkeypatch.setenv(cloudflare.CF_ACCESS_JWT_VERIFY_ENV, "1")
+    monkeypatch.setenv(cloudflare.CF_ACCESS_AUD_ENV, "aud-a,aud-b")
+    monkeypatch.setenv(cloudflare.CF_ACCESS_TEAM_DOMAIN_ENV, "team.example.com")
+    headers = {
+        cloudflare.CF_ACCESS_JWT_ASSERTION_HEADER: "fake.jwt.token",
+        cloudflare.CF_ACCESS_AUTHENTICATED_USER_EMAIL_HEADER: "owner@sunrise.example",
+    }
+    claims_ok = {"email": "owner@sunrise.example", "groups": ["tenant-sunrise-camp"], "aud": "aud-b"}
+    monkeypatch.setitem(sys.modules, "jwt", _fake_jwt_module(claims_ok))
+    ok, reason, details = cloudflare.verify_cloudflare_access_request(headers)
+    assert ok is True and reason == "jwt_verified"
+
+    claims_bad = {"email": "owner@sunrise.example", "groups": [], "aud": "aud-x"}
+    monkeypatch.setitem(sys.modules, "jwt", _fake_jwt_module(claims_bad))
+    ok, reason, details = cloudflare.verify_cloudflare_access_request(headers)
+    assert ok is False and reason == "jwt_aud_mismatch"

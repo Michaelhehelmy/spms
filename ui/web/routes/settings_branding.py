@@ -282,7 +282,11 @@ def setup_wizard(request: Request):
         "configured": services.is_branding_configured(),
         "gift": services.get_gift_attribution(),
     }
-    return render(request, "setup_wizard.html", {"title": "Setup Wizard", "brand": brand, "allow_skip": False})
+    return render(
+        request,
+        "setup_wizard.html",
+        {"title": "Setup Wizard", "brand": brand, "allow_skip": False, "password_unset": not services.has_super_password()},
+    )
 
 
 @router.post("/setup")
@@ -292,12 +296,24 @@ async def setup_wizard_post(request: Request):
         name = form_str(form, "display_name", strip=True)
         if not name:
             raise ValueError("Display name is required.")
+        # First-run owners must set the super password here (otherwise the
+        # fresh install can never unlock). Validate before any mutation.
+        new_password = ""
+        if not services.has_super_password():
+            new_password = str(form.get("password") or "")
+            confirm_password = str(form.get("confirm_password") or "")
+            if len(new_password) < 8:
+                raise ValueError("Super password must be at least 8 characters.")
+            if new_password != confirm_password:
+                raise ValueError("Passwords do not match.")
         services.apply_branding_settings(
             name,
             form_str(form, "tagline"),
             form_str(form, "animation", "reveal"),
             sync_property_name=True,
         )
+        if new_password:
+            services.set_super_password(new_password)
         deps.add_flash(request, "Setup saved. Welcome!", "success")
         r = deps.redirect("/")
     except Exception as e:

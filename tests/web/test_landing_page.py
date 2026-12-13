@@ -19,12 +19,14 @@ def test_landing_supports_system_light_theme():
     assert "prefers-color-scheme: light" in html
 
 
-def test_landing_presents_sinaicamps_cloud_subscription():
+def test_landing_presents_spms_os_cloud_subscription():
     html = _landing_html()
-    assert "SinaiCamps Cloud" in html
+    assert "SPMS OS Cloud" in html
+    assert "SinaiCamps" not in html
     assert "subscription" in html
     assert "sunrise-camp.spmsos.com" in html
     assert "spmsos.com" in html
+    assert "https://app.spmsos.com/register" in html
 
 
 def test_landing_keeps_self_install_download_content():
