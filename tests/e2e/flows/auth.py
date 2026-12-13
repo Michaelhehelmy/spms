@@ -15,6 +15,9 @@ def setup_wizard(page, base: str, *, name="Acadia Camp", tagline="Desert comfort
     type_into(page, 'input[name="display_name"]', name, delay=70)
     type_into(page, 'input[name="tagline"]', tagline, delay=55)
     select_overlay(page, 'select[name="animation"]', animation)
+    if page.locator('input[name="password"]').count() > 0:
+        type_into(page, 'input[name="password"]', TEST_PASSWORD, delay=40)
+        type_into(page, 'input[name="confirm_password"]', TEST_PASSWORD, delay=40)
     maybe_caption(page, "Action: save setup", duration=1.0)
     if getattr(page, "_demo_mode", False):
         page.evaluate("() => { const el = document.getElementById('demo-caption'); if (el) el.remove(); }")
