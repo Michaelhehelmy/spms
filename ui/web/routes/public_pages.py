@@ -81,10 +81,15 @@ def public_site(request: Request):
     return _cache(render(request, "public/site.html", ctx), 60)
 
 
+def _base_url(request: Request) -> str:
+    host = str(request.headers.get("host") or request.url.netloc or "").strip()
+    return f"{request.url.scheme}://{host}".rstrip("/")
+
+
 @router.get("/robots.txt")
 def robots_txt(request: Request):
     _require_public()
-    base = str(request.url.base_url).rstrip("/")
+    base = _base_url(request)
     body = (
         "User-agent: *\n"
         "Allow: /public/\n"
@@ -98,7 +103,7 @@ def robots_txt(request: Request):
 @router.get("/sitemap.xml")
 def sitemap_xml(request: Request):
     _require_public()
-    base = str(request.url.base_url).rstrip("/")
+    base = _base_url(request)
     urls = [f"{base}/public"]
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'

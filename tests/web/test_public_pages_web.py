@@ -44,6 +44,17 @@ def test_public_page_and_catalog(client):
     assert body["property"]["phone"] == "+20 100 200 3000"
 
 
+def test_robots_and_sitemap(client):
+    _enable_public_with_room()
+    robots = client.get("/robots.txt")
+    assert robots.status_code == 200
+    assert "/sitemap.xml" in robots.text
+    assert "Allow: /public/" in robots.text
+    sitemap = client.get("/sitemap.xml")
+    assert sitemap.status_code == 200
+    assert "<loc>http://testserver/public</loc>" in sitemap.text
+
+
 def test_public_availability_api(client):
     _enable_public_with_room()
     r = client.get(
