@@ -613,12 +613,13 @@ async def activity_create(request: Request):
             form_float(form, "unit_price", 0.0),
             1,
         )
-        services.update_activity_public_fields(
-            int(aid),
-            pw,
-            image_path=form_str(form, "image_path", ""),
-            is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
-        )
+        if aid is not None:
+            services.update_activity_public_fields(
+                int(aid),
+                pw,
+                image_path=form_str(form, "image_path", ""),
+                is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
+            )
         deps.add_flash(request, "Activity/trip registered", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")

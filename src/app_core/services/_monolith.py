@@ -2094,6 +2094,8 @@ def decide_booking_request(reference, approve, password):
             0.0,
             booking_notes=f"Public booking {reference}",
         )
+        if rid is None:
+            raise ValueError("Could not create reservation for booking request.")
         reservation_ids.append(int(rid))
     with db.transaction() as conn:
         conn.execute(

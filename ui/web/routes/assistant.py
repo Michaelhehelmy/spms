@@ -943,7 +943,7 @@ async def assistant_feedback(request: Request):
     hist = _history(request)
     msg = None
     try:
-        i = int(idx)
+        i = int(idx) if idx is not None else -1
         # Support absolute index (preferred) and relative-to-last-20 window (legacy template)
         if 0 <= i < len(hist):
             msg = hist[i]
