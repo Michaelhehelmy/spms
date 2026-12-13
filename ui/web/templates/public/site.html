@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="color-scheme" content="light dark"/>
+  <meta name="description" content="{{ property.tagline or property.name }}"/>
+  <title>{{ property.name }} — Rooms, Menu &amp; Booking</title>
+  <link rel="stylesheet" href="/static/app.css"/>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"LodgingBusiness","name":{{ property.name|tojson }},"telephone":{{ property.phone|tojson }},"email":{{ property.email|tojson }},"address":{{ property.address|tojson }}}
+  </script>
+  <style>
+    .public-wrap{max-width:1120px;margin:0 auto;padding:24px 16px 64px}
+    .public-hero{padding:32px 0 8px}
+    .public-hero h1{font-size:2.2rem;margin:0 0 8px}
+    .public-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+    .public-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+    .public-card img{width:100%;height:180px;object-fit:cover;display:block}
+    .public-card .pad{padding:14px 16px}
+    .public-price{color:var(--ok);font-weight:700}
+    .public-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+    .estimate{border:1px dashed var(--line-strong);border-radius:8px;padding:12px 16px;margin-top:12px;white-space:pre-line}
+  </style>
+</head>
+<body>
+<div class="public-wrap">
+  <header class="public-hero">
+    <h1>{{ property.name }}</h1>
+    {% if property.tagline %}<p class="muted">{{ property.tagline }}</p>{% endif %}
+    <p class="muted">
+      {% if property.address %}{{ property.address }}<br/>{% endif %}
+      {% if property.phone %}📞 <a href="tel:{{ property.phone }}">{{ property.phone }}</a>{% endif %}
+      {% if property.email %} · ✉️ <a href="mailto:{{ property.email }}">{{ property.email }}</a>{% endif %}
+      {% if property.whatsapp %} · <a href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener">WhatsApp</a>{% endif %}
+    </p>
+    <p class="muted">Check-in {{ property.checkin_time }} · Check-out {{ property.checkout_time }}</p>
+  </header>
+
+  <section id="rooms">
+    <h2>Rooms</h2>
+    <div class="public-grid">
+      {% for rt in room_types %}
+      <article class="public-card">
+        {% if rt.image_path %}<img src="/media/{{ rt.image_path }}" alt="{{ rt.room_type }}" loading="lazy"/>{% endif %}
+        <div class="pad">
+          <h3>{{ rt.room_type }}</h3>
+          {% if rt.description %}<p>{{ rt.description }}</p>{% endif %}
+          <p class="muted">Sleeps {{ rt.capacity_per_room }} · {{ rt.units }} unit(s){% if rt.amenities %} · {{ rt.amenities }}{% endif %}</p>
+          <p><span class="public-price">from {{ "%.2f"|format(rt.from_price or 0) }} {{ property.currency }}</span> / night</p>
+        </div>
+      </article>
+      {% else %}
+      <p class="muted">No rooms are listed online yet — please contact us.</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section id="book">
+    <h2>Check availability &amp; request booking</h2>
+    <form method="post" action="/public/book">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <div class="public-form">
+        <label>Check-in<input type="date" name="check_in" id="bk-ci" required/></label>
+        <label>Check-out<input type="date" name="check_out" id="bk-co" required/></label>
+        <label>Guests<input type="number" name="guests" id="bk-guests" min="1" value="2" required/></label>
+        <label>Rooms<input type="number" name="rooms" id="bk-rooms" min="1" value="1" required/></label>
+      </div>
+      <div><button type="button" id="bk-check">Check availability</button></div>
+      <div class="estimate" id="bk-estimate" hidden></div>
+      <div class="public-form" style="margin-top:12px">
+        <label>Your name<input name="guest_name" required/></label>
+        <label>Phone<input name="guest_phone" required/></label>
+        <label>Email<input type="email" name="guest_email"/></label>
+        <label>Notes (optional)<input name="notes"/></label>
+      </div>
+      <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"/>
+      {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" style="margin:10px 0"></div>{% endif %}
+      <p class="muted">No payment is taken online. Send a request — the camp confirms manually and replies with your reference number.</p>
+      <button type="submit">Send booking request</button>
+    </form>
+  </section>
+
+  {% if menu_meals or menu_items %}
+  <section id="menu">
+    <h2>Menu</h2>
+    <div class="public-grid">
+      {% for m in menu_meals %}
+      <article class="public-card">
+        {% if m.image_path %}<img src="/media/{{ m.image_path }}" alt="{{ m.name }}" loading="lazy"/>{% endif %}
+        <div class="pad"><h3>{{ m.name }}</h3>{% if m.description %}<p>{{ m.description }}</p>{% endif %}<p class="public-price">{{ "%.2f"|format(m.selling_price or 0) }} {{ property.currency }}</p></div>
+      </article>
+      {% endfor %}
+      {% for i in menu_items %}
+      <article class="public-card">
+        {% if i.image_path %}<img src="/media/{{ i.image_path }}" alt="{{ i.name }}" loading="lazy"/>{% endif %}
+        <div class="pad"><h3>{{ i.name }}</h3>{% if i.description %}<p>{{ i.description }}</p>{% endif %}<p class="public-price">{{ "%.2f"|format(i.selling_price or 0) }} {{ property.currency }}</p>{% if not i.available %}<p class="muted">Currently unavailable</p>{% endif %}</div>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if activities %}
+  <section id="activities">
+    <h2>Activities &amp; trips</h2>
+    <div class="public-grid">
+      {% for a in activities %}
+      <article class="public-card">
+        {% if a.image_path %}<img src="/media/{{ a.image_path }}" alt="{{ a.name }}" loading="lazy"/>{% endif %}
+        <div class="pad"><h3>{{ a.name }}</h3>{% if a.description %}<p>{{ a.description }}</p>{% endif %}<p class="public-price">{{ "%.2f"|format(a.unit_price or 0) }} {{ property.currency }}</p></div>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <footer style="margin-top:40px">
+    <p class="muted">{{ property.footer }}</p>
+  </footer>
+</div>
+{% if turnstile_enabled and turnstile_site_key %}
+<script src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>
+{% endif %}
+<script>
+(function(){
+  var check = document.getElementById('bk-check');
+  var out = document.getElementById('bk-estimate');
+  if(!check || !out) return;
+  check.addEventListener('click', async function(){
+    var ci = document.getElementById('bk-ci').value, co = document.getElementById('bk-co').value;
+    var g = document.getElementById('bk-guests').value, r = document.getElementById('bk-rooms').value;
+    out.hidden = false; out.textContent = 'Checking…';
+    try{
+      var resp = await fetch('/api/public/availability?check_in=' + encodeURIComponent(ci) + '&check_out=' + encodeURIComponent(co) + '&guests=' + encodeURIComponent(g) + '&rooms=' + encodeURIComponent(r));
+      var data = await resp.json();
+      if(!resp.ok || !data.ok){ out.textContent = data.detail || 'Could not check availability.'; return; }
+      if(!data.available){ out.textContent = data.reason || 'Not available for these dates.'; return; }
+      var e = data.estimate;
+      out.textContent = 'Available ✓\n'
+        + data.rooms.length + ' room(s), ' + data.nights + ' night(s)\n'
+        + 'Rooms: ' + e.nightly_subtotal.toFixed(2) + ' ' + e.currency + '\n'
+        + 'Service: ' + e.service_amount.toFixed(2) + '\n'
+        + 'VAT: ' + e.vat_amount.toFixed(2) + '\n'
+        + (e.city_tax_amount ? 'City tax: ' + e.city_tax_amount.toFixed(2) + '\n' : '')
+        + 'Estimated total: ' + e.total_amount.toFixed(2) + ' ' + e.currency + '\n'
+        + 'No payment taken online — the camp confirms manually.';
+    }catch(err){ out.textContent = 'Network error while checking. Please try again or contact us.'; }
+  });
+})();
+</script>
+</body>
+</html>

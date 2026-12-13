@@ -1709,6 +1709,402 @@ def update_room_type(room_id, new_type, password):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# PUBLIC PAGE DATA + BOOKING REQUESTS (additive; tenant DB scoped)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def update_room_public_fields(
+    room_id, password, *, description=None, capacity_guests=None, amenities=None, size_sqm=None, image_path=None, sort_order=None, is_public=None
+):
+    _require_super_password(password)
+    sets, params = [], []
+    if description is not None:
+        sets.append("description=?")
+        params.append(str(description).strip()[:2000])
+    if capacity_guests is not None:
+        cap = int(capacity_guests)
+        if cap < 1:
+            raise ValueError("Capacity must be at least 1 guest.")
+        sets.append("capacity_guests=?")
+        params.append(cap)
+    if amenities is not None:
+        sets.append("amenities=?")
+        params.append(str(amenities).strip()[:500])
+    if size_sqm is not None:
+        size = float(size_sqm)
+        if size < 0:
+            raise ValueError("Size cannot be negative.")
+        sets.append("size_sqm=?")
+        params.append(size)
+    if image_path is not None:
+        sets.append("image_path=?")
+        params.append(str(image_path).strip()[:300])
+    if sort_order is not None:
+        sets.append("sort_order=?")
+        params.append(int(sort_order))
+    if is_public is not None:
+        sets.append("is_public=?")
+        params.append(1 if is_public else 0)
+    if not sets:
+        return
+    params.append(int(room_id))
+    with db.transaction() as conn:
+        conn.execute("UPDATE rooms SET " + ", ".join(sets) + " WHERE id=?", tuple(params))
+    _audit("room_public_update", "room", room_id, ",".join(s.split("=")[0] for s in sets))
+
+
+def _public_field_updater(table, id_column, allowed):
+    def _update(entity_id, password, **fields):
+        _require_super_password(password)
+        sets, params = [], []
+        for key in allowed:
+            if key in fields and fields[key] is not None:
+                sets.append(f"{key}=?")
+                params.append(1 if key == "is_public" and fields[key] else fields[key] if key != "is_public" else 0)
+        if not sets:
+            return
+        params.append(int(entity_id))
+        with db.transaction() as conn:
+            conn.execute(f"UPDATE {table} SET " + ", ".join(sets) + f" WHERE {id_column}=?", tuple(params))
+        _audit(f"{table}_public_update", table, entity_id, ",".join(s.split("=")[0] for s in sets))
+
+    return _update
+
+
+update_inventory_public_fields = _public_field_updater("inventory", "id", ("description", "image_path", "is_public"))
+update_meal_public_fields = _public_field_updater("meals", "id", ("image_path", "is_public"))
+update_activity_public_fields = _public_field_updater("activities", "id", ("image_path", "is_public"))
+
+
+def list_public_rooms():
+    rows = db.connect().execute(
+        "SELECT * FROM rooms WHERE is_public=1 ORDER BY sort_order ASC, room_type ASC, room_number ASC"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def public_room_types(check_in=None, check_out=None):
+    rooms = list_public_rooms()
+    avail_ids = None
+    if check_in and check_out:
+        try:
+            avail_ids = {int(r["id"]) for r in get_rooms_available_between(check_in, check_out)}
+        except Exception:
+            avail_ids = set()
+    grouped: dict[str, dict] = {}
+    order: list[str] = []
+    for room in rooms:
+        rtype = str(room.get("room_type") or "").strip() or "Room"
+        if rtype not in grouped:
+            grouped[rtype] = {
+                "room_type": rtype,
+                "description": "",
+                "image_path": "",
+                "amenities": "",
+                "capacity_per_room": 0,
+                "units": 0,
+                "from_price": None,
+                "available_count": 0,
+                "rooms": [],
+            }
+            order.append(rtype)
+        g = grouped[rtype]
+        g["rooms"].append(room)
+        g["units"] += 1
+        if not g["description"] and str(room.get("description") or "").strip():
+            g["description"] = room["description"]
+        if not g["image_path"] and str(room.get("image_path") or "").strip():
+            g["image_path"] = room["image_path"]
+        if not g["amenities"] and str(room.get("amenities") or "").strip():
+            g["amenities"] = room["amenities"]
+        cap = int(room.get("capacity_guests") or 0)
+        g["capacity_per_room"] = max(g["capacity_per_room"], cap)
+        price = float(room.get("base_price") or 0)
+        g["from_price"] = price if g["from_price"] is None else min(g["from_price"], price)
+        if avail_ids is not None and int(room["id"]) in avail_ids:
+            g["available_count"] += 1
+    out = []
+    for rtype in order:
+        g = grouped[rtype]
+        g.pop("rooms", None)
+        out.append(g)
+    return out
+
+
+def list_public_menu():
+    meals = [
+        dict(r)
+        for r in db.connect()
+        .execute(
+            "SELECT id, name, description, selling_price, category, image_path FROM meals "
+            "WHERE active=1 AND is_public=1 ORDER BY category ASC, name ASC"
+        )
+        .fetchall()
+    ]
+    items = [
+        dict(r)
+        for r in db.connect()
+        .execute(
+            "SELECT id, item_name AS name, description, category, selling_price, image_path, stock_qty "
+            "FROM inventory WHERE active=1 AND is_public=1 ORDER BY category ASC, item_name ASC"
+        )
+        .fetchall()
+    ]
+    for item in items:
+        item["available"] = float(item.pop("stock_qty") or 0) > 0
+    return {"meals": meals, "items": items}
+
+
+def list_public_activities():
+    return [
+        dict(r)
+        for r in db.connect()
+        .execute(
+            "SELECT id, name, description, category, unit_price, image_path FROM activities "
+            "WHERE active=1 AND is_public=1 ORDER BY category ASC, name ASC"
+        )
+        .fetchall()
+    ]
+
+
+def public_availability(check_in, check_out, guests=1, rooms_needed=1):
+    """Availability + priced estimate over *listed* rooms only (public-safe)."""
+    try:
+        guests_i = max(1, int(guests or 1))
+        rooms_i = max(1, int(rooms_needed or 1))
+    except Exception:
+        raise ValueError("Guests and rooms must be numbers.")
+    _d1 = datetime.strptime(str(check_in), DATE_FMT)
+    _d2 = datetime.strptime(str(check_out), DATE_FMT)
+    if _d2 <= _d1:
+        raise ValueError("Check-out must be after check-in.")
+    nights = _nights(check_in, check_out)  # raises ValueError on bad dates
+    min_nights = int(get_setting("min_nights", "1") or 1)
+    if nights < min_nights:
+        raise ValueError(f"Stay must be at least {min_nights} night(s).")
+    if guests_i > 200 or rooms_i > 20:
+        raise ValueError("Guests/rooms counts are out of supported range.")
+    listed = {int(r["id"]): r for r in list_public_rooms()}
+    try:
+        avail_rows = get_rooms_available_between(check_in, check_out)
+    except Exception:
+        avail_rows = []
+    candidates = [listed[int(r["id"])] for r in avail_rows if int(r["id"]) in listed]
+    candidates.sort(
+        key=lambda r: (float(r.get("base_price") or 0), -int(r.get("capacity_guests") or 0), int(r.get("sort_order") or 0))
+    )
+    # Exact allocation: choose rooms_i rooms minimizing gross price subject to
+    # total capacity >= guests (DP over count x capped capacity).
+    def _gross(room):
+        net = round(float(room.get("base_price") or 0) * nights, 2)
+        return float(calculate_charge_tax("accommodation", net, nights).get("gross") or 0)
+
+    dp: dict[tuple[int, int], tuple[float, tuple]] = {(0, 0): (0.0, ())}
+    for room in candidates:
+        cap = max(0, int(room.get("capacity_guests") or 0))
+        cost = _gross(room)
+        for (count, cap_sum), (total_cost, ids) in list(dp.items()):
+            if count >= rooms_i:
+                continue
+            new_key = (count + 1, min(guests_i, cap_sum + cap))
+            new_cost = total_cost + cost
+            current = dp.get(new_key)
+            if current is None or new_cost < current[0]:
+                dp[new_key] = (new_cost, (*ids, room))
+    best = dp.get((rooms_i, guests_i))
+    chosen = list(best[1]) if best else []
+    capacity_sum = sum(int(r.get("capacity_guests") or 0) for r in chosen)
+    per_type = public_room_types(check_in, check_out)
+    base_result = {
+        "check_in": check_in,
+        "check_out": check_out,
+        "nights": nights,
+        "guests": guests_i,
+        "rooms_needed": rooms_i,
+        "currency": get_setting("currency", "") or CURRENCY,
+        "per_type": per_type,
+    }
+    if len(chosen) < rooms_i or capacity_sum < guests_i:
+        return {
+            **base_result,
+            "available": False,
+            "reason": "Not enough listed rooms available for these dates/guests. Please adjust dates or contact us.",
+            "rooms": [],
+        }
+    subtotal = service_amt = vat_amt = city_amt = total = 0.0
+    chosen_out = []
+    for room in chosen:
+        net = round(float(room.get("base_price") or 0) * nights, 2)
+        tax = calculate_charge_tax("accommodation", net, nights)
+        subtotal += net
+        service_amt += float(tax.get("service") or 0)
+        vat_amt += float(tax.get("vat") or 0)
+        city_amt += float(tax.get("city_tax") or 0)
+        total += float(tax.get("gross") or 0)
+        chosen_out.append(
+            {
+                "room_id": int(room["id"]),
+                "room_number": room.get("room_number"),
+                "room_type": room.get("room_type"),
+                "base_price": float(room.get("base_price") or 0),
+                "capacity_guests": int(room.get("capacity_guests") or 0),
+            }
+        )
+    return {
+        **base_result,
+        "available": True,
+        "rooms": chosen_out,
+        "capacity_total": capacity_sum,
+        "estimate": {
+            "nightly_subtotal": round(subtotal, 2),
+            "service_amount": round(service_amt, 2),
+            "vat_amount": round(vat_amt, 2),
+            "city_tax_amount": round(city_amt, 2),
+            "total_amount": round(total, 2),
+            "currency": get_setting("currency", "") or CURRENCY,
+        },
+    }
+
+
+def _booking_request_dict(row):
+    if row is None:
+        return None
+    out = dict(row)
+    for key, alias in (("room_ids_json", "room_ids"), ("reservation_ids_json", "reservation_ids")):
+        try:
+            out[alias] = json.loads(out.pop(key) or "[]")
+        except Exception:
+            out[alias] = []
+    return out
+
+
+def create_booking_request(
+    guest_name, guest_phone, guest_email, check_in, check_out, guests, rooms_needed, room_type="", notes=""
+):
+    name = str(guest_name or "").strip()
+    if not name:
+        raise ValueError("Guest name is required.")
+    avail = public_availability(check_in, check_out, guests, rooms_needed)
+    if not avail.get("available"):
+        raise ValueError(str(avail.get("reason") or "Not available for these dates."))
+    est = avail["estimate"]
+    tenant_id = "local-default"
+    try:
+        from app_core.tenant import get_current_tenant_id
+
+        tenant_id = get_current_tenant_id() or "local-default"
+    except Exception:
+        pass
+    reference = ""
+    for _ in range(5):
+        stamp = datetime.now().strftime("%Y%m%d")
+        reference = f"BK-{stamp}-{secrets.token_hex(3).upper()}"
+        exists = db.connect().execute("SELECT 1 FROM booking_requests WHERE reference=?", (reference,)).fetchone()
+        if not exists:
+            break
+    else:
+        raise ValueError("Could not allocate a booking reference; please retry.")
+    chosen_types = sorted({str(r.get("room_type") or "") for r in avail["rooms"]})
+    with db.transaction() as conn:
+        conn.execute(
+            """INSERT INTO booking_requests
+            (reference, tenant_id, guest_name, guest_phone, guest_email, room_type, room_ids_json,
+             check_in_date, check_out_date, nights, guests, rooms_count, nightly_subtotal,
+             service_amount, vat_amount, city_tax_amount, total_amount, currency, status, notes)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                reference,
+                tenant_id,
+                name,
+                str(guest_phone or "").strip(),
+                str(guest_email or "").strip(),
+                str(room_type or ", ".join(chosen_types)).strip(),
+                json.dumps([r["room_id"] for r in avail["rooms"]]),
+                check_in,
+                check_out,
+                int(avail["nights"]),
+                int(avail["guests"]),
+                int(avail["rooms_needed"]),
+                est["nightly_subtotal"],
+                est["service_amount"],
+                est["vat_amount"],
+                est["city_tax_amount"],
+                est["total_amount"],
+                est["currency"],
+                "pending",
+                str(notes or "").strip()[:1000],
+            ),
+        )
+    _audit("booking_request_create", "booking_request", reference, f"rooms={avail['rooms_needed']} guests={avail['guests']}")
+    return get_booking_request(reference)
+
+
+def get_booking_request(reference, phone=None):
+    row = db.connect().execute("SELECT * FROM booking_requests WHERE reference=?", (str(reference or "").strip(),)).fetchone()
+    out = _booking_request_dict(row)
+    if out is None:
+        return None
+    if phone is not None:
+        digits = "".join(ch for ch in str(phone or "") if ch.isdigit())
+        row_digits = "".join(ch for ch in str(out.get("guest_phone") or "") if ch.isdigit())
+        if not digits or digits != row_digits:
+            return None
+    return out
+
+
+def list_booking_requests(status=None, limit=100):
+    q = "SELECT * FROM booking_requests"
+    params: tuple = ()
+    if status:
+        q += " WHERE status=?"
+        params = (str(status),)
+    q += " ORDER BY created_at DESC, id DESC LIMIT ?"
+    params = (*params, max(1, min(int(limit or 100), 500)))
+    return [_booking_request_dict(r) for r in db.connect().execute(q, params).fetchall()]
+
+
+def decide_booking_request(reference, approve, password):
+    _require_super_password(password)
+    row = get_booking_request(reference)
+    if row is None:
+        raise ValueError("Booking request not found.")
+    if str(row.get("status") or "") != "pending":
+        raise ValueError("Booking request was already decided.")
+    decided_at = datetime.now().strftime(DATETIME_FMT)
+    if not approve:
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE booking_requests SET status='rejected', decided_at=? WHERE reference=?", (decided_at, reference)
+            )
+        _audit("booking_request_reject", "booking_request", reference, "")
+        return get_booking_request(reference)
+    reservation_ids = []
+    for room_id in row.get("room_ids") or []:
+        room = db.connect().execute("SELECT * FROM rooms WHERE id=?", (int(room_id),)).fetchone()
+        if room is None:
+            raise ValueError(f"Room {room_id} no longer exists.")
+        rid = create_reservation(
+            row["guest_name"],
+            "Website",
+            int(room_id),
+            None,
+            float(room["base_price"] or 0),
+            row["check_in_date"],
+            row["check_out_date"],
+            0.0,
+            booking_notes=f"Public booking {reference}",
+        )
+        reservation_ids.append(int(rid))
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE booking_requests SET status='confirmed', decided_at=?, reservation_ids_json=? WHERE reference=?",
+            (decided_at, json.dumps(reservation_ids), reference),
+        )
+    _audit("booking_request_confirm", "booking_request", reference, f"reservations={reservation_ids}")
+    return get_booking_request(reference)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # RATE PLANS
 # ═══════════════════════════════════════════════════════════════════════════
 

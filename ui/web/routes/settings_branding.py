@@ -923,6 +923,30 @@ async def room_delete(request: Request, room_id: int):
     return r
 
 
+@router.post("/settings/rooms/{room_id}/public")
+async def room_public_update(request: Request, room_id: int):
+    """Update public-page fields for a room (description/capacity/image/listed)."""
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        services.update_room_public_fields(
+            room_id,
+            deps.service_password(request, form, allow_session_sentinel=True),
+            description=form_str(form, "description", ""),
+            capacity_guests=form_int(form, "capacity_guests", 2),
+            amenities=form_str(form, "amenities", ""),
+            size_sqm=form_float(form, "size_sqm", 0),
+            image_path=form_str(form, "image_path", ""),
+            sort_order=form_int(form, "sort_order", 0),
+            is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
+        )
+        deps.add_flash(request, "Room public listing updated.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings?tab=rooms")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.post("/settings/test-label")
 async def test_label(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")

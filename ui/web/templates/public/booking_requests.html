@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>Booking requests</h2>
+    <p class="page-subtitle">Public website booking requests — confirm to create reservations, or reject. No online payment is taken.</p>
+  </div>
+</div>
+<div class="panel">
+  <table>
+    <tr><th>Reference</th><th>Received</th><th>Guest</th><th>Dates</th><th>Guests / rooms</th><th>Est. total</th><th>Status</th><th>Action</th></tr>
+    {% for b in bookings %}
+    <tr>
+      <td><code>{{ b.reference }}</code></td>
+      <td>{{ b.created_at }}</td>
+      <td>{{ b.guest_name }}{% if b.guest_phone %}<br/><span class="muted">{{ b.guest_phone }}</span>{% endif %}{% if b.guest_email %}<br/><span class="muted">{{ b.guest_email }}</span>{% endif %}</td>
+      <td>{{ b.check_in_date }} → {{ b.check_out_date }}<br/><span class="muted">{{ b.nights }} night(s){% if b.room_type %} · {{ b.room_type }}{% endif %}</span></td>
+      <td>{{ b.guests }} / {{ b.rooms_count }}</td>
+      <td>{{ "%.2f"|format(b.total_amount or 0) }} {{ b.currency }}</td>
+      <td>{{ b.status }}{% if b.reservation_ids %}<br/><span class="muted">res: {{ b.reservation_ids|join(', ') }}</span>{% endif %}</td>
+      <td>
+        {% if b.status == 'pending' %}
+        <form method="post" action="/booking-requests/{{ b.reference }}/confirm" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Super password" style="width:130px;display:inline-block"/><button type="submit">Confirm</button></form>
+        <form method="post" action="/booking-requests/{{ b.reference }}/reject" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Super password" style="width:130px;display:inline-block"/><button type="submit" class="warn ghost">Reject</button></form>
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="8" class="muted">No booking requests yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

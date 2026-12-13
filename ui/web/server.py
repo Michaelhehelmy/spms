@@ -172,9 +172,14 @@ def _demo_guard_response(request: Request, action: str):
 
 def _cloudflare_access_exempt(path: str) -> bool:
     p = str(path or "")
-    if p in ("/health", "/healthz", "/readyz", "/favicon.ico"):
+    if p in ("/health", "/healthz", "/readyz", "/favicon.ico", "/robots.txt", "/sitemap.xml"):
         return True
-    if p.startswith("/static/"):
+    if p.startswith("/static/") or p.startswith("/media/"):
+        return True
+    # Public tenant pages are intentionally reachable without Access identity
+    # (they only expose opted-in, public-safe data). Tenant provisioning is
+    # still enforced by the host-routing guard.
+    if p == "/public" or p.startswith("/public/") or p.startswith("/api/public/"):
         return True
     return False
 
@@ -564,6 +569,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         guests,
         housekeeping,
         pos_inventory,
+        public_pages,
         reports_analytics,
         reservations,
         settings_branding,
@@ -584,6 +590,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
     except Exception:
         logger.warning("Assistant module unavailable; /assistant routes disabled", exc_info=True)
     app.include_router(settings_branding.router)
+    app.include_router(public_pages.router)
     app.include_router(files.router)
     try:
         from ui.web.routes import saas as saas_routes

@@ -20,7 +20,7 @@ from . import paths
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 _conn: sqlite3.Connection | None = None
 _lock = threading.RLock()
@@ -1975,6 +1975,77 @@ def _migrate_to_28(conn):
     """)
 
 
+def _migrate_to_29(conn):
+    # Public-page preparation (additive): publishable fields on rooms,
+    # inventory, meals, activities + booking_requests table (manual-confirm
+    # public booking requests with reference numbers).
+    additions = {
+        "rooms": [
+            ("description", "TEXT NOT NULL DEFAULT ''"),
+            ("capacity_guests", "INTEGER NOT NULL DEFAULT 2"),
+            ("amenities", "TEXT NOT NULL DEFAULT ''"),
+            ("size_sqm", "REAL NOT NULL DEFAULT 0"),
+            ("image_path", "TEXT NOT NULL DEFAULT ''"),
+            ("sort_order", "INTEGER NOT NULL DEFAULT 0"),
+            ("is_public", "INTEGER NOT NULL DEFAULT 0"),
+        ],
+        "inventory": [
+            ("description", "TEXT NOT NULL DEFAULT ''"),
+            ("image_path", "TEXT NOT NULL DEFAULT ''"),
+            ("is_public", "INTEGER NOT NULL DEFAULT 0"),
+        ],
+        "meals": [
+            ("image_path", "TEXT NOT NULL DEFAULT ''"),
+            ("is_public", "INTEGER NOT NULL DEFAULT 1"),
+        ],
+        "activities": [
+            ("image_path", "TEXT NOT NULL DEFAULT ''"),
+            ("is_public", "INTEGER NOT NULL DEFAULT 0"),
+        ],
+    }
+    for table, columns in additions.items():
+        try:
+            quoted_table = _quote_sqlite_ident(table)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
+        except Exception:
+            continue
+        for col_name, col_type in columns:
+            if col_name not in cols:
+                try:
+                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
+                except Exception:
+                    pass
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS booking_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reference TEXT NOT NULL UNIQUE,
+        tenant_id TEXT NOT NULL DEFAULT 'local-default',
+        guest_name TEXT NOT NULL DEFAULT '',
+        guest_phone TEXT NOT NULL DEFAULT '',
+        guest_email TEXT NOT NULL DEFAULT '',
+        room_type TEXT NOT NULL DEFAULT '',
+        room_ids_json TEXT NOT NULL DEFAULT '[]',
+        reservation_ids_json TEXT NOT NULL DEFAULT '[]',
+        check_in_date TEXT NOT NULL DEFAULT '',
+        check_out_date TEXT NOT NULL DEFAULT '',
+        nights INTEGER NOT NULL DEFAULT 0,
+        guests INTEGER NOT NULL DEFAULT 1,
+        rooms_count INTEGER NOT NULL DEFAULT 1,
+        nightly_subtotal REAL NOT NULL DEFAULT 0,
+        service_amount REAL NOT NULL DEFAULT 0,
+        vat_amount REAL NOT NULL DEFAULT 0,
+        city_tax_amount REAL NOT NULL DEFAULT 0,
+        total_amount REAL NOT NULL DEFAULT 0,
+        currency TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        decided_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_booking_requests_status ON booking_requests(status, created_at);
+    """)
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -2006,6 +2077,7 @@ def migrate():
                     _migrate_to_26(conn)
                     _migrate_to_27(conn)
                     _migrate_to_28(conn)
+                    _migrate_to_29(conn)
                 except Exception:
                     pass
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
@@ -2069,6 +2141,8 @@ def migrate():
                     _migrate_to_27(conn)
                 if version < 28:
                     _migrate_to_28(conn)
+                if version < 29:
+                    _migrate_to_29(conn)
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)

@@ -438,6 +438,7 @@ async def restock(request: Request):
 async def inv_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
+        pw = deps.service_password(request, form)
         services.add_inventory_item(
             form.get("name", ""),
             form.get("category", ""),
@@ -447,7 +448,7 @@ async def inv_add(request: Request):
             form_float(form, "selling_price", 0.0),
             form_float(form, "low", 0.0),
             form_float(form, "over", 0.0),
-            deps.service_password(request, form),
+            pw,
             sku=form_str(form, "sku", ""),
             barcode=form_str(form, "barcode", ""),
             barcode_type=form_str(form, "barcode_type", "code128"),
@@ -455,6 +456,20 @@ async def inv_add(request: Request):
             shelf_life_days=form.get("shelf_life_days") or None,
             default_supplier=form_str(form, "default_supplier", ""),
         )
+        if any(str(form.get(k) or "").strip() for k in ("description", "image_path")) or str(form.get("is_public") or "") not in ("", "0", "false"):
+            _found = services.search_inventory(str(form.get("name", "")).strip()) or []
+            _match = next(
+                (i for i in _found if str(i.get("item_name") or "") == str(form.get("name", "")).strip()),
+                None,
+            )
+            if _match:
+                services.update_inventory_public_fields(
+                    int(_match["id"]),
+                    pw,
+                    description=form_str(form, "description", ""),
+                    image_path=form_str(form, "image_path", ""),
+                    is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
+                )
         deps.add_flash(request, "Inventory item added", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -546,13 +561,25 @@ async def meal_save(request: Request):
         ings = _parse_meal_ingredients(form_str(form, "ingredients", ""))
         if meal_id:
             services.update_meal(int(meal_id), name, desc, prep, price, ings, pw, category=category, active=1)
+            target_meal_id = int(meal_id)
             deps.add_flash(request, "Meal updated. Registered ingredients will auto-deduct when ordered.", "success")
         else:
             res = services.create_meal(name, desc, prep, price, ings, pw, category=category)
+            target_meal_id = next(
+                (int(m["id"]) for m in (services.list_meals() or []) if str(m.get("name")) == str(name).strip()),
+                None,
+            )
             deps.add_flash(
                 request,
                 f"Meal registered (POS inventory #{res.get('linked_inventory_id')}). Ingredients auto-deduct on order.",
                 "success",
+            )
+        if target_meal_id:
+            services.update_meal_public_fields(
+                target_meal_id,
+                pw,
+                image_path=form_str(form, "image_path", ""),
+                is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
             )
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -578,13 +605,19 @@ async def meal_delete(request: Request):
 async def activity_create(request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
-        _ = deps.service_password(request, form)
-        services.create_activity(
+        pw = deps.service_password(request, form)
+        aid = services.create_activity(
             form_str(form, "name", ""),
             form_str(form, "description", ""),
             form_str(form, "category", "Trip"),
             form_float(form, "unit_price", 0.0),
             1,
+        )
+        services.update_activity_public_fields(
+            int(aid),
+            pw,
+            image_path=form_str(form, "image_path", ""),
+            is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
         )
         deps.add_flash(request, "Activity/trip registered", "success")
     except Exception as e:

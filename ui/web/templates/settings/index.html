@@ -163,7 +163,19 @@
   <table><tr><th>ID</th><th>Number</th><th>Type</th><th>Base price</th><th>HK</th><th>Action</th></tr>
   {% for r in rooms %}
     <tr><td>{{r.id}}</td><td>{{r.room_number}}</td><td>{{r.room_type}}</td><td>{{"%.2f"|format(r.base_price or 0)}}</td><td>{{r.housekeeping_status}}</td>
-    <td><form method="post" action="/settings/rooms/{{r.id}}/delete" onsubmit="return confirm('Delete room {{r.room_number}}? This fails if referenced by reservations.');"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="danger" type="submit">Delete</button></form></td></tr>
+    <td><form method="post" action="/settings/rooms/{{r.id}}/delete" onsubmit="return confirm('Delete room {{r.room_number}}? This fails if referenced by reservations.');"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="danger" type="submit">Delete</button></form>
+    <form method="post" action="/settings/rooms/{{r.id}}/public" style="margin-top:6px">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label class="writes-toggle"><input type="checkbox" name="is_public" value="1" {% if r.is_public %}checked{% endif %}/> Public listing</label>
+      <input name="capacity_guests" type="number" min="1" value="{{r.capacity_guests or 2}}" title="Capacity (guests)" style="width:64px;display:inline-block"/>
+      <input name="sort_order" type="number" value="{{r.sort_order or 0}}" title="Sort order" style="width:64px;display:inline-block"/>
+      <input name="size_sqm" type="number" step="0.1" min="0" value="{{r.size_sqm or 0}}" title="Size m²" style="width:70px;display:inline-block"/>
+      <input name="description" value="{{r.description or ''}}" placeholder="Public description" style="width:200px"/>
+      <input name="amenities" value="{{r.amenities or ''}}" placeholder="Amenities (comma separated)" style="width:200px"/>
+      <input name="image_path" id="room-img-{{r.id}}" value="{{r.image_path or ''}}" placeholder="Image key" style="width:210px"/>
+      <input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="room-img-{{r.id}}" title="Upload image"/>
+      <button type="submit">Save public</button>
+    </form></td></tr>
   {% else %}
     <tr><td colspan="6" class="muted">No rooms.</td></tr>
   {% endfor %}</table>

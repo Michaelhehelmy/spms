@@ -155,5 +155,22 @@
 <!-- Pinned self-hosted Turnstile loader; integrity computed from ui/web/static/turnstile-api.js. -->
 <script src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>
 {% endif %}
+<script>
+// Public-page media uploads: file input -> /settings/public-media/upload -> target image_path field.
+document.querySelectorAll('input[type="file"].js-media-upload').forEach(function(inp){
+  inp.addEventListener('change', async function(){
+    var file = inp.files && inp.files[0]; if(!file) return;
+    var target = document.getElementById(inp.getAttribute('data-target')); if(!target) return;
+    var csrfEl = document.getElementById('csrf-global');
+    var fd = new FormData(); fd.append('file', file); if(csrfEl) fd.append('csrf', csrfEl.value);
+    try{
+      var res = await fetch('/settings/public-media/upload', {method:'POST', body: fd, headers:{'Accept':'application/json'}});
+      var data = await res.json();
+      if(data && data.ok && data.key){ target.value = data.key; }
+      else { alert((data && data.detail) || 'Upload failed'); }
+    }catch(e){ alert('Upload failed'); }
+  });
+});
+</script>
 </body>
 </html>

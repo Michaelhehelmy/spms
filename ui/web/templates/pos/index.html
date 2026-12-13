@@ -190,6 +190,8 @@
       <div class="row"><label>Stock<input name="stock" type="number" step="0.01" value="0"/></label><label>Unit cost<input name="unit_cost" type="number" step="0.01" value="0"/></label><label>Selling<input name="selling_price" type="number" step="0.01" value="0"/></label></div>
       <div class="row"><label>Low<input name="low" type="number" step="0.01" value="0"/></label><label>Over<input name="over" type="number" step="0.01" value="0"/></label></div>
       <div class="row"><label>Track batches<select name="track_batches"><option value="0">No</option><option value="1">Yes</option></select></label><label>Shelf life (days)<input name="shelf_life_days" type="number" min="0" placeholder="optional"/></label><label>Default supplier<input name="default_supplier"/></label></div>
+      <div class="row"><label>Public description<input name="description" placeholder="Shown on public page"/></label><label>Public image key<input name="image_path" id="inv-img" placeholder="upload → key"/></label><label><input type="checkbox" name="is_public" value="1"/> List on public page</label></div>
+      <input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="inv-img"/>
       <input type="password" name="password" placeholder="Super password"/><button>Add item</button>
     </form>
   </div>
@@ -272,6 +274,8 @@
       <label>Description<textarea name="description" rows="2" placeholder="What is this meal?"></textarea></label>
       <label>How to prepare<textarea name="preparation" rows="3" placeholder="Preparation steps"></textarea></label>
       <label>Ingredients (one per line: <code>ingredient_inventory_id,qty_per_sale,optional note</code>)<textarea name="ingredients" rows="4" placeholder="12,1,bun&#10;15,0.2,patty kg"></textarea></label>
+      <div class="row"><label>Public image key<input name="image_path" id="meal-img" placeholder="upload → key"/></label><label><input type="checkbox" name="is_public" value="1" checked/> List on public page</label></div>
+      <input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="meal-img"/>
       <input type="password" name="password" placeholder="Super password"/><button class="ok">Save meal</button>
     </form>
   </details>
@@ -319,6 +323,8 @@
       <label>Name<input name="name" required placeholder="e.g. Desert Safari"/></label>
       <label>Description<textarea name="description" placeholder="optional"></textarea></label>
       <div class="row"><label>Category<input name="category" value="Trip" placeholder="Trip / Excursion / Activity"/></label><label>Unit price<input name="unit_price" type="number" step="0.01" value="0"/></label></div>
+      <div class="row"><label>Public image key<input name="image_path" id="act-img" placeholder="upload → key"/></label><label><input type="checkbox" name="is_public" value="1"/> List on public page</label></div>
+      <input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="act-img"/>
       <button type="submit">Register activity</button>
     </form>
   </div>
