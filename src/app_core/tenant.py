@@ -191,7 +191,11 @@ def resolve_tenant_from_host(host: Any) -> str | None:
     return slug
 
 
-def tenant_alias_map() -> dict[str, str]:
+def _normalize_hostname(value: Any) -> str:
+    return str(value or "").strip().lower().split(":", 1)[0].rstrip(".")
+
+
+def _env_alias_map() -> dict[str, str]:
     """Explicit hostname → tenant aliases from `SPMS_TENANT_HOST_ALIASES`.
 
     Format: comma-separated `host=tenant` pairs, e.g.
@@ -204,11 +208,74 @@ def tenant_alias_map() -> dict[str, str]:
         host, sep, tid = part.partition("=")
         if not sep:
             continue
-        h = host.strip().lower().split(":", 1)[0].rstrip(".")
+        h = _normalize_hostname(host)
         t = normalize_tenant_key(tid, default="")
         if h and t:
             out[h] = t
     return out
+
+
+_alias_cache: tuple[float, dict[str, str]] = (0.0, {})
+
+
+def _invalidate_alias_cache() -> None:
+    global _alias_cache
+    _alias_cache = (0.0, {})
+
+
+def _registry_alias_map() -> dict[str, str]:
+    """Hostname → tenant aliases from active control-DB registry metadata.
+
+    Tenants declare custom domains via metadata["hostnames"] at provisioning;
+    this lets any tenant zone (including other Cloudflare accounts proxied
+    through the tunnel/SaaS fallback) resolve without env edits per tenant.
+    Cached for 60s; invalidated on every registry write (provision_tenant).
+    """
+    global _alias_cache
+    import time as _time
+
+    now = _time.monotonic()
+    ts, cached = _alias_cache
+    if (now - ts) < 60:
+        return dict(cached)
+    result: dict[str, str] = {}
+    conn = None
+    try:
+        control = _control_db_path()
+        if control.exists():
+            conn = sqlite3.connect(str(control), timeout=5.0)
+            rows = conn.execute(
+                "SELECT tenant_key, metadata_json FROM saas_tenants WHERE lower(status)='active'"
+            ).fetchall()
+            for tenant_key, metadata_json in rows:
+                try:
+                    meta = json.loads(str(metadata_json or "{}"))
+                except Exception:
+                    continue
+                hosts = meta.get("hostnames") if isinstance(meta, dict) else None
+                if not isinstance(hosts, (list, tuple)):
+                    continue
+                for raw_host in hosts:
+                    host = _normalize_hostname(raw_host)
+                    if host and "." in host and host not in result:
+                        result[host] = str(tenant_key)
+    except Exception:
+        result = {}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    _alias_cache = (now, dict(result))
+    return result
+
+
+def tenant_alias_map() -> dict[str, str]:
+    """Effective hostname → tenant map: registry aliases, overridden by env."""
+    merged = _registry_alias_map()
+    merged.update(_env_alias_map())
+    return merged
 
 
 def resolve_tenant_alias(host: Any) -> str | None:
@@ -355,7 +422,7 @@ def list_tenants(*, limit: int = 200, status: str | None = None) -> list[dict[st
     return out
 
 
-def provision_tenant(
+def _provision_tenant_inner(
     tenant_key: str,
     *,
     name: str | None = None,
@@ -422,6 +489,14 @@ def provision_tenant(
     return updated or existing
 
 
+def provision_tenant(tenant_key: str, **kwargs: Any) -> dict[str, Any]:
+    """provision_tenant wrapper: any registry write invalidates alias cache."""
+    try:
+        return _provision_tenant_inner(tenant_key, **kwargs)
+    finally:
+        _invalidate_alias_cache()
+
+
 def _control_db_path() -> Path:
     """Path of the control-plane (default tenant) database file."""
     return Path(str(_db().DB_PATH))
@@ -461,12 +536,24 @@ def is_tenant_provisioned(tenant_key: Any) -> bool:
     return bool(row is not None and str(row[0] or "").strip().lower() == "active")
 
 
+def _validate_hostnames(hostnames: Any) -> list[str]:
+    out: list[str] = []
+    for raw in list(hostnames or []):
+        host = _normalize_hostname(raw)
+        if not host or "." not in host or not re.fullmatch(r"[a-z0-9.-]+", host) or ".." in host:
+            raise ValueError(f"Invalid tenant hostname: {raw!r}")
+        if host not in out:
+            out.append(host)
+    return sorted(out)
+
+
 def provision_tenant_data(
     tenant_key: str,
     *,
     name: str | None = None,
     plan_name: str | None = None,
     metadata: dict[str, Any] | None = None,
+    hostnames: Any = None,
 ) -> dict[str, Any]:
     """Provision a tenant's data file and register it in the control DB.
 
@@ -482,10 +569,14 @@ def provision_tenant_data(
 
     from app_core import services
 
+    validated_hosts = _validate_hostnames(hostnames) if hostnames is not None else None
     if slug == DEFAULT_TENANT_ID:
         with tenant_context(DEFAULT_TENANT_ID):
             services.init_db()
-        return provision_tenant(slug, name=name, plan_name=plan_name, metadata=metadata)
+        default_meta: dict[str, Any] = dict(metadata or {})
+        if validated_hosts is not None:
+            default_meta["hostnames"] = validated_hosts
+        return provision_tenant(slug, name=name, plan_name=plan_name, metadata=default_meta or None)
 
     # Control plane first (idempotent init of the default DB file).
     with tenant_context(DEFAULT_TENANT_ID):
@@ -499,7 +590,14 @@ def provision_tenant_data(
     with tenant_context(slug):
         services.init_db()
 
-    meta: dict[str, Any] = dict(metadata or {})
+    meta: dict[str, Any] = {}
+    with tenant_context(DEFAULT_TENANT_ID):
+        _existing = get_tenant(slug)
+        if _existing:
+            meta.update(dict(_existing.get("metadata") or {}))
+    meta.update(dict(metadata or {}))
+    if validated_hosts is not None:
+        meta["hostnames"] = validated_hosts
     meta["tenant_db"] = f"tenants/{slug}/property_manager.db"
     with tenant_context(DEFAULT_TENANT_ID):
         return provision_tenant(slug, name=name, plan_name=plan_name, metadata=meta)
@@ -564,7 +662,7 @@ def request_tenant_registration(slug_raw: Any, *, camp_name: Any, owner_email: A
         )
 
 
-def approve_tenant_registration(slug_raw: Any) -> dict[str, Any]:
+def approve_tenant_registration(slug_raw: Any, hostnames: Any = None) -> dict[str, Any]:
     """Approve a pending registration: provision its data file and activate it."""
     slug = _validate_registration_slug(str(slug_raw or "").strip())
     with tenant_context(DEFAULT_TENANT_ID):
@@ -576,7 +674,9 @@ def approve_tenant_registration(slug_raw: Any) -> dict[str, Any]:
         meta = dict(row.get("metadata") or {})
         name = str(row.get("name") or slug)
         plan = str(row.get("plan_name") or "local_free")
-    provision_tenant_data(slug, name=name, plan_name=plan, metadata=meta)
+    provision_tenant_data(slug, name=name, plan_name=plan, metadata=meta, hostnames=hostnames)
+    if hostnames is not None:
+        meta["hostnames"] = _validate_hostnames(hostnames)
     meta.update({"approved_at": datetime.now(timezone.utc).isoformat(), "tenant_db": f"tenants/{slug}/property_manager.db"})
     with tenant_context(DEFAULT_TENANT_ID):
         updated = provision_tenant(slug, status="active", metadata=meta)

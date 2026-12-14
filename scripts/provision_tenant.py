@@ -191,6 +191,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("slug", help="Tenant slug (canonical, e.g. sunrise-camp; reserved names rejected)")
     ap.add_argument("--name", default=None, help="Display name registered for the tenant (default: slug)")
     ap.add_argument("--plan", default=None, help="Plan name (default: local_free)")
+    ap.add_argument(
+        "--hostname",
+        dest="hostnames",
+        action="append",
+        default=None,
+        help="Custom tenant hostname (repeatable), e.g. booking.example.com; stored in the control registry for alias routing + tunnel ingress",
+    )
     ap.add_argument("--port", type=int, default=None, help=f"Host loopback port (default: next free from {FIRST_PORT})")
     ap.add_argument("--image", default=DEFAULT_IMAGE, help=f"Container image (default: {DEFAULT_IMAGE})")
     ap.add_argument(
@@ -264,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # --- Tenant DB + control registry row ---
     try:
-        tenant.provision_tenant_data(slug, name=name or None, plan_name=plan or None)
+        tenant.provision_tenant_data(slug, name=name or None, plan_name=plan or None, hostnames=args.hostnames)
     except ValueError as exc:
         return fail(str(exc))
     except Exception as exc:  # noqa: BLE001 - CLI boundary: report as JSON, never traceback to stdout
@@ -291,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
             "env_file": str(env_file),
             "compose_file": str(compose_file),
             "hostname": f"{slug}.{tenant.tenant_base_domain()}",
+            "hostnames": list(args.hostnames or []),
             "existing": pre_existing,
         }
     )

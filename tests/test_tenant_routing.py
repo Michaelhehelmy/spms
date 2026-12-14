@@ -188,3 +188,14 @@ def test_unprovisioned_tenant_falls_back_to_default_db(tenant_env):
         assert db.effective_db_path() == tenant_env / "property_manager.db"
         services.set_setting("business_name", "Fallback Camp")
     assert services.get_setting("business_name", "") == "Fallback Camp"
+
+
+def test_registry_custom_hostname_alias(tenant_env, monkeypatch):
+    tenant.provision_tenant_data("sunrise-camp", hostnames=["Booking.Example.COM"])
+    assert tenant.resolve_tenant_alias("booking.example.com") == "sunrise-camp"
+    assert tenant.resolve_tenant_alias("booking.example.com:443") == "sunrise-camp"
+    # Slug routing still works alongside registry aliases.
+    assert tenant.resolve_tenant_from_host("sunrise-camp.spmsos.com") == "sunrise-camp"
+    # Env aliases override registry entries.
+    monkeypatch.setenv(tenant.TENANT_HOST_ALIASES_ENV, "booking.example.com=local-default")
+    assert tenant.resolve_tenant_alias("booking.example.com") == "local-default"

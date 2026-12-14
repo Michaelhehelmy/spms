@@ -100,6 +100,41 @@ SPMS_TENANT_HOST_ALIASES=acacia.spmsos.com=local-default,spmsos.acaciacamp.com=l
 - Weekly trainer aggregation: `scripts/train_tenant_aggregate.py --train`
   (consent-gated per tenant, sanitized rows only, bundles under `models/intent-router/`).
 
+## 5b. Custom tenant domains (e.g. the camp's own domain)
+
+App-side routing already supports any hostname: provision the tenant with its
+custom hostnames (`scripts/provision_tenant.py <slug> --hostname booking.example.com`,
+stored in control-registry metadata) and resolution prefers exact alias →
+`<tenant>.spmsos.com` slug → header. Public pages work on custom domains with
+no code change. What differs is DNS/TLS/ingress. Pick one path:
+
+**Path A — domain's zone is in the same Cloudflare account as the tunnel**
+(e.g. `acaciacamp.com` subdomains like `booking.acaciacamp.com`):
+
+1. On the host: `cloudflared tunnel route dns spms <host>` (creates the proxied CNAME).
+2. `python3 scripts/cloudflare_tunnel_ingress.py --apply` (adds missing ingress rules, backs up config).
+3. `sudo systemctl restart cloudflared.service`.
+4. Access (optional for public pages; required for tenant app paths if Access is on):
+   create the per-hostname Access app + `tenant-<slug>` group, append its AUD to
+   `SPMS_CF_ACCESS_AUD`, restart `spms-web`.
+
+**Path B — tenant's domain is in another Cloudflare account (or another registrar):**
+cloudflared CNAMEs only proxy same-account DNS records, so use
+**Cloudflare for SaaS custom hostnames** on the `spmsos.com` zone:
+
+1. In the spmsos.com zone: create a proxied fallback origin record (e.g.
+   `fallback.spmsos.com` CNAME → `<tunnel-id>.cfargotunnel.com`) and designate
+   it as the Custom Hostnames fallback origin (SSL/TLS → Custom Hostnames).
+2. Register the tenant hostname as a custom hostname (dashboard or API);
+   the tenant adds the CNAME (`booking.theirdomain` → `fallback.spmsos.com`)
+   plus the verification TXT record Cloudflare returns, until status = active
+   (this also provisions the TLS certificate).
+3. Steps A2–A4 above (ingress script + Access app/AUD + restart) — the app
+   resolves the tenant from the Host header via the registry alias.
+
+Verify: `curl -fsS https://<custom-host>/health` and `/public` (after enabling
+`public_page_enabled` for that tenant), plus an unknown custom host returns 404.
+
 ## 6. Go-live verification
 
 ```bash

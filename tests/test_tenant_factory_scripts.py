@@ -193,3 +193,49 @@ def test_restore_corrupt_or_missing_refused_and_db_untouched(tmp_path):
     assert missing.returncode == 2
     assert _json_payload(missing)["ok"] is False
     assert _get_setting(db_path) == "Keep Me"
+
+
+def test_provision_with_custom_hostname(tmp_path):
+    result = _run(PROVISION, tmp_path, "sunrise-camp", "--hostname", "booking.example.com")
+    payload = _json_payload(result)
+    assert result.returncode == 0, result.stderr
+    assert payload["hostnames"] == ["booking.example.com"]
+    control = sqlite3.connect(str(tmp_path / "property_manager.db"))
+    row = control.execute(
+        "SELECT metadata_json FROM saas_tenants WHERE tenant_key='sunrise-camp'"
+    ).fetchone()
+    control.close()
+    assert row is not None
+    assert "booking.example.com" in json.loads(row[0])["hostnames"]
+
+
+def test_tunnel_ingress_script_adds_registry_hostnames(tmp_path):
+    _run(PROVISION, tmp_path, "sunrise-camp", "--hostname", "booking.example.com")
+    config = tmp_path / "config.yml"
+    config.write_text(
+        "tunnel: test-tunnel-id\n"
+        "credentials-file: /etc/cloudflared/test.json\n"
+        "ingress:\n"
+        '  - hostname: "spms.acaciacamp.com"\n'
+        "    service: http://127.0.0.1:8000\n"
+        "  - service: http_status:404\n",
+        encoding="utf-8",
+    )
+    ingress = ROOT / "scripts" / "cloudflare_tunnel_ingress.py"
+    dry = _run(ingress, tmp_path, "--config", str(config))
+    assert dry.returncode == 0, dry.stderr
+    dry_payload = _json_payload(dry)
+    assert dry_payload["dry_run"] is True
+    assert dry_payload["added"] == ["booking.example.com"]
+    assert "booking.example.com" not in config.read_text(encoding="utf-8")
+
+    applied = _run(ingress, tmp_path, "--config", str(config), "--apply")
+    assert applied.returncode == 0, applied.stderr
+    text = config.read_text(encoding="utf-8")
+    assert '"booking.example.com"' in text
+    assert text.index("booking.example.com") < text.index("http_status:404")
+    assert list(tmp_path.glob("config.yml.bak-*"))
+
+    # Idempotent rerun.
+    again = _run(ingress, tmp_path, "--config", str(config), "--apply")
+    assert _json_payload(again)["added"] == []
