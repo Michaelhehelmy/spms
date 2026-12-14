@@ -521,6 +521,22 @@ def clear_auth_failures(request: Request, scope: str = "unlock") -> None:
     clear_attempts(bucket, key)
 
 
+def require_unlock_for_app_enabled() -> bool:
+    """Single-password gate mode: app pages require an unlocked session.
+
+    Opt-in via SPMS_REQUIRE_UNLOCK_FOR_APP=1. When on, the super password set
+    in the first-run wizard is the only gate (no Cloudflare Access needed):
+    every app page redirects to /unlock until unlocked (per-shift timeout
+    still applies). Public paths remain exempt (see server middleware).
+    """
+    return str(os.environ.get("SPMS_REQUIRE_UNLOCK_FOR_APP", "") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def turnstile_enabled() -> bool:
     try:
         return bool(_cloudflare and _cloudflare.turnstile_enabled())

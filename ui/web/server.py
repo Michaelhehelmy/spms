@@ -184,6 +184,27 @@ def _cloudflare_access_exempt(path: str) -> bool:
     return False
 
 
+def _app_unlock_exempt(path: str) -> bool:
+    """Paths never forced behind the single-password app gate."""
+    p = str(path or "")
+    if p in (
+        "/health",
+        "/healthz",
+        "/readyz",
+        "/favicon.ico",
+        "/robots.txt",
+        "/sitemap.xml",
+        "/unlock",
+        "/unlock/recovery",
+        "/setup",
+        "/register",
+        "/lock",
+        "/assistant/state",
+    ):
+        return True
+    return p.startswith(("/static/", "/public", "/api/public/", "/media/"))
+
+
 def _cloudflare_access_guard(request: Request):
     """Optional Cloudflare Access guard.
 
@@ -383,6 +404,27 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                         except Exception:
                             pass
                     return JSONResponse({"detail": "Not available on this host"}, status_code=404)
+        except Exception:
+            pass
+        # Single-password gate mode (SPMS_REQUIRE_UNLOCK_FOR_APP=1): the
+        # per-browser super-password unlock is the only gate for app pages.
+        try:
+            if deps.require_unlock_for_app_enabled() and not _app_unlock_exempt(str(request.url.path or "/")):
+                try:
+                    deps.require_unlock(request)
+                except HTTPException as _unlock_exc:
+                    if _tenant_token is not None:
+                        try:
+                            tenant.reset_current_tenant_id(_tenant_token)
+                        except Exception:
+                            pass
+                    if "application/json" in (request.headers.get("accept") or ""):
+                        return JSONResponse({"detail": "Unlock required"}, status_code=401)
+                    _hdrs = _unlock_exc.headers or {}
+                    _loc = _hdrs.get("Location") or _hdrs.get("location") or "/unlock"
+                    return RedirectResponse(
+                        url=_loc, status_code=int(getattr(_unlock_exc, "status_code", 303) or 303)
+                    )
         except Exception:
             pass
         # Evaluate per-browser unlock expiry and slide activity for unlocked sessions.

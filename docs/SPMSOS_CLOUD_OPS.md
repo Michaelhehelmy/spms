@@ -89,6 +89,15 @@ the full app UI is never served there, even before Cloudflare Access is
 enabled. Tenant slug hosts (`<tenant>.spmsos.com`) serve the app behind
 Access (when enabled) + the in-app super-password unlock.
 
+**Single-password gate mode (recommended default for the operator host):**
+set `SPMS_REQUIRE_UNLOCK_FOR_APP=1` and restart `spms-web`. The wizard super
+password is then the *only* gate — every app page redirects to `/unlock`
+until the per-browser session is unlocked (shift timeout still applies).
+Public paths (`/public*`, `/api/public/*`, `/media/*`, `/register`,
+health/static, setup/recovery) stay reachable. Cloudflare Access remains an
+optional second layer on tenant hosts (see §1.3); operator hosts exempted via
+`SPMS_CF_ACCESS_EXEMPT_HOSTS` rely on this unlock alone.
+
 Tenant routing (already set on the acacia instance):
 
 ```ini
