@@ -66,6 +66,27 @@ def test_robots_and_sitemap(client):
     assert "<loc>http://testserver/public</loc>" in sitemap.text
 
 
+def test_public_page_mobile_markers(client):
+    from pathlib import Path
+
+    _enable_public_with_room()
+    services.set_setting("whatsapp_number", "+20 100 200 3000")
+    services.set_setting("property_address", "1 Beach Road, Dahab")
+    r = client.get("/public")
+    assert r.status_code == 200
+    assert "bottom-bar" in r.text
+    assert "data-step" in r.text  # guest/room steppers
+    assert "wa.me/201002003000" in r.text
+    assert "google.com/maps/search" in r.text
+    assert "tel:" in r.text
+    assert "IntersectionObserver" in r.text
+    tpl = (
+        Path(__file__).resolve().parents[2] / "ui" / "web" / "templates" / "public" / "site.html"
+    ).read_text(encoding="utf-8")
+    assert "prefers-reduced-motion" in tpl
+    assert "unpkg.com" not in tpl and "cdn." not in tpl
+
+
 def test_public_availability_api(client):
     _enable_public_with_room()
     r = client.get(

@@ -10,7 +10,8 @@
 </head>
 <body>
 <div style="max-width:720px;margin:0 auto;padding:32px 16px 64px">
-  <h1>Booking request {{ booking.reference }}</h1>
+  <div class="panel" style="padding:20px">
+  <h1 style="margin-top:0">Booking request {{ booking.reference }}</h1>
   <p>Status: <strong>{{ booking.status }}</strong></p>
   <p class="muted">Guest: {{ booking.guest_name }}{% if booking.guest_phone %} · {{ booking.guest_phone }}{% endif %}</p>
   <table>
@@ -34,6 +35,7 @@
   <p class="muted">This request could not be accepted for the selected dates. Please contact us{% if property.phone %} at {{ property.phone }}{% endif %} to find alternatives.</p>
   {% endif %}
   <p><a href="/public">← Back to {{ property.name }}</a></p>
+  </div>
 </div>
 </body>
 </html>

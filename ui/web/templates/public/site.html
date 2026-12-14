@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
   <meta name="color-scheme" content="light dark"/>
+  <script>(function(){try{var p=localStorage.getItem('spms-theme');if(['light','dark','system'].indexOf(p)<0)p='system';var r=p==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePref=p;}catch(e){}})();</script>
   <meta name="description" content="{{ property.tagline or property.name }}"/>
   <title>{{ property.name }} — Rooms, Menu &amp; Booking</title>
   <link rel="stylesheet" href="/static/app.css"/>
@@ -11,43 +12,111 @@
   {"@context":"https://schema.org","@type":"LodgingBusiness","name":{{ property.name|tojson }},"telephone":{{ property.phone|tojson }},"email":{{ property.email|tojson }},"address":{{ property.address|tojson }}}
   </script>
   <style>
-    .public-wrap{max-width:1120px;margin:0 auto;padding:24px 16px 64px}
-    .public-hero{padding:32px 0 8px}
-    .public-hero h1{font-size:2.2rem;margin:0 0 8px}
-    .public-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
-    .public-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
-    .public-card img{width:100%;height:180px;object-fit:cover;display:block}
-    .public-card .pad{padding:14px 16px}
-    .public-price{color:var(--ok);font-weight:700}
-    .public-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
-    .estimate{border:1px dashed var(--line-strong);border-radius:8px;padding:12px 16px;margin-top:12px;white-space:pre-line}
+    html{scroll-behavior:smooth}
+    .public-wrap{max-width:1120px;margin:0 auto;padding:0 16px 96px}
+    .public-bar{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+    .public-bar-inner{max-width:1120px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:10px}
+    .public-brand{font-weight:800;letter-spacing:-.01em;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .public-nav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+    .public-nav::-webkit-scrollbar{display:none}
+    .public-nav a{padding:6px 10px;border-radius:999px;border:1px solid var(--line);white-space:nowrap;font-size:13px;color:var(--text);text-decoration:none}
+    .public-nav a:hover{background:var(--accent-soft)}
+    .public-hero{padding:28px 0 8px}
+    .public-hero-bg{border-radius:20px;overflow:hidden;position:relative}
+    .public-hero-bg img.hero-img{width:100%;height:min(46vh,380px);object-fit:cover;display:block}
+    .public-hero h1{font-size:clamp(1.9rem,6vw,3rem);line-height:1.08;margin:14px 0 8px}
+    .chip-row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+    .chip{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--text);text-decoration:none}
+    a.chip:hover{background:var(--surface-2)}
+    .public-grid{display:grid;grid-template-columns:1fr;gap:16px}
+    @media(min-width:640px){.public-grid{grid-template-columns:repeat(2,1fr)}}
+    @media(min-width:1024px){.public-grid{grid-template-columns:repeat(3,1fr)}}
+    .public-card{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;transition:transform .18s ease,border-color .18s ease}
+    @media(hover:hover){.public-card:hover{transform:translateY(-3px);border-color:var(--line-strong)}}
+    .public-card .media{aspect-ratio:4/3;background:linear-gradient(135deg,var(--surface-2),var(--surface-3));display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-weight:700;font-size:1.4rem}
+    .public-card .media img{width:100%;height:100%;object-fit:cover;display:block}
+    .public-card .pad{padding:14px 16px 16px;display:flex;flex-direction:column;gap:6px;flex:1}
+    .public-card h3{margin:0;font-size:1.05rem}
+    .public-card p{margin:0}
+    .public-price{color:var(--ok);font-weight:800;font-size:1.05rem}
+    .amenities{display:flex;flex-wrap:wrap;gap:6px}
+    .amenity{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);color:var(--text-dim)}
+    .public-card .spacer{flex:1}
+    .avail-ok{color:var(--ok);font-weight:600}
+    .avail-no{color:var(--err);font-weight:600}
+    .public-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    @media(min-width:720px){.public-form{grid-template-columns:repeat(4,1fr)}}
+    .stepper{display:flex;align-items:stretch;gap:0}
+    .stepper button{width:44px;min-height:44px;padding:0}
+    .stepper input{text-align:center;border-radius:0}
+    .estimate{border:1px dashed var(--line-strong);border-radius:12px;padding:12px 16px;margin-top:12px;white-space:pre-line;background:var(--surface)}
+    .reveal{opacity:0;transform:translateY(14px);transition:opacity .45s ease,transform .45s ease}
+    .reveal.in{opacity:1;transform:none}
+    .bottom-bar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(10px);border-top:1px solid var(--line)}
+    .bottom-bar a,.bottom-bar button{flex:1;text-decoration:none}
+    @media(min-width:720px){.bottom-bar{display:none}.public-wrap{padding-bottom:40px}}
+    section{scroll-margin-top:76px}
+    @media(prefers-reduced-motion:reduce){
+      html{scroll-behavior:auto}
+      .reveal{opacity:1;transform:none;transition:none}
+      .public-card{transition:none}
+      .public-card:hover{transform:none}
+    }
   </style>
 </head>
 <body>
+<header class="public-bar">
+  <div class="public-bar-inner">
+    <span class="public-brand">{{ property.name }}</span>
+    <nav class="public-nav" aria-label="Page sections">
+      <a href="#rooms">Rooms</a>
+      {% if menu_meals or menu_items %}<a href="#menu">Menu</a>{% endif %}
+      {% if activities %}<a href="#activities">Activities</a>{% endif %}
+      <a href="#book">Book</a>
+      {% if property.phone %}<a href="tel:{{ property.phone }}">Call</a>{% endif %}
+    </nav>
+  </div>
+</header>
+
 <div class="public-wrap">
   <header class="public-hero">
+    {% set hero_rt = room_types|selectattr('image_path')|first %}
+    {% if hero_rt %}
+    <div class="public-hero-bg"><img class="hero-img" src="/media/{{ hero_rt.image_path }}" alt="{{ property.name }}" fetchpriority="high"/></div>
+    {% endif %}
     <h1>{{ property.name }}</h1>
-    {% if property.tagline %}<p class="muted">{{ property.tagline }}</p>{% endif %}
-    <p class="muted">
-      {% if property.address %}{{ property.address }}<br/>{% endif %}
-      {% if property.phone %}📞 <a href="tel:{{ property.phone }}">{{ property.phone }}</a>{% endif %}
-      {% if property.email %} · ✉️ <a href="mailto:{{ property.email }}">{{ property.email }}</a>{% endif %}
-      {% if property.whatsapp %} · <a href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener">WhatsApp</a>{% endif %}
-    </p>
-    <p class="muted">Check-in {{ property.checkin_time }} · Check-out {{ property.checkout_time }}</p>
+    {% if property.tagline %}<p class="muted" style="font-size:1.05rem">{{ property.tagline }}</p>{% endif %}
+    <div class="chip-row">
+      {% if property.address %}<a class="chip" href="https://www.google.com/maps/search/?api=1&amp;query={{ property.address|urlencode }}" target="_blank" rel="noopener">📍 {{ property.address }}</a>{% endif %}
+      {% if property.phone %}<a class="chip" href="tel:{{ property.phone }}">📞 {{ property.phone }}</a>{% endif %}
+      {% if property.email %}<a class="chip" href="mailto:{{ property.email }}">✉️ {{ property.email }}</a>{% endif %}
+      {% if property.whatsapp %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener">💬 WhatsApp</a>{% endif %}
+      <span class="chip">Check-in {{ property.checkin_time }}</span>
+      <span class="chip">Check-out {{ property.checkout_time }}</span>
+      <button type="button" class="chip" id="share-btn" hidden>↗ Share</button>
+    </div>
   </header>
 
   <section id="rooms">
     <h2>Rooms</h2>
     <div class="public-grid">
       {% for rt in room_types %}
-      <article class="public-card">
-        {% if rt.image_path %}<img src="/media/{{ rt.image_path }}" alt="{{ rt.room_type }}" loading="lazy"/>{% endif %}
+      <article class="public-card reveal">
+        <div class="media">
+          {% if rt.image_path %}<img src="/media/{{ rt.image_path }}" alt="{{ rt.room_type }}" loading="{{ 'eager' if loop.index0 == 0 else 'lazy' }}" decoding="async"/>{% else %}<span aria-hidden="true">{{ rt.room_type[:1] }}</span>{% endif %}
+        </div>
         <div class="pad">
           <h3>{{ rt.room_type }}</h3>
           {% if rt.description %}<p>{{ rt.description }}</p>{% endif %}
-          <p class="muted">Sleeps {{ rt.capacity_per_room }} · {{ rt.units }} unit(s){% if rt.amenities %} · {{ rt.amenities }}{% endif %}</p>
+          <p class="muted">Sleeps {{ rt.capacity_per_room }} · {{ rt.units }} unit(s) <span class="avail-count" data-room-type="{{ rt.room_type }}"></span></p>
+          {% if rt.amenities %}
+          <div class="amenities">
+            {% for am in rt.amenities.split(',') %}{% if am.strip() %}<span class="amenity">{{ am.strip() }}</span>{% endif %}{% endfor %}
+          </div>
+          {% endif %}
+          <div class="spacer"></div>
           <p><span class="public-price">from {{ "%.2f"|format(rt.from_price or 0) }} {{ property.currency }}</span> / night</p>
+          <button type="button" class="book-room-btn" data-capacity="{{ rt.capacity_per_room }}">Check dates for this room</button>
         </div>
       </article>
       {% else %}
@@ -63,10 +132,14 @@
       <div class="public-form">
         <label>Check-in<input type="date" name="check_in" id="bk-ci" required/></label>
         <label>Check-out<input type="date" name="check_out" id="bk-co" required/></label>
-        <label>Guests<input type="number" name="guests" id="bk-guests" min="1" value="2" required/></label>
-        <label>Rooms<input type="number" name="rooms" id="bk-rooms" min="1" value="1" required/></label>
+        <label>Guests
+          <span class="stepper"><button type="button" data-step="-1" data-for="bk-guests" aria-label="Fewer guests">−</button><input type="number" name="guests" id="bk-guests" min="1" value="2" required/><button type="button" data-step="1" data-for="bk-guests" aria-label="More guests">+</button></span>
+        </label>
+        <label>Rooms
+          <span class="stepper"><button type="button" data-step="-1" data-for="bk-rooms" aria-label="Fewer rooms">−</button><input type="number" name="rooms" id="bk-rooms" min="1" value="1" required/><button type="button" data-step="1" data-for="bk-rooms" aria-label="More rooms">+</button></span>
+        </label>
       </div>
-      <div><button type="button" id="bk-check">Check availability</button></div>
+      <div style="margin-top:10px"><button type="button" id="bk-check">Check availability</button></div>
       <div class="estimate" id="bk-estimate" hidden></div>
       <div class="public-form" style="margin-top:12px">
         <label>Your name<input name="guest_name" required/></label>
@@ -86,15 +159,19 @@
     <h2>Menu</h2>
     <div class="public-grid">
       {% for m in menu_meals %}
-      <article class="public-card">
-        {% if m.image_path %}<img src="/media/{{ m.image_path }}" alt="{{ m.name }}" loading="lazy"/>{% endif %}
-        <div class="pad"><h3>{{ m.name }}</h3>{% if m.description %}<p>{{ m.description }}</p>{% endif %}<p class="public-price">{{ "%.2f"|format(m.selling_price or 0) }} {{ property.currency }}</p></div>
+      <article class="public-card reveal">
+        <div class="media">
+          {% if m.image_path %}<img src="/media/{{ m.image_path }}" alt="{{ m.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ m.name[:1] }}</span>{% endif %}
+        </div>
+        <div class="pad"><h3>{{ m.name }}</h3>{% if m.description %}<p>{{ m.description }}</p>{% endif %}<div class="spacer"></div><p class="public-price">{{ "%.2f"|format(m.selling_price or 0) }} {{ property.currency }}</p></div>
       </article>
       {% endfor %}
       {% for i in menu_items %}
-      <article class="public-card">
-        {% if i.image_path %}<img src="/media/{{ i.image_path }}" alt="{{ i.name }}" loading="lazy"/>{% endif %}
-        <div class="pad"><h3>{{ i.name }}</h3>{% if i.description %}<p>{{ i.description }}</p>{% endif %}<p class="public-price">{{ "%.2f"|format(i.selling_price or 0) }} {{ property.currency }}</p>{% if not i.available %}<p class="muted">Currently unavailable</p>{% endif %}</div>
+      <article class="public-card reveal">
+        <div class="media">
+          {% if i.image_path %}<img src="/media/{{ i.image_path }}" alt="{{ i.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ i.name[:1] }}</span>{% endif %}
+        </div>
+        <div class="pad"><h3>{{ i.name }}</h3>{% if i.description %}<p>{{ i.description }}</p>{% endif %}<div class="spacer"></div><p class="public-price">{{ "%.2f"|format(i.selling_price or 0) }} {{ property.currency }}</p>{% if not i.available %}<p class="avail-no">Currently unavailable</p>{% else %}<p class="avail-ok">Available</p>{% endif %}</div>
       </article>
       {% endfor %}
     </div>
@@ -106,9 +183,11 @@
     <h2>Activities &amp; trips</h2>
     <div class="public-grid">
       {% for a in activities %}
-      <article class="public-card">
-        {% if a.image_path %}<img src="/media/{{ a.image_path }}" alt="{{ a.name }}" loading="lazy"/>{% endif %}
-        <div class="pad"><h3>{{ a.name }}</h3>{% if a.description %}<p>{{ a.description }}</p>{% endif %}<p class="public-price">{{ "%.2f"|format(a.unit_price or 0) }} {{ property.currency }}</p></div>
+      <article class="public-card reveal">
+        <div class="media">
+          {% if a.image_path %}<img src="/media/{{ a.image_path }}" alt="{{ a.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ a.name[:1] }}</span>{% endif %}
+        </div>
+        <div class="pad"><h3>{{ a.name }}</h3>{% if a.description %}<p>{{ a.description }}</p>{% endif %}<div class="spacer"></div><p class="public-price">{{ "%.2f"|format(a.unit_price or 0) }} {{ property.currency }}</p></div>
       </article>
       {% endfor %}
     </div>
@@ -119,21 +198,66 @@
     <p class="muted">{{ property.footer }}</p>
   </footer>
 </div>
+
+<div class="bottom-bar" aria-label="Quick actions">
+  {% if property.phone %}<a class="btn ghost" href="tel:{{ property.phone }}">📞 Call</a>{% endif %}
+  {% if property.whatsapp %}<a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener">💬 WhatsApp</a>{% endif %}
+  <a class="btn ok" href="#book">Book</a>
+</div>
+
 {% if turnstile_enabled and turnstile_site_key %}
 <script src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>
 {% endif %}
 <script>
 (function(){
-  var check = document.getElementById('bk-check');
+  // Sensible defaults: today + tomorrow, min = today.
+  function iso(d){ return d.toISOString().slice(0,10); }
+  var now = new Date(), tmr = new Date(Date.now() + 86400000);
+  var ci = document.getElementById('bk-ci'), co = document.getElementById('bk-co');
+  if(ci && !ci.value){ ci.value = iso(now); ci.min = iso(now); }
+  if(co && !co.value){ co.value = iso(tmr); co.min = iso(tmr); }
+  if(ci) ci.addEventListener('change', function(){ if(co){ co.min = ci.value; if(co.value <= ci.value){ var d = new Date(ci.value + 'T12:00:00'); d.setDate(d.getDate() + 1); co.value = iso(d); } } });
+
+  // Guest/room steppers.
+  document.querySelectorAll('[data-step][data-for]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var inp = document.getElementById(btn.getAttribute('data-for')); if(!inp) return;
+      var v = parseInt(inp.value || '1', 10) + parseInt(btn.getAttribute('data-step'), 10);
+      inp.value = Math.max(1, v); inp.dispatchEvent(new Event('change'));
+    });
+  });
+
+  // Room card CTA: prefill capacity into the booking form and scroll to it.
+  document.querySelectorAll('.book-room-btn').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var cap = parseInt(btn.getAttribute('data-capacity') || '1', 10);
+      var g = document.getElementById('bk-guests'); if(g && cap > 0) g.value = cap;
+      var target = document.getElementById('book'); if(target) target.scrollIntoView({behavior:'smooth'});
+      var check = document.getElementById('bk-check'); if(check && ci && ci.value && co && co.value) check.click();
+    });
+  });
+
+  // Availability estimate.
+  var checkBtn = document.getElementById('bk-check');
   var out = document.getElementById('bk-estimate');
-  if(!check || !out) return;
-  check.addEventListener('click', async function(){
-    var ci = document.getElementById('bk-ci').value, co = document.getElementById('bk-co').value;
+  async function runCheck(){
+    if(!checkBtn || !out) return;
     var g = document.getElementById('bk-guests').value, r = document.getElementById('bk-rooms').value;
     out.hidden = false; out.textContent = 'Checking…';
     try{
-      var resp = await fetch('/api/public/availability?check_in=' + encodeURIComponent(ci) + '&check_out=' + encodeURIComponent(co) + '&guests=' + encodeURIComponent(g) + '&rooms=' + encodeURIComponent(r));
+      var resp = await fetch('/api/public/availability?check_in=' + encodeURIComponent(ci.value) + '&check_out=' + encodeURIComponent(co.value) + '&guests=' + encodeURIComponent(g) + '&rooms=' + encodeURIComponent(r));
       var data = await resp.json();
+      // Per-type availability badges on room cards.
+      if(data.per_type){
+        data.per_type.forEach(function(t){
+          document.querySelectorAll('.avail-count[data-room-type]').forEach(function(el){
+            if(el.getAttribute('data-room-type') === t.room_type){
+              el.textContent = t.available_count > 0 ? ' · ' + t.available_count + ' available' : ' · none available for these dates';
+              el.className = 'avail-count ' + (t.available_count > 0 ? 'avail-ok' : 'avail-no');
+            }
+          });
+        });
+      }
       if(!resp.ok || !data.ok){ out.textContent = data.detail || 'Could not check availability.'; return; }
       if(!data.available){ out.textContent = data.reason || 'Not available for these dates.'; return; }
       var e = data.estimate;
@@ -146,7 +270,27 @@
         + 'Estimated total: ' + e.total_amount.toFixed(2) + ' ' + e.currency + '\n'
         + 'No payment taken online — the camp confirms manually.';
     }catch(err){ out.textContent = 'Network error while checking. Please try again or contact us.'; }
-  });
+  }
+  if(checkBtn) checkBtn.addEventListener('click', runCheck);
+
+  // Reveal-on-scroll (disabled by reduced-motion via CSS).
+  if('IntersectionObserver' in window){
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){ if(en.isIntersecting){ en.target.classList.add('in'); io.unobserve(en.target); } });
+    }, {threshold: 0.12});
+    document.querySelectorAll('.reveal').forEach(function(el){ io.observe(el); });
+  } else {
+    document.querySelectorAll('.reveal').forEach(function(el){ el.classList.add('in'); });
+  }
+
+  // Native share when available.
+  var shareBtn = document.getElementById('share-btn');
+  if(shareBtn && navigator.share){
+    shareBtn.hidden = false;
+    shareBtn.addEventListener('click', async function(){
+      try{ await navigator.share({title: document.title, url: location.href}); }catch(e){}
+    });
+  }
 })();
 </script>
 </body>
