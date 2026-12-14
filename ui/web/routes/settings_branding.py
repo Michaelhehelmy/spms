@@ -938,6 +938,13 @@ async def room_public_update(request: Request, room_id: int):
             image_path=form_str(form, "image_path", ""),
             sort_order=form_int(form, "sort_order", 0),
             is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
+            gallery_keys=[
+                cleaned
+                for k in str(form.get("gallery_keys") or "").replace(",", "\n").splitlines()
+                if (cleaned := k.strip().strip('[]",'))
+            ]
+            if str(form.get("gallery_keys") or "").strip()
+            else None,
         )
         deps.add_flash(request, "Room public listing updated.", "success")
     except Exception as e:
@@ -1119,6 +1126,7 @@ def service_catalog(request: Request):
 async def service_catalog_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
+        pw = deps.service_password(request, form)
         services.create_service_catalog_item(
             form_str(form, "name"),
             category=form_str(form, "category", "Service"),
@@ -1127,6 +1135,17 @@ async def service_catalog_add(request: Request):
             taxable=bool(form.get("taxable")),
             active=bool(form.get("active")),
         )
+        _match = next(
+            (i for i in (services.list_service_catalog() or []) if str(i.get("name")) == form_str(form, "name")),
+            None,
+        )
+        if _match:
+            services.update_service_public_fields(
+                int(_match["id"]),
+                pw,
+                image_path=form_str(form, "image_path", ""),
+                is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
+            )
         deps.add_flash(request, "Service catalog item created.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -1147,6 +1166,12 @@ async def service_catalog_edit(request: Request, item_id: int):
             description=form_optional_str(form, "description"),
             taxable=("taxable" in form),
             active=("active" in form),
+        )
+        services.update_service_public_fields(
+            item_id,
+            deps.service_password(request, form),
+            image_path=form_str(form, "image_path", ""),
+            is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
         )
         deps.add_flash(request, "Service catalog item updated.", "success")
     except Exception as e:
@@ -1175,11 +1200,19 @@ def packages(request: Request):
 async def package_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
-        services.create_package(
+        pw = deps.service_password(request, form)
+        pid = services.create_package(
             form_str(form, "name"),
             form_str(form, "description"),
             active=bool(form.get("active", "1")),
         )
+        if pid:
+            services.update_package_public_fields(
+                int(pid),
+                pw,
+                image_path=form_str(form, "image_path", ""),
+                is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
+            )
         deps.add_flash(request, "Package created.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -1197,6 +1230,12 @@ async def package_edit(request: Request, package_id: int):
             name=form_optional_str(form, "name"),
             description=form_optional_str(form, "description"),
             active=bool(form.get("active")),
+        )
+        services.update_package_public_fields(
+            package_id,
+            deps.service_password(request, form),
+            image_path=form_str(form, "image_path", ""),
+            is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
         )
         deps.add_flash(request, "Package updated.", "success")
     except Exception as e:

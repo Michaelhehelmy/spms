@@ -7,62 +7,27 @@
   <script>(function(){try{var p=localStorage.getItem('spms-theme');if(['light','dark','system'].indexOf(p)<0)p='system';var r=p==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePref=p;}catch(e){}})();</script>
   <meta name="description" content="{{ property.tagline or property.name }}"/>
   <title>{{ property.name }} — Rooms, Menu &amp; Booking</title>
+  <link rel="canonical" href="{{ canonical_url }}"/>
+  <meta property="og:type" content="website"/>
+  <meta property="og:title" content="{{ property.name }}"/>
+  <meta property="og:description" content="{{ property.tagline or property.name }}"/>
+  <meta property="og:url" content="{{ canonical_url }}"/>
+  {% if hero_image %}<meta property="og:image" content="{{ canonical_base }}/media/{{ hero_image }}"/>{% endif %}
+  <meta name="twitter:card" content="summary_large_image"/>
   <link rel="stylesheet" href="/static/app.css"/>
   <script type="application/ld+json">
   {"@context":"https://schema.org","@type":"LodgingBusiness","name":{{ property.name|tojson }},"telephone":{{ property.phone|tojson }},"email":{{ property.email|tojson }},"address":{{ property.address|tojson }}}
   </script>
-  <style>
-    html{scroll-behavior:smooth}
-    .public-wrap{max-width:1120px;margin:0 auto;padding:0 16px 96px}
-    .public-bar{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
-    .public-bar-inner{max-width:1120px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:10px}
-    .public-brand{font-weight:800;letter-spacing:-.01em;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .public-nav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
-    .public-nav::-webkit-scrollbar{display:none}
-    .public-nav a{padding:6px 10px;border-radius:999px;border:1px solid var(--line);white-space:nowrap;font-size:13px;color:var(--text);text-decoration:none}
-    .public-nav a:hover{background:var(--accent-soft)}
-    .public-hero{padding:28px 0 8px}
-    .public-hero-bg{border-radius:20px;overflow:hidden;position:relative}
-    .public-hero-bg img.hero-img{width:100%;height:min(46vh,380px);object-fit:cover;display:block}
-    .public-hero h1{font-size:clamp(1.9rem,6vw,3rem);line-height:1.08;margin:14px 0 8px}
-    .chip-row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
-    .chip{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--text);text-decoration:none}
-    a.chip:hover{background:var(--surface-2)}
-    .public-grid{display:grid;grid-template-columns:1fr;gap:16px}
-    @media(min-width:640px){.public-grid{grid-template-columns:repeat(2,1fr)}}
-    @media(min-width:1024px){.public-grid{grid-template-columns:repeat(3,1fr)}}
-    .public-card{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;transition:transform .18s ease,border-color .18s ease}
-    @media(hover:hover){.public-card:hover{transform:translateY(-3px);border-color:var(--line-strong)}}
-    .public-card .media{aspect-ratio:4/3;background:linear-gradient(135deg,var(--surface-2),var(--surface-3));display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-weight:700;font-size:1.4rem}
-    .public-card .media img{width:100%;height:100%;object-fit:cover;display:block}
-    .public-card .pad{padding:14px 16px 16px;display:flex;flex-direction:column;gap:6px;flex:1}
-    .public-card h3{margin:0;font-size:1.05rem}
-    .public-card p{margin:0}
-    .public-price{color:var(--ok);font-weight:800;font-size:1.05rem}
-    .amenities{display:flex;flex-wrap:wrap;gap:6px}
-    .amenity{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);color:var(--text-dim)}
-    .public-card .spacer{flex:1}
-    .avail-ok{color:var(--ok);font-weight:600}
-    .avail-no{color:var(--err);font-weight:600}
-    .public-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-    @media(min-width:720px){.public-form{grid-template-columns:repeat(4,1fr)}}
-    .stepper{display:flex;align-items:stretch;gap:0}
-    .stepper button{width:44px;min-height:44px;padding:0}
-    .stepper input{text-align:center;border-radius:0}
-    .estimate{border:1px dashed var(--line-strong);border-radius:12px;padding:12px 16px;margin-top:12px;white-space:pre-line;background:var(--surface)}
-    .reveal{opacity:0;transform:translateY(14px);transition:opacity .45s ease,transform .45s ease}
-    .reveal.in{opacity:1;transform:none}
-    .bottom-bar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(10px);border-top:1px solid var(--line)}
-    .bottom-bar a,.bottom-bar button{flex:1;text-decoration:none}
-    @media(min-width:720px){.bottom-bar{display:none}.public-wrap{padding-bottom:40px}}
-    section{scroll-margin-top:76px}
-    @media(prefers-reduced-motion:reduce){
-      html{scroll-behavior:auto}
-      .reveal{opacity:1;transform:none;transition:none}
-      .public-card{transition:none}
-      .public-card:hover{transform:none}
-    }
-  </style>
+  {% if property.faq_items %}
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{% for f in property.faq_items %}{"@type":"Question","name":{{ f.q|tojson }},"acceptedAnswer":{"@type":"Answer","text":{{ f.a|tojson }}}}{% if not loop.last %},{% endif %}{% endfor %}]}
+  </script>
+  {% endif %}
+  {% include "public/_style.html" %}
+{% if property.ga_id %}
+  <script async src="https://www.googletagmanager.com/gtag/js?id={{ property.ga_id }}"></script>
+  <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','{{ property.ga_id }}',{anonymize_ip:true});</script>
+  {% endif %}
 </head>
 <body>
 <header class="public-bar">
@@ -91,6 +56,7 @@
       {% if property.phone %}<a class="chip" href="tel:{{ property.phone }}">📞 {{ property.phone }}</a>{% endif %}
       {% if property.email %}<a class="chip" href="mailto:{{ property.email }}">✉️ {{ property.email }}</a>{% endif %}
       {% if property.whatsapp %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener">💬 WhatsApp</a>{% endif %}
+      {% if property.google_business_url %}<a class="chip" href="{{ property.google_business_url }}" target="_blank" rel="noopener">★ Reviews &amp; photos on Google</a>{% endif %}
       <span class="chip">Check-in {{ property.checkin_time }}</span>
       <span class="chip">Check-out {{ property.checkout_time }}</span>
       <button type="button" class="chip" id="share-btn" hidden>↗ Share</button>
@@ -125,10 +91,52 @@
     </div>
   </section>
 
+  {% if gallery_images %}
+  <section id="gallery">
+    <h2>Gallery</h2>
+    <div class="public-grid">
+      {% for img in gallery_images %}
+      <article class="public-card reveal"><div class="media"><img src="/media/{{ img }}?size=card" alt="{{ property.name }}" loading="lazy" decoding="async"/></div></article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if offers.services or offers.packages %}
+  <section id="offers">
+    <h2>Offers &amp; extras</h2>
+    <div class="public-grid">
+      {% for o in offers.packages %}
+      <article class="public-card reveal">
+        <div class="media">{% if o.image_path %}<img src="/media/{{ o.image_path }}?size=card" alt="{{ o.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ o.name[:1] }}</span>{% endif %}</div>
+        <div class="pad"><h3>{{ o.name }}</h3>{% if o.description %}<p>{{ o.description }}</p>{% endif %}
+        {% if o.items %}<p class="muted">{% for i in o.items %}{{ i.name }}{% if i.quantity and i.quantity != 1 %} ×{{ i.quantity }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+        <div class="spacer"></div><p class="public-price">{{ "%.2f"|format(o.estimated_total or 0) }} {{ property.currency }}</p></div>
+      </article>
+      {% endfor %}
+      {% for o in offers.services %}
+      <article class="public-card reveal">
+        <div class="media">{% if o.image_path %}<img src="/media/{{ o.image_path }}?size=card" alt="{{ o.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ o.name[:1] }}</span>{% endif %}</div>
+        <div class="pad"><h3>{{ o.name }}</h3>{% if o.description %}<p>{{ o.description }}</p>{% endif %}<div class="spacer"></div><p class="public-price">{{ "%.2f"|format(o.unit_price or 0) }} {{ property.currency }}</p></div>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
   <section id="book">
     <h2>Check availability &amp; request booking</h2>
     <form method="post" action="/public/book">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <div id="bk-calendar" style="margin:12px 0">
+        <div style="display:flex;align-items:center;gap:10px">
+          <button type="button" id="bk-cal-prev" aria-label="Previous month">‹</button>
+          <strong id="bk-cal-label"></strong>
+          <button type="button" id="bk-cal-next" aria-label="Next month">›</button>
+        </div>
+        <div id="bk-cal-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px"></div>
+        <p class="muted" style="margin-top:6px">Tap a day to set check-in. Numbers show available rooms.</p>
+      </div>
       <div class="public-form">
         <label>Check-in<input type="date" name="check_in" id="bk-ci" required/></label>
         <label>Check-out<input type="date" name="check_out" id="bk-co" required/></label>
@@ -148,6 +156,8 @@
         <label>Notes (optional)<input name="notes"/></label>
       </div>
       <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"/>
+      <input type="hidden" name="utm_json" id="bk-utm" value="{}"/>
+      <input type="hidden" name="gclid" id="bk-gclid" value=""/>
       {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" style="margin:10px 0"></div>{% endif %}
       <p class="muted">No payment is taken online. Send a request — the camp confirms manually and replies with your reference number.</p>
       <button type="submit">Send booking request</button>
@@ -191,6 +201,32 @@
       </article>
       {% endfor %}
     </div>
+  </section>
+  {% endif %}
+
+  {% if property.faq_items %}
+  <section id="faq">
+    <h2>FAQ</h2>
+    {% for f in property.faq_items %}
+    <details class="panel" style="margin-bottom:8px"><summary><strong>{{ f.q }}</strong></summary><p>{{ f.a }}</p></details>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if property.getting_here %}
+  <section id="location">
+    <h2>Location &amp; getting here</h2>
+    <div class="panel"><p style="white-space:pre-line">{{ property.getting_here }}</p>
+    {% if property.address %}<p><a href="https://www.google.com/maps/search/?api=1&amp;query={{ property.address|urlencode }}" target="_blank" rel="noopener">Open in Google Maps</a></p>{% endif %}
+    {% if property.google_business_url %}<p><a href="{{ property.google_business_url }}" target="_blank" rel="noopener">★ Reviews &amp; photos on Google</a></p>{% endif %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if property.policies_lines %}
+  <section id="policies">
+    <h2>Policies</h2>
+    <div class="panel"><ul style="margin:0;padding-left:18px">{% for ln in property.policies_lines %}<li>{{ ln }}</li>{% endfor %}</ul></div>
   </section>
   {% endif %}
 
@@ -261,6 +297,15 @@
       if(!resp.ok || !data.ok){ out.textContent = data.detail || 'Could not check availability.'; return; }
       if(!data.available){ out.textContent = data.reason || 'Not available for these dates.'; return; }
       var e = data.estimate;
+      pushEvent('availability_check', {value: e.total_amount, currency: e.currency});
+      try{
+        var propName = (document.querySelector('.public-hero h1') || {}).textContent || '';
+        var waText = 'Hello ' + propName + ', I would like to book: ' + ci.value + ' to ' + co.value + ', ' + g + ' guest(s), ' + r + ' room(s). Estimated total ' + e.total_amount.toFixed(2) + ' ' + e.currency + '.';
+        document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){
+          var base = a.href.split('?')[0];
+          a.href = base + '?text=' + encodeURIComponent(waText);
+        });
+      }catch(err){}
       out.textContent = 'Available ✓\n'
         + data.rooms.length + ' room(s), ' + data.nights + ' night(s)\n'
         + 'Rooms: ' + e.nightly_subtotal.toFixed(2) + ' ' + e.currency + '\n'
@@ -291,6 +336,89 @@
       try{ await navigator.share({title: document.title, url: location.href}); }catch(e){}
     });
   }
+
+  // Deep links + attribution capture (utm_*/gclid persist for the booking form).
+  (function(){
+    var params = new URLSearchParams(location.search);
+    var attribution = {};
+    params.forEach(function(v, k){ if(k.indexOf('utm_') === 0 || k === 'gclid') attribution[k] = v; });
+    try{
+      var stored = JSON.parse(localStorage.getItem('spms-attribution') || '{}');
+      Object.assign(stored, attribution);
+      if(Object.keys(attribution).length) localStorage.setItem('spms-attribution', JSON.stringify(stored));
+      attribution = stored;
+    }catch(e){}
+    var utmInput = document.getElementById('bk-utm'), gclidInput = document.getElementById('bk-gclid');
+    if(utmInput) utmInput.value = JSON.stringify(attribution);
+    if(gclidInput) gclidInput.value = attribution.gclid || '';
+    function setVal(id, v){ var el = document.getElementById(id); if(el && v) el.value = v; }
+    setVal('bk-ci', params.get('check_in')); setVal('bk-co', params.get('check_out'));
+    setVal('bk-guests', params.get('guests')); setVal('bk-rooms', params.get('rooms'));
+    if(params.get('check_in') && params.get('check_out')){
+      var c = document.getElementById('bk-check'); if(c) setTimeout(function(){ c.click(); }, 50);
+    }
+  })();
+
+  // Click/intent analytics (no-op without GA configured).
+  function pushEvent(name, params){
+    try{ if(window.dataLayer) dataLayer.push(Object.assign({event: name}, params || {})); }catch(e){}
+  }
+  document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){
+    a.addEventListener('click', function(){ pushEvent('whatsapp_click'); });
+  });
+  document.querySelectorAll('a[href^="tel:"]').forEach(function(a){
+    a.addEventListener('click', function(){ pushEvent('call_click'); });
+  });
+  var bkForm = document.querySelector('#book form');
+  if(bkForm) bkForm.addEventListener('submit', function(){ pushEvent('booking_request_submitted'); });
+
+  // Availability calendar.
+  (function(){
+    var grid = document.getElementById('bk-cal-grid'), label = document.getElementById('bk-cal-label');
+    var prev = document.getElementById('bk-cal-prev'), next = document.getElementById('bk-cal-next');
+    var ciIn = document.getElementById('bk-ci'), coIn = document.getElementById('bk-co');
+    if(!grid || !label) return;
+    var cursor = new Date(); cursor.setDate(1);
+    var cache = {};
+    function ymd(d){ return d.toISOString().slice(0,10); }
+    function render(){
+      var y = cursor.getFullYear(), m = cursor.getMonth();
+      var monthStr = y + '-' + String(m + 1).padStart(2, '0');
+      label.textContent = cursor.toLocaleString('en', {month: 'long', year: 'numeric'});
+      grid.innerHTML = '';
+      var firstDow = (new Date(y, m, 1).getDay() + 6) % 7;
+      for(var i = 0; i < firstDow; i++){ var blank = document.createElement('span'); grid.appendChild(blank); }
+      var cover = cache[monthStr];
+      var daysInMonth = new Date(y, m + 1, 0).getDate();
+      for(var day = 1; day <= daysInMonth; day++){
+        (function(dnum){
+          var dt = new Date(y, m, dnum);
+          var ds = ymd(dt);
+          var cell = document.createElement('button');
+          cell.type = 'button';
+          cell.style.cssText = 'min-height:44px;border-radius:8px;font-size:13px';
+          var info = cover ? (cover[ds] || 0) : null;
+          cell.innerHTML = '<strong>' + dnum + '</strong>' + (info === null ? '' : '<br/><small>' + info + ' avail.</small>');
+          cell.addEventListener('click', function(){
+            if(ciIn){ ciIn.value = ds; ciIn.dispatchEvent(new Event('change')); }
+            if(coIn && (!coIn.value || coIn.value <= ds)){ var nx = new Date(dt); nx.setDate(nx.getDate() + 1); coIn.value = ymd(nx); }
+          });
+          grid.appendChild(cell);
+        })(day);
+      }
+      if(!cover){
+        fetch('/api/public/calendar?month=' + monthStr).then(function(r){ return r.json(); }).then(function(data){
+          var map = {};
+          (data.days || []).forEach(function(d){ map[d.date] = d.available; });
+          cache[monthStr] = map;
+          if(monthStr === (cursor.getFullYear() + '-' + String(cursor.getMonth() + 1).padStart(2, '0'))) render();
+        }).catch(function(){});
+      }
+    }
+    if(prev) prev.addEventListener('click', function(){ cursor.setMonth(cursor.getMonth() - 1); render(); });
+    if(next) next.addEventListener('click', function(){ cursor.setMonth(cursor.getMonth() + 1); render(); });
+    render();
+  })();
 })();
 </script>
 </body>

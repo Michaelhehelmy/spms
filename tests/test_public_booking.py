@@ -111,3 +111,57 @@ def test_public_menu_and_activities_only_listed(clean_db):
     assert services.list_public_activities() == []
     services.update_activity_public_fields(aid, "testpass", is_public=True)
     assert [a["name"] for a in services.list_public_activities()] == ["Desert Trip"]
+
+
+def test_seasonal_pricing_applies_rate_rules(clean_db):
+    from app_core import db
+
+    _make_public_room("S1", "Deluxe", 100.0, capacity=4)
+    with db.transaction() as conn:
+        conn.execute(
+            """INSERT INTO rate_rules (name, room_type, start_date, end_date, min_nights, adjustment_type, adjustment_value, priority, active)
+               VALUES ('high-season', 'Deluxe', '2027-01-01', '2027-01-31', 1, 'percent', 50, 1, 1)"""
+        )
+    res = services.public_availability("2027-01-10", "2027-01-12", guests=2, rooms_needed=1)
+    assert res["available"] is True
+    assert res["rooms"][0]["nightly_rate"] == 150.0
+    assert res["estimate"]["nightly_subtotal"] == 300.0
+    # Outside the rule window the base price applies again.
+    res2 = services.public_availability("2027-03-10", "2027-03-12", guests=2, rooms_needed=1)
+    assert res2["rooms"][0]["nightly_rate"] == 100.0
+
+
+def test_availability_calendar_counts(clean_db):
+    _make_public_room("C1", "Deluxe", 100.0, capacity=2)
+    services.create_booking_request("Cal Guest", "1", "", "2027-01-10", "2027-01-12", 1, 1)
+    cal = services.public_availability_calendar("2027-01")
+    by_date = {d["date"]: d for d in cal["days"]}
+    assert by_date["2027-01-09"]["available"] == 1
+    assert by_date["2027-01-10"]["available"] == 1  # pending request does not block
+    services.decide_booking_request(
+        services.list_booking_requests(status="pending")[0]["reference"], True, "testpass"
+    )
+    cal2 = services.public_availability_calendar("2027-01")
+    by_date2 = {d["date"]: d for d in cal2["days"]}
+    assert by_date2["2027-01-10"]["available"] == 0
+    assert by_date2["2027-01-11"]["available"] == 0
+    assert by_date2["2027-01-12"]["available"] == 1
+
+
+def test_public_offers_listing(clean_db):
+    services.create_service_catalog_item("Airport pickup", "Transport", 250.0, "From the airport", True, True)
+    items = services.list_service_catalog()
+    pickup = next(i for i in items if i["name"] == "Airport pickup")
+    assert services.list_public_offers()["services"] == []
+    services.update_service_public_fields(int(pickup["id"]), "testpass", is_public=True)
+    offers = services.list_public_offers()
+    assert [s["name"] for s in offers["services"]] == ["Airport pickup"]
+
+
+def test_cancel_booking_request(clean_db):
+    _make_public_room("X1", "Deluxe", 100.0, capacity=2)
+    booking = services.create_booking_request("Cancel Me", "+20 999", "", "2027-05-01", "2027-05-02", 1, 1)
+    with pytest.raises(ValueError):
+        services.cancel_booking_request(booking["reference"], "000")
+    cancelled = services.cancel_booking_request(booking["reference"], "+20 999")
+    assert cancelled["status"] == "cancelled"

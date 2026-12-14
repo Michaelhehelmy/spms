@@ -20,7 +20,7 @@ from . import paths
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 
 _conn: sqlite3.Connection | None = None
 _lock = threading.RLock()
@@ -2046,6 +2046,40 @@ def _migrate_to_29(conn):
     """)
 
 
+def _migrate_to_30(conn):
+    # Public offers/gallery/tracking (additive): publishable flags + images on
+    # service_catalog/packages, room gallery list, booking UTM/gclid capture.
+    additions = {
+        "service_catalog": [
+            ("image_path", "TEXT NOT NULL DEFAULT ''"),
+            ("is_public", "INTEGER NOT NULL DEFAULT 0"),
+        ],
+        "packages": [
+            ("image_path", "TEXT NOT NULL DEFAULT ''"),
+            ("is_public", "INTEGER NOT NULL DEFAULT 0"),
+        ],
+        "rooms": [
+            ("gallery_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ],
+        "booking_requests": [
+            ("utm_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("gclid", "TEXT NOT NULL DEFAULT ''"),
+        ],
+    }
+    for table, columns in additions.items():
+        try:
+            quoted_table = _quote_sqlite_ident(table)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
+        except Exception:
+            continue
+        for col_name, col_type in columns:
+            if col_name not in cols:
+                try:
+                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
+                except Exception:
+                    pass
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -2078,6 +2112,7 @@ def migrate():
                     _migrate_to_27(conn)
                     _migrate_to_28(conn)
                     _migrate_to_29(conn)
+                    _migrate_to_30(conn)
                 except Exception:
                     pass
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
@@ -2143,6 +2178,8 @@ def migrate():
                     _migrate_to_28(conn)
                 if version < 29:
                     _migrate_to_29(conn)
+                if version < 30:
+                    _migrate_to_30(conn)
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)

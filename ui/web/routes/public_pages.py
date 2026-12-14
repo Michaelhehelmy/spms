@@ -36,6 +36,40 @@ def _public_enabled() -> bool:
         return False
 
 
+def _setting_bool(key: str, default_true: bool = False) -> bool:
+    try:
+        raw = str(services.get_setting(key, "true" if default_true else "false") or "").strip().lower()
+    except Exception:
+        return default_true
+    return raw in {"1", "true", "yes", "on"}
+
+
+def _parse_faq(text: str) -> list[dict]:
+    """Parse catalog FAQ text: blocks separated by blank lines, Q:/A: lines."""
+    items: list[dict] = []
+    current_q: str | None = None
+    current_a: list[str] = []
+
+    def _flush():
+        if current_q:
+            items.append({"q": current_q, "a": " ".join(current_a).strip()})
+
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.lower().startswith("q:"):
+            _flush()
+            current_q = line[2:].strip()
+            current_a = []
+        elif line.lower().startswith("a:") and current_q is not None:
+            current_a.append(line[2:].strip())
+        elif current_q is not None:
+            current_a.append(line)
+    _flush()
+    return [i for i in items if i["q"]]
+
+
 def _property_ctx() -> dict:
     def _s(key, default=""):
         try:
@@ -43,6 +77,7 @@ def _property_ctx() -> dict:
         except Exception:
             return default
 
+    faq_text = _s("faq_text")
     return {
         "name": services.get_app_display_name(),
         "tagline": services.get_app_tagline(),
@@ -54,7 +89,21 @@ def _property_ctx() -> dict:
         "checkout_time": _s("checkout_time", "12:00"),
         "footer": _s("invoice_footer_text", "Thank you for staying with us!"),
         "currency": _s("currency", "") or "EGP",
+        "google_business_url": _s("google_business_url"),
+        "faq_items": _parse_faq(faq_text),
+        "policies_lines": [ln.strip() for ln in _s("policies_text").splitlines() if ln.strip()],
+        "getting_here": _s("getting_here_text"),
+        "ga_id": _s("ga_measurement_id"),
+        "show_menu": _setting_bool("public_show_menu", default_true=True),
+        "show_activities": _setting_bool("public_show_activities", default_true=True),
+        "show_offers": _setting_bool("public_show_offers", default_true=True),
     }
+
+
+def _room_type_slug(room_type: str) -> str:
+    import re as _re
+
+    return _re.sub(r"[^a-z0-9]+", "-", str(room_type or "").lower()).strip("-")
 
 
 def _require_public():
@@ -67,18 +116,75 @@ def _cache(response: Response, max_age: int) -> Response:
     return response
 
 
+def _gallery_images() -> list[str]:
+    out: list[str] = []
+    for room in services.list_public_rooms():
+        for key in [room.get("image_path") or ""] + list(_room_gallery(room)):
+            k = str(key or "").strip()
+            if k and k not in out:
+                out.append(k)
+    return out[:24]
+
+
+def _room_gallery(room: dict) -> list[str]:
+    import json as _json
+
+    try:
+        raw = _json.loads(str(room.get("gallery_json") or "[]"))
+    except Exception:
+        return []
+    return [str(x) for x in raw if str(x).strip()] if isinstance(raw, list) else []
+
+
 @router.get("/public")
 def public_site(request: Request):
     _require_public()
+    prop = _property_ctx()
+    menu = services.list_public_menu()
     ctx = {
         "title": services.get_app_display_name(),
-        "property": _property_ctx(),
+        "property": prop,
         "room_types": services.public_room_types(),
-        "menu_meals": services.list_public_menu()["meals"],
-        "menu_items": services.list_public_menu()["items"],
-        "activities": services.list_public_activities(),
+        "menu_meals": menu["meals"] if prop["show_menu"] else [],
+        "menu_items": menu["items"] if prop["show_menu"] else [],
+        "activities": services.list_public_activities() if prop["show_activities"] else [],
+        "offers": services.list_public_offers() if prop["show_offers"] else {"services": [], "packages": []},
+        "gallery_images": _gallery_images(),
+        "canonical_base": _base_url(request),
+        "canonical_url": _base_url(request) + "/public",
+        "hero_image": next((t.get("image_path") for t in services.public_room_types() if t.get("image_path")), ""),
     }
     return _cache(render(request, "public/site.html", ctx), 60)
+
+
+@router.get("/public/rooms/{slug}")
+def public_room_type_page(request: Request, slug: str):
+    _require_public()
+    prop = _property_ctx()
+    match = next(
+        (t for t in services.public_room_types() if _room_type_slug(str(t.get("room_type") or "")) == slug),
+        None,
+    )
+    if match is None:
+        raise HTTPException(status_code=404, detail="Room type not found")
+    rooms = [r for r in services.list_public_rooms() if _room_type_slug(str(r.get("room_type") or "")) == slug]
+    gallery: list[str] = []
+    for room in rooms:
+        for key in [room.get("image_path") or ""] + _room_gallery(room):
+            k = str(key or "").strip()
+            if k and k not in gallery:
+                gallery.append(k)
+    ctx = {
+        "title": f"{match['room_type']} — {prop['name']}",
+        "property": prop,
+        "room_type": match,
+        "rooms": rooms,
+        "gallery_images": gallery[:12],
+        "canonical_base": _base_url(request),
+        "canonical_url": _base_url(request) + "/public/rooms/" + slug,
+        "hero_image": match.get("image_path") or "",
+    }
+    return _cache(render(request, "public/room_type.html", ctx), 60)
 
 
 def _base_url(request: Request) -> str:
@@ -117,19 +223,35 @@ def sitemap_xml(request: Request):
 @router.get("/api/public/catalog")
 def public_catalog(request: Request):
     _require_public()
+    prop = _property_ctx()
     return _cache(
         JSONResponse(
             {
                 "ok": True,
-                "property": _property_ctx(),
+                "property": prop,
                 "room_types": services.public_room_types(),
-                "menu_meals": services.list_public_menu()["meals"],
-        "menu_items": services.list_public_menu()["items"],
-                "activities": services.list_public_activities(),
+                "menu": services.list_public_menu() if prop["show_menu"] else {"meals": [], "items": []},
+                "activities": services.list_public_activities() if prop["show_activities"] else [],
+                "offers": services.list_public_offers() if prop["show_offers"] else {"services": [], "packages": []},
             }
         ),
         60,
     )
+
+
+@router.get("/api/public/calendar")
+def public_calendar(request: Request, month: str = ""):
+    _require_public()
+    try:
+        deps.enforce_auth_rate_limit(request, scope="public-availability")
+    except HTTPException:
+        raise
+    try:
+        result = services.public_availability_calendar(month)
+    except Exception:
+        deps.record_auth_failure(request, scope="public-availability")
+        return _cache(JSONResponse({"ok": False, "detail": "Invalid month (use YYYY-MM)"}, status_code=400), 0)
+    return _cache(JSONResponse({"ok": True, **result}), 60)
 
 
 @router.get("/api/public/availability")
@@ -197,6 +319,8 @@ async def public_book(request: Request):
             rooms_i,
             room_type=_f("room_type"),
             notes=_f("notes"),
+            utm_json=_f("utm_json", "{}") or "{}",
+            gclid=_f("gclid"),
         )
     except ValueError as e:
         return _fail(str(e))
@@ -213,6 +337,34 @@ async def public_book(request: Request):
     return r
 
 
+@router.get("/public/booking/{reference}.ics")
+def public_booking_ics(request: Request, reference: str, phone: str = ""):
+    _require_public()
+    booking = services.get_booking_request(reference, phone=phone or None)
+    if booking is None:
+        raise HTTPException(status_code=404, detail="Booking not found")
+
+    def _dt(date_str: str) -> str:
+        return str(date_str or "").replace("-", "")
+
+    prop = _property_ctx()
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//SPMS OS//Public Booking//EN",
+        "BEGIN:VEVENT",
+        f"UID:{reference}@spmsos",
+        f"DTSTART;VALUE=DATE:{_dt(booking['check_in_date'])}",
+        f"DTEND;VALUE=DATE:{_dt(booking['check_out_date'])}",
+        f"SUMMARY:{prop['name']} — booking {reference}",
+        "END:VEVENT",
+        "END:VCALENDAR",
+    ]
+    resp = Response(content="\r\n".join(lines) + "\r\n", media_type="text/calendar")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{reference}.ics"'
+    return _cache(resp, 60)
+
+
 @router.get("/public/booking/{reference}")
 def public_booking_status(request: Request, reference: str, phone: str = ""):
     _require_public()
@@ -221,6 +373,23 @@ def public_booking_status(request: Request, reference: str, phone: str = ""):
         raise HTTPException(status_code=404, detail="Booking not found")
     ctx = {"title": f"Booking {reference}", "booking": booking, "property": _property_ctx()}
     return _cache(render(request, "public/booking.html", ctx), 30)
+
+
+@router.post("/public/booking/{reference}/cancel")
+async def public_booking_cancel(request: Request, reference: str):
+    _require_public()
+    from ui.web import deps as _deps
+
+    form = await _deps.get_form(request)
+    phone = str(form.get("phone") or "").strip()
+    try:
+        services.cancel_booking_request(reference, phone)
+        _deps.add_flash(request, "Booking request cancelled.", "success")
+    except Exception as e:
+        _deps.add_flash(request, str(e), "error")
+    r = _deps.redirect(f"/public/booking/{reference}?phone={phone}")
+    _deps.save_session(r, _deps.get_session(request))
+    return r
 
 
 @router.get("/media/{key:path}")
@@ -240,9 +409,18 @@ def media_serve(request: Request, key: str):
         expected_prefix = ""
     if expected_prefix and not clean_key.startswith(expected_prefix):
         raise HTTPException(status_code=404, detail="Media not found")
-    try:
-        data = storage.get_storage().get_bytes(clean_key)
-    except Exception:
+    size = str(request.query_params.get("size") or "").strip().lower()
+    candidates = [clean_key]
+    if size in ("card", "hero") and clean_key.endswith(".webp"):
+        candidates.insert(0, clean_key[: -len(".webp")] + f".{size}.webp")
+    data = None
+    for candidate in candidates:
+        try:
+            data = storage.get_storage().get_bytes(candidate)
+            break
+        except Exception:
+            continue
+    if data is None:
         raise HTTPException(status_code=404, detail="Media not found")
     resp = Response(content=data, media_type=media_type)
     resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
@@ -275,9 +453,49 @@ async def public_media_upload(request: Request):
     if sniffed is None:
         raise HTTPException(status_code=400, detail="Only JPEG, PNG, or WebP images are supported.")
     ext, _mime = sniffed
-    key = storage.storage_key_for_artifact("media", f"{uuid.uuid4().hex}{ext}", tenant_prefix=True)
+    stem = uuid.uuid4().hex
+    key = storage.storage_key_for_artifact("media", f"{stem}{ext}", tenant_prefix=True)
     storage.get_storage().put_bytes(key, bytes(data))
-    return {"ok": True, "key": key, "url": f"/media/{key}"}
+    # Best-effort optimization via Pillow when available: EXIF-transposed,
+    # EXIF-stripped WebP main (<=1600w) + card (640w) / hero (1200w) thumbs.
+    # Any failure keeps the original upload (sniff-validated) untouched.
+    thumbs: list[str] = []
+    try:
+        import io as _io
+
+        from PIL import Image, ImageOps
+
+        with Image.open(_io.BytesIO(bytes(data))) as img:
+            transposed = ImageOps.exif_transpose(img)
+            if transposed is None:
+                raise ValueError("Could not process image")
+            img = transposed
+            if img.mode not in ("RGB", "RGBA"):
+                img = img.convert("RGB")
+            base_key = key[: -len(ext)] if ext else key
+            for suffix, width in (("", 1600), (".card", 640), (".hero", 1200)):
+                variant = img.copy()
+                if variant.width > width:
+                    variant.thumbnail((width, width))
+                buf = _io.BytesIO()
+                variant.save(buf, format="WEBP", quality=80)
+                variant_key = f"{base_key}{suffix}.webp"
+                storage.get_storage().put_bytes(variant_key, buf.getvalue())
+                if suffix:
+                    thumbs.append(variant_key)
+            key = f"{base_key}.webp"
+    except Exception:
+        thumbs = []
+    return {"ok": True, "key": key, "url": f"/media/{key}", "thumbs": thumbs}
+
+
+@router.get("/booking-requests/export.csv")
+def booking_requests_export(request: Request):
+    if not deps.is_unlocked(request):
+        return guarded_unlock_redirect(request, "/booking-requests/export.csv", "Unlock required to export bookings.")
+    resp = Response(content=services.export_confirmed_bookings_csv(), media_type="text/csv")
+    resp.headers["Content-Disposition"] = 'attachment; filename="confirmed-bookings.csv"'
+    return resp
 
 
 @router.get("/booking-requests")

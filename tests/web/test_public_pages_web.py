@@ -80,9 +80,9 @@ def test_public_page_mobile_markers(client):
     assert "google.com/maps/search" in r.text
     assert "tel:" in r.text
     assert "IntersectionObserver" in r.text
-    tpl = (
-        Path(__file__).resolve().parents[2] / "ui" / "web" / "templates" / "public" / "site.html"
-    ).read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parents[2]
+    tpl = (root / "ui" / "web" / "templates" / "public" / "site.html").read_text(encoding="utf-8")
+    tpl += (root / "ui" / "web" / "templates" / "public" / "_style.html").read_text(encoding="utf-8")
     assert "prefers-reduced-motion" in tpl
     assert "unpkg.com" not in tpl and "cdn." not in tpl
 
@@ -187,3 +187,83 @@ def test_media_cross_tenant_key_404(client):
     _enable_public_with_room()
     r = client.get("/media/tenants/other-camp/medias/nope.png")
     assert r.status_code == 404
+
+
+def test_room_type_page_and_seo(client):
+    _enable_public_with_room()
+    services.set_setting("faq_text", "Q: Are pets allowed?\nA: Small dogs welcome.\n\nQ: Parking?\nA: Free on site.")
+    services.set_setting("google_business_url", "https://www.google.com/maps/place/Acacia")
+    r = client.get("/public/rooms/deluxe")
+    assert r.status_code == 200
+    assert 'rel="canonical"' in r.text
+    assert "/public/rooms/deluxe" in r.text
+    assert '"@type":"Room"' in r.text
+    missing = client.get("/public/rooms/no-such-type")
+    assert missing.status_code == 404
+
+    home = client.get("/public")
+    assert "Are pets allowed?" in home.text
+    assert '"@type":"FAQPage"' in home.text
+    assert "https://www.google.com/maps/place/Acacia" in home.text
+
+
+def test_calendar_api_and_ics_and_export(client):
+    _enable_public_with_room()
+    cal = client.get("/api/public/calendar", params={"month": "2027-01"})
+    assert cal.status_code == 200
+    days = cal.json()["days"]
+    assert len(days) == 31
+    assert days[0]["total"] >= 1
+
+    booking = services.create_booking_request(
+        "Export Guest", "+20 555", "export@example.com", "2027-07-01", "2027-07-03", 2, 1,
+        utm_json='{"utm_source":"google","utm_medium":"cpc","utm_campaign":"summer"}', gclid="gclid-123",
+    )
+    ics = client.get(f"/public/booking/{booking['reference']}.ics", params={"phone": "+20 555"})
+    assert ics.status_code == 200
+    assert "BEGIN:VEVENT" in ics.text
+    assert booking["reference"] in ics.text
+
+    token = set_session(client, unlocked=True)
+    exported = client.get("/booking-requests/export.csv", headers={"x-csrf-token": token})
+    # Confirm first so the confirmed-only export includes it.
+    from tests.web.conftest import get_csrf as _gc
+
+    inbox = client.get("/booking-requests")
+    csrf = _gc(inbox.text) or token
+    client.post(
+        f"/booking-requests/{booking['reference']}/confirm",
+        data={"csrf": csrf, "password": "testpass"},
+        follow_redirects=False,
+    )
+    exported = client.get("/booking-requests/export.csv")
+    assert exported.status_code == 200
+    assert booking["reference"] in exported.text
+    assert "gclid-123" in exported.text
+    assert "summer" in exported.text
+    assert "Export Guest" not in exported.text
+    assert "export@example.com" not in exported.text
+
+
+def test_media_upload_generates_thumbs(client):
+    import io as _io
+
+    from PIL import Image
+
+    _enable_public_with_room()
+    token = set_session(client, unlocked=True)
+    buf = _io.BytesIO()
+    Image.new("RGB", (32, 24), (200, 100, 50)).save(buf, format="PNG")
+    r = client.post(
+        "/settings/public-media/upload",
+        data={"csrf": token},
+        files={"file": ("room.png", buf.getvalue(), "image/png")},
+        headers={"Accept": "application/json"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["key"].endswith(".webp")
+    assert body["thumbs"]
+    card = client.get(f"{body['url']}?size=card")
+    assert card.status_code == 200
+    assert card.headers.get("content-type", "").startswith("image/webp")

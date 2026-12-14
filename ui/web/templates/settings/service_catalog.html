@@ -11,6 +11,7 @@
       <label>Description<input name="description" placeholder="Optional description"/></label>
       <label><input type="checkbox" name="taxable" checked/> Taxable</label>
       <label><input type="checkbox" name="active" checked/> Active</label>
+      <div class="row"><label><input type="checkbox" name="is_public" value="1"/> List on public page</label><label>Public image key<input name="image_path" id="svc-img" placeholder="upload → key"/></label></div><input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="svc-img"/>
       <label>Super password<input type="password" name="password" required/></label>
       <button class="ok" type="submit">Create service</button>
     </form>
@@ -43,6 +44,7 @@
             <label>Description<input name="description" value="{{it.description or ''}}"/></label>
             <label><input type="checkbox" name="taxable" {% if it.taxable %}checked{% endif %}/> Taxable</label>
             <label><input type="checkbox" name="active" {% if it.active %}checked{% endif %}/> Active</label>
+            <div class="row"><label><input type="checkbox" name="is_public" value="1" {% if it.is_public %}checked{% endif %}/> List on public page</label><label>Public image key<input name="image_path" id="svc-img-{{it.id}}" value="{{it.image_path or ''}}"/></label></div><input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="svc-img-{{it.id}}"/>
             <label>Super password<input type="password" name="password" required/></label>
             <button type="submit">Save</button>
           </form>

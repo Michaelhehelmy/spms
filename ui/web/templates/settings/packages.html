@@ -9,6 +9,7 @@
       <label>Name<input name="name" required/></label>
       <label>Description<textarea name="description" rows="2"></textarea></label>
       <label><input type="checkbox" name="active" checked/> Active</label>
+      <div class="row"><label><input type="checkbox" name="is_public" value="1"/> List on public page</label><label>Public image key<input name="image_path" id="pkg-img" placeholder="upload → key"/></label></div><input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="pkg-img"/>
       <label>Super password<input type="password" name="password" required/></label>
       <button class="ok" type="submit">Create package</button>
     </form>
@@ -28,7 +29,8 @@
     <summary><strong>#{{p.id}} {{p.name}}</strong> — {{'active' if p.active else 'inactive'}} · {{(p.items or [])|length}} item(s) · est. {{'%.2f'|format(p.estimated_total or 0)}} (ex-tax)</summary>
     {% if p.description %}<p class="muted">{{p.description}}</p>{% endif %}
     <form method="post" action="/settings/packages/{{p.id}}/edit" style="margin:8px 0"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-      <div class="row"><label>Name<input name="name" value="{{p.name}}"/></label><label><input type="checkbox" name="active" {% if p.active %}checked{% endif %}/> Active</label></div>
+      <div class="row"><label>Name<input name="name" value="{{p.name}}"/></label><label><input type="checkbox" name="active" {% if p.active %}checked{% endif %}/> Active</label>
+      <div class="row"><label><input type="checkbox" name="is_public" value="1" {% if p.is_public %}checked{% endif %}/> List on public page</label><label>Public image key<input name="image_path" id="pkg-img-{{p.id}}" value="{{p.image_path or ''}}"/></label></div><input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="pkg-img-{{p.id}}"/></div>
       <label>Description<input name="description" value="{{p.description}}"/></label>
       <label>Super password<input type="password" name="password" required/></label>
       <button type="submit">Save package</button>

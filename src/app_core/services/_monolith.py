@@ -1714,7 +1714,7 @@ def update_room_type(room_id, new_type, password):
 
 
 def update_room_public_fields(
-    room_id, password, *, description=None, capacity_guests=None, amenities=None, size_sqm=None, image_path=None, sort_order=None, is_public=None
+    room_id, password, *, description=None, capacity_guests=None, amenities=None, size_sqm=None, image_path=None, sort_order=None, is_public=None, gallery_keys=None
 ):
     _require_super_password(password)
     updates = []
@@ -1734,6 +1734,9 @@ def update_room_public_fields(
         updates.append(("UPDATE rooms SET size_sqm=? WHERE id=?", (size, int(room_id))))
     if image_path is not None:
         updates.append(("UPDATE rooms SET image_path=? WHERE id=?", (str(image_path).strip()[:300], int(room_id))))
+    if gallery_keys is not None:
+        clean = [str(k).strip()[:300] for k in list(gallery_keys)[:12] if str(k).strip()]
+        updates.append(("UPDATE rooms SET gallery_json=? WHERE id=?", (json.dumps(clean), int(room_id))))
     if sort_order is not None:
         updates.append(("UPDATE rooms SET sort_order=? WHERE id=?", (int(sort_order), int(room_id))))
     if is_public is not None:
@@ -1760,6 +1763,14 @@ _PUBLIC_FIELD_SQL = {
         "image_path": "UPDATE activities SET image_path=? WHERE id=?",
         "is_public": "UPDATE activities SET is_public=? WHERE id=?",
     },
+    "service_catalog": {
+        "image_path": "UPDATE service_catalog SET image_path=? WHERE id=?",
+        "is_public": "UPDATE service_catalog SET is_public=? WHERE id=?",
+    },
+    "packages": {
+        "image_path": "UPDATE packages SET image_path=? WHERE id=?",
+        "is_public": "UPDATE packages SET is_public=? WHERE id=?",
+    },
 }
 
 
@@ -1783,6 +1794,8 @@ def _public_field_updater(table):
 update_inventory_public_fields = _public_field_updater("inventory")
 update_meal_public_fields = _public_field_updater("meals")
 update_activity_public_fields = _public_field_updater("activities")
+update_service_public_fields = _public_field_updater("service_catalog")
+update_package_public_fields = _public_field_updater("packages")
 
 
 def list_public_rooms():
@@ -1904,8 +1917,25 @@ def public_availability(check_in, check_out, guests=1, rooms_needed=1):
     )
     # Exact allocation: choose rooms_i rooms minimizing gross price subject to
     # total capacity >= guests (DP over count x capped capacity).
+    # Nightly rates honor rate plans/rules via resolve_reservation_pricing
+    # (seasonal pricing), falling back to base_price.
+    _rates: dict[int, float] = {}
+
+    def _nightly(room) -> float:
+        rid = int(room["id"])
+        if rid not in _rates:
+            base = float(room.get("base_price") or 0)
+            try:
+                snap = resolve_reservation_pricing(
+                    rid, None, check_in, check_out, base, source="Website"
+                )
+                _rates[rid] = float((snap.get("pricing") or {}).get("rule_resolved_nightly") or base)
+            except Exception:
+                _rates[rid] = base
+        return _rates[rid]
+
     def _gross(room):
-        net = round(float(room.get("base_price") or 0) * nights, 2)
+        net = round(_nightly(room) * nights, 2)
         return float(calculate_charge_tax("accommodation", net, nights).get("gross") or 0)
 
     dp: dict[tuple[int, int], tuple[float, tuple]] = {(0, 0): (0.0, ())}
@@ -1943,7 +1973,7 @@ def public_availability(check_in, check_out, guests=1, rooms_needed=1):
     subtotal = service_amt = vat_amt = city_amt = total = 0.0
     chosen_out = []
     for room in chosen:
-        net = round(float(room.get("base_price") or 0) * nights, 2)
+        net = round(_nightly(room) * nights, 2)
         tax = calculate_charge_tax("accommodation", net, nights)
         subtotal += net
         service_amt += float(tax.get("service") or 0)
@@ -1956,6 +1986,7 @@ def public_availability(check_in, check_out, guests=1, rooms_needed=1):
                 "room_number": room.get("room_number"),
                 "room_type": room.get("room_type"),
                 "base_price": float(room.get("base_price") or 0),
+                "nightly_rate": round(_nightly(room), 2),
                 "capacity_guests": int(room.get("capacity_guests") or 0),
             }
         )
@@ -1988,7 +2019,7 @@ def _booking_request_dict(row):
 
 
 def create_booking_request(
-    guest_name, guest_phone, guest_email, check_in, check_out, guests, rooms_needed, room_type="", notes=""
+    guest_name, guest_phone, guest_email, check_in, check_out, guests, rooms_needed, room_type="", notes="", utm_json="", gclid=""
 ):
     name = str(guest_name or "").strip()
     if not name:
@@ -2019,8 +2050,8 @@ def create_booking_request(
             """INSERT INTO booking_requests
             (reference, tenant_id, guest_name, guest_phone, guest_email, room_type, room_ids_json,
              check_in_date, check_out_date, nights, guests, rooms_count, nightly_subtotal,
-             service_amount, vat_amount, city_tax_amount, total_amount, currency, status, notes)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+             service_amount, vat_amount, city_tax_amount, total_amount, currency, status, notes, utm_json, gclid)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 reference,
                 tenant_id,
@@ -2042,6 +2073,8 @@ def create_booking_request(
                 est["currency"],
                 "pending",
                 str(notes or "").strip()[:1000],
+                str(utm_json or "{}")[:2000],
+                str(gclid or "").strip()[:200],
             ),
         )
     _audit("booking_request_create", "booking_request", reference, f"rooms={avail['rooms_needed']} guests={avail['guests']}")
@@ -2113,6 +2146,121 @@ def decide_booking_request(reference, approve, password):
         )
     _audit("booking_request_confirm", "booking_request", reference, f"reservations={reservation_ids}")
     return get_booking_request(reference)
+
+
+def cancel_booking_request(reference, phone):
+    """Guest-cancel a pending request (phone must match the request's phone)."""
+    row = get_booking_request(reference, phone=phone)
+    if row is None:
+        raise ValueError("Booking not found for the given phone.")
+    if str(row.get("status") or "") != "pending":
+        raise ValueError("Only pending booking requests can be cancelled online.")
+    decided_at = datetime.now().strftime(DATETIME_FMT)
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE booking_requests SET status='cancelled', decided_at=? WHERE reference=?",
+            (decided_at, reference),
+        )
+    _audit("booking_request_cancel", "booking_request", reference, "guest")
+    return get_booking_request(reference)
+
+
+def public_availability_calendar(month: str):
+    """Per-day listed-room availability counts for a YYYY-MM month (public-safe)."""
+    import calendar as _calendar
+
+    first = datetime.strptime(str(month or ""), "%Y-%m")
+    days_in_month = _calendar.monthrange(first.year, first.month)[1]
+    listed_ids = {int(r["id"]) for r in list_public_rooms()}
+    days = []
+    for day_num in range(1, days_in_month + 1):
+        day = first.replace(day=day_num).strftime(DATE_FMT)
+        nxt = (first.replace(day=day_num) + timedelta(days=1)).strftime(DATE_FMT)
+        try:
+            avail_ids = {int(r["id"]) for r in get_rooms_available_between(day, nxt)}
+        except Exception:
+            avail_ids = set()
+        days.append(
+            {
+                "date": day,
+                "available": len(listed_ids & avail_ids),
+                "total": len(listed_ids),
+            }
+        )
+    return {"month": first.strftime("%Y-%m"), "days": days}
+
+
+def list_public_offers():
+    """Public offers: listed services + listed packages with item totals."""
+    services_list = [
+        dict(r)
+        for r in db.connect()
+        .execute(
+            "SELECT id, name, description, category, unit_price, image_path FROM service_catalog "
+            "WHERE active=1 AND is_public=1 ORDER BY category ASC, name ASC"
+        )
+        .fetchall()
+    ]
+    packages = []
+    for pkg in list_packages(active_only=True):
+        if not int(pkg.get("is_public") or 0):
+            continue
+        packages.append(
+            {
+                "id": pkg["id"],
+                "name": pkg.get("name"),
+                "description": pkg.get("description") or "",
+                "image_path": pkg.get("image_path") or "",
+                "estimated_total": pkg.get("estimated_total") or 0,
+                "items": [
+                    {
+                        "name": i.get("service_name") or i.get("description") or "",
+                        "quantity": i.get("quantity") or 1,
+                        "unit_price": i.get("unit_price")
+                        if i.get("unit_price") is not None
+                        else i.get("service_unit_price"),
+                    }
+                    for i in (pkg.get("items") or [])
+                ],
+            }
+        )
+    return {"services": services_list, "packages": packages}
+
+
+def export_confirmed_bookings_csv() -> str:
+    """Ads offline-conversion export: confirmed bookings, no guest PII."""
+    import io as _io
+
+    buf = _io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        ["reference", "created_at", "check_in", "check_out", "status", "total_amount", "currency", "gclid", "utm_source", "utm_medium", "utm_campaign"]
+    )
+    for row in list_booking_requests(status="confirmed", limit=500):
+        if row is None:
+            continue
+        try:
+            utm = json.loads(row.get("utm_json") or "{}")
+            if not isinstance(utm, dict):
+                utm = {}
+        except Exception:
+            utm = {}
+        writer.writerow(
+            [
+                row.get("reference"),
+                row.get("created_at"),
+                row.get("check_in_date"),
+                row.get("check_out_date"),
+                row.get("status"),
+                row.get("total_amount"),
+                row.get("currency"),
+                row.get("gclid") or "",
+                utm.get("utm_source") or "",
+                utm.get("utm_medium") or "",
+                utm.get("utm_campaign") or "",
+            ]
+        )
+    return buf.getvalue()
 
 
 # ═══════════════════════════════════════════════════════════════════════════

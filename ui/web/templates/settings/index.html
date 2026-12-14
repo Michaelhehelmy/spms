@@ -173,6 +173,7 @@
       <input name="description" value="{{r.description or ''}}" placeholder="Public description" style="width:200px"/>
       <input name="amenities" value="{{r.amenities or ''}}" placeholder="Amenities (comma separated)" style="width:200px"/>
       <input name="image_path" id="room-img-{{r.id}}" value="{{r.image_path or ''}}" placeholder="Image key" style="width:210px"/>
+      <input name="gallery_keys" value="{{ r.gallery_json or '' }}" placeholder="Gallery keys (comma separated)" style="width:260px"/>
       <input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="room-img-{{r.id}}" title="Upload image"/>
       <button type="submit">Save public</button>
     </form></td></tr>
