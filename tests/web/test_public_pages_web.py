@@ -44,6 +44,17 @@ def test_public_page_and_catalog(client):
     assert body["property"]["phone"] == "+20 100 200 3000"
 
 
+def test_root_redirects_to_public_on_alias_host(client, monkeypatch):
+    _enable_public_with_room()
+    monkeypatch.setenv("SPMS_TENANT_HOST_ALIASES", "acaciacamp.com=local-default")
+    r = client.get("/", headers={"Host": "acaciacamp.com"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers.get("location") == "/public"
+    # Non-alias hosts keep serving the app dashboard at root.
+    r2 = client.get("/", headers={"Host": "testserver"}, follow_redirects=False)
+    assert r2.status_code == 200
+
+
 def test_robots_and_sitemap(client):
     _enable_public_with_room()
     robots = client.get("/robots.txt")

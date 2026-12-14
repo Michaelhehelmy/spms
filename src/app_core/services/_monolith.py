@@ -1717,63 +1717,72 @@ def update_room_public_fields(
     room_id, password, *, description=None, capacity_guests=None, amenities=None, size_sqm=None, image_path=None, sort_order=None, is_public=None
 ):
     _require_super_password(password)
-    sets, params = [], []
+    updates = []
     if description is not None:
-        sets.append("description=?")
-        params.append(str(description).strip()[:2000])
+        updates.append(("UPDATE rooms SET description=? WHERE id=?", (str(description).strip()[:2000], int(room_id))))
     if capacity_guests is not None:
         cap = int(capacity_guests)
         if cap < 1:
             raise ValueError("Capacity must be at least 1 guest.")
-        sets.append("capacity_guests=?")
-        params.append(cap)
+        updates.append(("UPDATE rooms SET capacity_guests=? WHERE id=?", (cap, int(room_id))))
     if amenities is not None:
-        sets.append("amenities=?")
-        params.append(str(amenities).strip()[:500])
+        updates.append(("UPDATE rooms SET amenities=? WHERE id=?", (str(amenities).strip()[:500], int(room_id))))
     if size_sqm is not None:
         size = float(size_sqm)
         if size < 0:
             raise ValueError("Size cannot be negative.")
-        sets.append("size_sqm=?")
-        params.append(size)
+        updates.append(("UPDATE rooms SET size_sqm=? WHERE id=?", (size, int(room_id))))
     if image_path is not None:
-        sets.append("image_path=?")
-        params.append(str(image_path).strip()[:300])
+        updates.append(("UPDATE rooms SET image_path=? WHERE id=?", (str(image_path).strip()[:300], int(room_id))))
     if sort_order is not None:
-        sets.append("sort_order=?")
-        params.append(int(sort_order))
+        updates.append(("UPDATE rooms SET sort_order=? WHERE id=?", (int(sort_order), int(room_id))))
     if is_public is not None:
-        sets.append("is_public=?")
-        params.append(1 if is_public else 0)
-    if not sets:
+        updates.append(("UPDATE rooms SET is_public=? WHERE id=?", (1 if is_public else 0, int(room_id))))
+    if not updates:
         return
-    params.append(int(room_id))
     with db.transaction() as conn:
-        conn.execute("UPDATE rooms SET " + ", ".join(sets) + " WHERE id=?", tuple(params))
-    _audit("room_public_update", "room", room_id, ",".join(s.split("=")[0] for s in sets))
+        for _sql, _params in updates:
+            conn.execute(_sql, _params)
+    _audit("room_public_update", "room", room_id, f"{len(updates)} field(s)")
 
 
-def _public_field_updater(table, id_column, allowed):
+_PUBLIC_FIELD_SQL = {
+    "inventory": {
+        "description": "UPDATE inventory SET description=? WHERE id=?",
+        "image_path": "UPDATE inventory SET image_path=? WHERE id=?",
+        "is_public": "UPDATE inventory SET is_public=? WHERE id=?",
+    },
+    "meals": {
+        "image_path": "UPDATE meals SET image_path=? WHERE id=?",
+        "is_public": "UPDATE meals SET is_public=? WHERE id=?",
+    },
+    "activities": {
+        "image_path": "UPDATE activities SET image_path=? WHERE id=?",
+        "is_public": "UPDATE activities SET is_public=? WHERE id=?",
+    },
+}
+
+
+def _public_field_updater(table):
     def _update(entity_id, password, **fields):
         _require_super_password(password)
-        sets, params = [], []
-        for key in allowed:
-            if key in fields and fields[key] is not None:
-                sets.append(f"{key}=?")
-                params.append(1 if key == "is_public" and fields[key] else fields[key] if key != "is_public" else 0)
-        if not sets:
-            return
-        params.append(int(entity_id))
+        statements = _PUBLIC_FIELD_SQL[table]
+        applied = []
         with db.transaction() as conn:
-            conn.execute(f"UPDATE {table} SET " + ", ".join(sets) + f" WHERE {id_column}=?", tuple(params))
-        _audit(f"{table}_public_update", table, entity_id, ",".join(s.split("=")[0] for s in sets))
+            for key, sql in statements.items():
+                if key in fields and fields[key] is not None:
+                    value = (1 if fields[key] else 0) if key == "is_public" else fields[key]
+                    conn.execute(sql, (value, int(entity_id)))
+                    applied.append(key)
+        if applied:
+            _audit(f"{table}_public_update", table, entity_id, ",".join(applied))
 
     return _update
 
 
-update_inventory_public_fields = _public_field_updater("inventory", "id", ("description", "image_path", "is_public"))
-update_meal_public_fields = _public_field_updater("meals", "id", ("image_path", "is_public"))
-update_activity_public_fields = _public_field_updater("activities", "id", ("image_path", "is_public"))
+update_inventory_public_fields = _public_field_updater("inventory")
+update_meal_public_fields = _public_field_updater("meals")
+update_activity_public_fields = _public_field_updater("activities")
 
 
 def list_public_rooms():

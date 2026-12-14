@@ -4,7 +4,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Request
 
-from app_core import services
+from app_core import services, tenant
 from ui.web.rendering import render
 
 router = APIRouter()
@@ -16,6 +16,19 @@ def dashboard(request: Request, day: str | None = None):
         from fastapi.responses import RedirectResponse
 
         return RedirectResponse(url="/setup", status_code=303)
+    # Custom-domain/alias hosts are the tenant's public face: send root
+    # visitors to the public page when enabled (operator subdomains that
+    # resolve via slug/header keep serving the app dashboard).
+    try:
+        if (
+            str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
+            and tenant.resolve_tenant_alias(request.headers.get("host"))
+        ):
+            from fastapi.responses import RedirectResponse
+
+            return RedirectResponse(url="/public", status_code=303)
+    except Exception:
+        pass
     from app_core.commands import ActionContext, execute_action
 
     ops_day = (day or "").strip() or datetime.now().strftime(services.DATE_FMT)
