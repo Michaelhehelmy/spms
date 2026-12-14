@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/static/app.css"/>
 </head>
 <body>
+{% for f in flashes %}<div class="flash {{ f.level }}" role="status">{{ f.message }}</div>{% endfor %}
 <div style="max-width:720px;margin:0 auto;padding:32px 16px 64px">
   <div class="panel" style="padding:20px">
   <h1 style="margin-top:0">Booking request {{ booking.reference }}</h1>

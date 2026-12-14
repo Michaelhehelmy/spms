@@ -624,6 +624,19 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         if not has_session_cookie:
             deps.save_session(response, deps.get_session(request))
         try:
+            # Authenticated app pages must never be served from back/forward
+            # cache after lock/logout (stale unlocked UI revival). Public
+            # paths stay cacheable.
+            _path = str(request.url.path or "/")
+            _ct = str(response.headers.get("content-type") or "")
+            if "text/html" in _ct and not _path.startswith(
+                ("/public", "/api/public/", "/media/", "/static/", "/health", "/robots.txt", "/sitemap.xml", "/register")
+            ):
+                response.headers["Cache-Control"] = "no-store, max-age=0"
+                response.headers["Pragma"] = "no-cache"
+        except Exception:
+            pass
+        try:
             response.headers["x-request-id"] = request_id
         except Exception:
             pass

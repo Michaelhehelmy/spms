@@ -492,7 +492,7 @@ async def public_media_upload(request: Request):
 @router.get("/booking-requests/export.csv")
 def booking_requests_export(request: Request):
     if not deps.is_unlocked(request):
-        return guarded_unlock_redirect(request, "/booking-requests/export.csv", "Unlock required to export bookings.")
+        return guarded_unlock_redirect(request, "/unlock?next=/booking-requests/export.csv", "Unlock required to export bookings.")
     resp = Response(content=services.export_confirmed_bookings_csv(), media_type="text/csv")
     resp.headers["Content-Disposition"] = 'attachment; filename="confirmed-bookings.csv"'
     return resp
@@ -501,7 +501,7 @@ def booking_requests_export(request: Request):
 @router.get("/booking-requests")
 def booking_requests_inbox(request: Request):
     if not deps.is_unlocked(request):
-        return guarded_unlock_redirect(request, "/booking-requests", "Unlock required to view booking requests.")
+        return guarded_unlock_redirect(request, "/unlock?next=/booking-requests", "Unlock required to view booking requests.")
     ctx = {
         "title": "Booking requests",
         "bookings": services.list_booking_requests(limit=200),

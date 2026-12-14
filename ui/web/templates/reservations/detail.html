@@ -31,7 +31,7 @@
       {% set msd = (modify_prefill.source_detail if modify_prefill and modify_prefill.source_detail else (r['source_detail'] or '')) %}
       {% set mseg = (modify_prefill.market_segment if modify_prefill and modify_prefill.market_segment else (r['market_segment'] or '')) %}
       {% set mnotes = (modify_prefill.booking_notes if modify_prefill and modify_prefill.booking_notes else (r['booking_notes'] or r['notes'] or '')) %}
-      <form method="post" action="/reservations/{{r['id']}}/modify"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <form method="post" action="/reservations/{{r['id']}}/modify"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="row_version" value="{{ res_row_version }}"/>
         <label>Room<select name="room_id">{% for rm in rooms %}<option value="{{rm['id']}}" {% if (rm['id']|string)==(mrid|string) %}selected{% endif %}>{{rm['room_number']}}</option>{% endfor %}</select></label>
         <div class="row"><label>Check-in<input type="date" name="check_in" value="{{mci}}"/></label><label>Check-out<input type="date" name="check_out" value="{{mco}}"/></label><label>Rate<input name="rate" value="{{mrate}}"/></label></div>
         <div class="row"><label>Source<input name="source" value="{{msrc}}"/></label><label>Source detail<input name="source_detail" value="{{msd}}" placeholder="Phone, Walk-in, Agent, Referral"/></label></div>

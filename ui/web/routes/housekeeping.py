@@ -73,7 +73,7 @@ def housekeeping_page(request: Request, status: str = "", block_status: str = "a
 
 @router.post("/housekeeping/tasks/create")
 async def create_task(request: Request):
-    form = await deps.get_form(request)
+    form = await deps.require_unlocked_form(request, permission="housekeeping.manage")
     try:
         services.create_housekeeping_task(
             form_int(form, "room_id", required=True),
@@ -94,7 +94,7 @@ async def create_task(request: Request):
 
 @router.post("/housekeeping/tasks/{task_id}/status")
 async def update_task_status(task_id: int, request: Request):
-    form = await deps.get_form(request)
+    form = await deps.require_unlocked_form(request, permission="housekeeping.manage")
     try:
         services.update_housekeeping_task_status(
             task_id, form_str(form, "status", ""), notes_append=form_str(form, "notes_append", "")
@@ -109,7 +109,7 @@ async def update_task_status(task_id: int, request: Request):
 
 @router.post("/housekeeping/tasks/{task_id}/edit")
 async def edit_task(task_id: int, request: Request):
-    form = await deps.get_form(request)
+    form = await deps.require_unlocked_form(request, permission="housekeeping.manage")
     try:
         services.update_housekeeping_task(
             task_id,
@@ -140,7 +140,7 @@ async def edit_task(task_id: int, request: Request):
 
 @router.post("/housekeeping/tasks/generate")
 async def generate_tasks(request: Request):
-    form = await deps.get_form(request)
+    form = await deps.require_unlocked_form(request, permission="housekeeping.manage")
     try:
         n = services.generate_housekeeping_tasks_for_dirty_rooms(due_at=form_str(form, "due_at", ""))
         deps.add_flash(request, f"Generated {n} task(s) for dirty rooms", "success")

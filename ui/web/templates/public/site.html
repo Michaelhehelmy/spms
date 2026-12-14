@@ -29,7 +29,8 @@
   <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','{{ property.ga_id }}',{anonymize_ip:true});</script>
   {% endif %}
 </head>
-<body>
+<body>{% for f in flashes %}<div class="flash {{ f.level }}" role="status">{{ f.message }}</div>{% endfor %}
+
 <header class="public-bar">
   <div class="public-bar-inner">
     <span class="public-brand">{{ property.name }}</span>
@@ -110,7 +111,7 @@
       <article class="public-card reveal">
         <div class="media">{% if o.image_path %}<img src="/media/{{ o.image_path }}?size=card" alt="{{ o.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ o.name[:1] }}</span>{% endif %}</div>
         <div class="pad"><h3>{{ o.name }}</h3>{% if o.description %}<p>{{ o.description }}</p>{% endif %}
-        {% if o.items %}<p class="muted">{% for i in o.items %}{{ i.name }}{% if i.quantity and i.quantity != 1 %} ×{{ i.quantity }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+        {% if o['items'] %}<p class="muted">{% for i in o['items'] %}{{ i.name }}{% if i.quantity and i.quantity != 1 %} ×{{ i.quantity }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
         <div class="spacer"></div><p class="public-price">{{ "%.2f"|format(o.estimated_total or 0) }} {{ property.currency }}</p></div>
       </article>
       {% endfor %}
@@ -134,7 +135,7 @@
           <strong id="bk-cal-label"></strong>
           <button type="button" id="bk-cal-next" aria-label="Next month">›</button>
         </div>
-        <div id="bk-cal-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px"></div>
+        <div id="bk-cal-grid" style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:8px"></div>
         <p class="muted" style="margin-top:6px">Tap a day to set check-in. Numbers show available rooms.</p>
       </div>
       <div class="public-form">

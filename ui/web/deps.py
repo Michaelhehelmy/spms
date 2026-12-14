@@ -665,33 +665,44 @@ def lock(request: Request) -> None:
 
 def safe_download_path(kind: str, name: str) -> Path:
     # Confine downloads to approved directories and prevent traversal/symlink escape.
+    # Supports confined relative subpaths (e.g. "analytics/report.txt") used by
+    # analytics exports; every segment is strictly validated and the resolved
+    # candidate must stay under the kind base directory.
     import re as _re
 
-    raw_name = str(name or "")
-    if not raw_name or raw_name in {".", ".."} or "/" in raw_name or "\\" in raw_name or "\x00" in raw_name:
-        raise HTTPException(status_code=400, detail="Invalid file")
-    safe_name = Path(raw_name).name
-    if safe_name != raw_name or not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", safe_name):
-        raise HTTPException(status_code=400, detail="Invalid file")
     if kind not in ("export", "invoice"):
+        raise HTTPException(status_code=400, detail="Invalid file")
+    raw_name = str(name or "")
+    if (
+        not raw_name
+        or raw_name in {".", ".."}
+        or "\\" in raw_name
+        or "\x00" in raw_name
+        or raw_name.startswith("/")
+        or Path(raw_name).is_absolute()
+    ):
+        raise HTTPException(status_code=400, detail="Invalid file")
+    parts = raw_name.split("/")
+    for part in parts:
+        if part in ("", ".", "..") or not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", part):
+            raise HTTPException(status_code=400, detail="Invalid file")
+    # Subpaths are only allowed for app-generated analytics exports
+    # (exports/analytics/<file>); arbitrary nested paths stay rejected.
+    if len(parts) > 1 and not (kind == "export" and len(parts) == 2 and parts[0] == "analytics"):
         raise HTTPException(status_code=400, detail="Invalid file")
     base = paths.EXPORT_DIR if kind == "export" else paths.INVOICE_DIR
     base_r = base.resolve()
-    # Resolve against trusted base directory only after strict name validation.
-    try:
-        entries = {p.name: p for p in base_r.iterdir() if p.is_file()}
-    except Exception:
-        raise HTTPException(status_code=404, detail="File not found")
-    selected = entries.get(safe_name)
-    if selected is None:
-        raise HTTPException(status_code=404, detail="File not found")
-    candidate = selected.resolve()
+    candidate = (base_r.joinpath(*parts)).resolve()
     try:
         if os.path.commonpath([str(base_r), str(candidate)]) != str(base_r):
             raise HTTPException(status_code=400, detail="Invalid file")
         candidate.relative_to(base_r)
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid file")
+    if not candidate.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
     return candidate
 
 

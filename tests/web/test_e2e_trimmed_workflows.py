@@ -491,7 +491,7 @@ def test_housekeeping_blocks_tasks_and_ops(client):
     block_id = int(block_row["id"])
 
     # create housekeeping task
-    csrf = set_session(client, unlocked=False)
+    csrf = set_session(client, unlocked=True)
     task = client.post(
         "/housekeeping/tasks/create",
         data={
@@ -520,13 +520,13 @@ def test_housekeeping_blocks_tasks_and_ops(client):
     task_id = int(trow["id"])
 
     # update task status to in_progress then done (room becomes Clean)
-    csrf = set_session(client, unlocked=False)
+    csrf = set_session(client, unlocked=True)
     client.post(
         f"/housekeeping/tasks/{task_id}/status",
         data={"csrf": csrf, "status": "in_progress", "notes_append": "started"},
         follow_redirects=False,
     )
-    csrf = set_session(client, unlocked=False)
+    csrf = set_session(client, unlocked=True)
     client.post(
         f"/housekeeping/tasks/{task_id}/status",
         data={"csrf": csrf, "status": "done", "notes_append": "finished"},
@@ -542,7 +542,7 @@ def test_housekeeping_blocks_tasks_and_ops(client):
     assert room2_status in ("Clean", "Inspected")
 
     # edit task details
-    csrf = set_session(client, unlocked=False)
+    csrf = set_session(client, unlocked=True)
     edit = client.post(
         f"/housekeeping/tasks/{task_id}/edit",
         data={
@@ -571,7 +571,7 @@ def test_housekeeping_blocks_tasks_and_ops(client):
     db.connect().execute("UPDATE rooms SET housekeeping_status='Dirty' WHERE id=?", (room2,))
     db.connect().commit() if hasattr(db.connect(), "commit") else None
     # ensure no open task blocks generation for room2 context; easiest to call route/service in fresh state
-    csrf = set_session(client, unlocked=False)
+    csrf = set_session(client, unlocked=True)
     gen = client.post("/housekeeping/tasks/generate", data={"csrf": csrf, "due_at": ""}, follow_redirects=False)
     _assert_redirect(gen, "/housekeeping")
 
@@ -587,7 +587,7 @@ def test_housekeeping_blocks_tasks_and_ops(client):
     assert room1 in {int(r["id"]) for r in avail2}
 
     # housekeeping page renders
-    set_session(client, unlocked=False)
+    set_session(client, unlocked=True)
     page = client.get("/housekeeping")
     assert page.status_code == 200
 

@@ -4163,9 +4163,10 @@ def void_reservation_discount(discount_id, password=None):
         conn.execute(
             "UPDATE reservation_discounts SET status='voided', voided_at=datetime('now','localtime') WHERE id=?", (did,)
         )
-        if row.get("voucher_id"):
+        _voucher_id = row["voucher_id"] if "voucher_id" in row.keys() else None
+        if _voucher_id:
             conn.execute(
-                "UPDATE discount_vouchers SET used_count = MAX(0, used_count - 1) WHERE id=?", (row["voucher_id"],)
+                "UPDATE discount_vouchers SET used_count = MAX(0, used_count - 1) WHERE id=?", (_voucher_id,)
             )
     _audit("reservation_discount_void", "reservation_discount", did, f"res={row['reservation_id']}")
     return did
@@ -4232,7 +4233,8 @@ def get_inventory_items(query="", category="", stock_filter="", include_inactive
     sf = "" if not isinstance(stock_filter, str) or stock_filter == "All" else stock_filter
     sql = """SELECT i.*,
         (SELECT COUNT(1) FROM inventory_batches b WHERE b.item_id=i.id AND b.status='active' AND b.quantity_remaining>0) AS active_batches,
-        (SELECT MIN(b.expiry_date) FROM inventory_batches b WHERE b.item_id=i.id AND b.status='active' AND b.quantity_remaining>0 AND b.expiry_date IS NOT NULL AND b.expiry_date <> '') AS next_expiry
+        (SELECT MIN(b.expiry_date) FROM inventory_batches b WHERE b.item_id=i.id AND b.status='active' AND b.quantity_remaining>0 AND b.expiry_date IS NOT NULL AND b.expiry_date <> '') AS next_expiry,
+        (SELECT COUNT(1) FROM recipe_components rc WHERE rc.menu_item_id=i.id) AS recipe_components
         FROM inventory i WHERE 1=1"""
     params = []
     if not include_inactive:
@@ -5935,7 +5937,22 @@ def list_meals(active_only=False):
     if active_only:
         q += " WHERE m.active=1"
     q += " ORDER BY m.name COLLATE NOCASE, m.id"
-    return [dict(r) for r in db.connect().execute(q, params).fetchall()]
+    conn = db.connect()
+    meals = [dict(r) for r in conn.execute(q, params).fetchall()]
+    if meals:
+        by_meal: dict[int, list[dict[str, object]]] = {}
+        for r in conn.execute(
+            """
+            SELECT mi.meal_id, mi.inventory_item_id, mi.qty_per_sale, mi.note, i.item_name, i.unit, i.stock_qty, i.active
+            FROM meal_ingredients mi JOIN inventory i ON i.id=mi.inventory_item_id
+            ORDER BY i.item_name, mi.inventory_item_id
+            """
+        ).fetchall():
+            d = dict(r)
+            by_meal.setdefault(int(d.pop("meal_id")), []).append(d)
+        for m in meals:
+            m["ingredients"] = by_meal.get(int(m["id"]), [])
+    return meals
 
 
 def get_meal(meal_id):

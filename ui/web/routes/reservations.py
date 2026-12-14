@@ -1,4 +1,5 @@
 from __future__ import annotations
+import hashlib
 import logging
 import json
 from collections.abc import Mapping
@@ -404,6 +405,37 @@ def group_folio(gid: int, request: Request):
         return deps.redirect("/reservations/groups")
 
 
+def _reservation_version_token(res) -> str:
+    """Optimistic-concurrency token over the fields the modify form can change.
+
+    Rendered into the modify form when the detail page is opened; the POST
+    handler recomputes it from the current row and rejects the submit when it
+    no longer matches (another user modified the reservation meanwhile).
+    """
+    if res is None:
+        return ""
+    try:
+        data = {k: res[k] for k in res.keys()}  # sqlite3.Row or Mapping
+    except Exception:
+        return ""
+    parts = []
+    for key in (
+        "room_id",
+        "check_in_date",
+        "check_out_date",
+        "agreed_nightly_rate",
+        "rate",
+        "status",
+        "source",
+        "source_detail",
+        "market_segment",
+        "booking_notes",
+        "notes",
+    ):
+        parts.append(str(data.get(key, "")))
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:32]
+
+
 @router.get("/reservations/{rid}")
 def detail(rid: int, request: Request):
     res = read_service("get_reservation", rid)
@@ -509,6 +541,7 @@ def detail(rid: int, request: Request):
             "modify_quote": modify_quote,
             "modify_quote_error": modify_quote_error,
             "modify_prefill": modify_prefill,
+            "res_row_version": _reservation_version_token(res),
             "today": datetime.now().strftime("%Y-%m-%d"),
         },
     )
@@ -670,6 +703,19 @@ async def quote_modify(rid: int, request: Request):
 @router.post("/reservations/{rid}/modify")
 async def modify(rid: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="reservations.manage")
+    _row_version = str(form.get("row_version") or "")
+    if _row_version:
+        _current = read_service("get_reservation", rid) or {}
+        if _reservation_version_token(_current) != _row_version:
+            deps.add_flash(
+                request,
+                "This reservation was changed since you opened this page (concurrent modification). "
+                "Reload the page and try again.",
+                "error",
+            )
+            r = deps.redirect(f"/reservations/{rid}")
+            deps.save_session(r, deps.get_session(request))
+            return r
     try:
         services.modify_reservation(
             rid,

@@ -183,6 +183,135 @@ def e2e_server_fresh(tmp_path, request):
                 proc.kill()
 
 
+@pytest.fixture
+def gated_server(tmp_path, request):
+    """Isolated server with the single-password app gate ON (SPMS_REQUIRE_UNLOCK_FOR_APP=1).
+
+    Same seeding as e2e_server (super password set), plus the env gate that
+    forces every app page behind the wizard super-password unlock.
+    """
+    art = ARTIFACTS / request.node.name
+    art.mkdir(parents=True, exist_ok=True)
+    server_log = art / "server.log"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    env = {**os.environ, **SERVER_ENV, "PM_DATA_DIR": str(data_dir), "SPMS_REQUIRE_UNLOCK_FOR_APP": "1"}
+    _seed_db(data_dir)
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    with open(server_log, "w", encoding="utf-8") as log_f:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "ui.web.server:app",
+             "--host", "127.0.0.1", "--port", str(port), "--workers", "1"],
+            cwd=ROOT, env=env, stdout=log_f, stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            _wait_health(base_url, log_file=server_log)
+            yield SimpleNamespace(base_url=base_url, data_dir=data_dir, log_file=server_log)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+@pytest.fixture
+def tenant_server(tmp_path, request):
+    """Isolated server with single-process host routing (SPMS_TENANT_HOST_ROUTING=1).
+
+    Seeds the default/control DB plus a provisioned ``sunny`` tenant whose DB
+    lives at ``<PM_DATA_DIR>/tenants/sunny/property_manager.db`` and whose
+    branding (``Sunny Camp``) differs from the default tenant
+    (``Acacia Default Camp``). Public pages are enabled on both tenants.
+    The ``acacia.spmsos.com`` alias host resolves to the default tenant via
+    ``SPMS_TENANT_HOST_ALIASES``; ``app.spmsos.com`` is a reserved slug, so it
+    resolves to the (operator-restricted) default tenant.
+
+    Provisioning uses the canonical ``app_core.tenant.provision_tenant_data``
+    helper in a subprocess (same pattern as ``_seed_db``). Sunny branding is
+    then applied under ``tenant.tenant_context("sunny")`` — deliberately NOT
+    via the ``SPMS_TENANT_ID`` env var: ``get_current_tenant_id()`` lets that
+    env var override a ``tenant_context(DEFAULT)`` contextvar, which would
+    corrupt the control-DB writes inside ``provision_tenant_data``.
+    ``SPMS_TENANT_ID`` and ``SPMS_TENANT_REGISTRATION_AUTO_APPROVE`` are
+    therefore stripped from the env so registrations stay pending for review.
+
+    A browser cannot navigate to ``sunny.spmsos.com`` against this loopback
+    server (the name does not resolve here and ``fetch()`` forbids setting
+    ``Host``), so tenant-host assertions should use an explicit HTTP ``Host``
+    header against the same live uvicorn subprocess (see
+    test_tenant_routing_register.py), while browser tests use the default
+    127.0.0.1 host (e.g. the /register form).
+    """
+    art = ARTIFACTS / request.node.name
+    art.mkdir(parents=True, exist_ok=True)
+    server_log = art / "server.log"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    tenant_env = {
+        **os.environ,
+        **SERVER_ENV,
+        "PM_DATA_DIR": str(data_dir),
+        "SPMS_TENANT_HOST_ROUTING": "1",
+        "SPMS_TENANT_BASE_DOMAIN": "spmsos.com",
+        "SPMS_TENANT_REGISTRATION_ENABLED": "1",
+        "SPMS_TENANT_HOST_ALIASES": "acacia.spmsos.com=local-default",
+        "SPMS_REQUIRE_UNLOCK_FOR_APP": "0",
+    }
+    tenant_env.pop("SPMS_TENANT_ID", None)
+    tenant_env.pop("SPMS_TENANT_REGISTRATION_AUTO_APPROVE", None)
+    tenant_env.pop("SPMS_CF_ACCESS_ENABLED", None)
+    seed_lines = [
+        "from app_core import services, tenant",
+        "services.init_db()",
+        "services.set_setting('assistant_models_auto_pull', 'false')",
+        "services.set_setting('auto_check_updates', 'false')",
+        f"services.set_super_password({TEST_PASSWORD!r})",
+        "services.apply_branding_settings('Acacia Default Camp', 'Default operator camp', 'reveal')",
+        "services.set_setting('public_page_enabled', 'true')",
+        "tenant.provision_tenant_data('sunny', name='Sunny Camp')",
+        "with tenant.tenant_context('sunny'):",
+        "    services.init_db()",
+        "    services.set_setting('assistant_models_auto_pull', 'false')",
+        "    services.set_setting('auto_check_updates', 'false')",
+        f"    services.set_super_password({TEST_PASSWORD!r})",
+        "    services.apply_branding_settings('Sunny Camp', 'Sunny shoreline stays', 'reveal')",
+        "    services.set_setting('public_page_enabled', 'true')",
+    ]
+    subprocess.run([sys.executable, "-c", "\n".join(seed_lines) + "\n"], check=True, cwd=ROOT, env=tenant_env)
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    with open(server_log, "w", encoding="utf-8") as log_f:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "ui.web.server:app",
+             "--host", "127.0.0.1", "--port", str(port), "--workers", "1"],
+            cwd=ROOT, env=tenant_env, stdout=log_f, stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            _wait_health(base_url, log_file=server_log)
+            yield SimpleNamespace(
+                base_url=base_url,
+                data_dir=data_dir,
+                log_file=server_log,
+                base_domain="spmsos.com",
+                default_host=f"127.0.0.1:{port}",
+                alias_host="acacia.spmsos.com",
+                operator_host="app.spmsos.com",
+                sunny_host="sunny.spmsos.com",
+                sunny_slug="sunny",
+                default_business_name="Acacia Default Camp",
+                sunny_business_name="Sunny Camp",
+                sunny_tagline="Sunny shoreline stays",
+            )
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
 # ── Playwright plumbing ───────────────────────────────────────────────────────
 
 @pytest.fixture

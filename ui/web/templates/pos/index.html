@@ -223,6 +223,9 @@
   }
   var buf = '', times = [];
   document.addEventListener('keydown', function(e){
+    var ae = document.activeElement;
+    var inOtherField = ae && ae !== scanInput && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable);
+    if(inOtherField){ buf = ''; times = []; return; }
     if(e.key === 'Enter'){
       var code = buf.trim();
       var intervals = [];

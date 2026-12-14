@@ -826,7 +826,32 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
             core = _execute_single("ambiguous_needs_clarification", message, slots, ui_context=ui_context)
             core["intent"] = "ambiguous_needs_clarification"
         else:
-            core = _execute_single(intent, message, slots, ui_context=ui_context)
+            # Write-action proposals: when assistant writes are enabled, let the
+            # proposal factory (imperative add/charge/record-payment detection)
+            # produce a confirmable proposal or slot-fill draft. The web route
+            # persists proposed_action/write_draft and gates execution behind
+            # Allow/Disallow confirmation; nothing executes here.
+            _proposal_core = None
+            try:
+                from .. import services as _svc
+
+                _writes_on = str(_svc.get_setting("assistant_writes_enabled", "false")).strip().lower() in {
+                    "1",
+                    "true",
+                    "yes",
+                    "on",
+                }
+            except Exception:
+                _writes_on = False
+            if _writes_on:
+                try:
+                    from .engine import _maybe_propose_action
+
+                    _proposal_core = _maybe_propose_action(intent, message, slots, ui_context=ui_context)
+                except Exception:
+                    logger.debug("assistant proposal wiring failed", exc_info=True)
+                    _proposal_core = None
+            core = _proposal_core or _execute_single(intent, message, slots, ui_context=ui_context)
 
     core.setdefault("source", "core_deterministic")
     core["intent"] = core.get("intent") or intent

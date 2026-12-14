@@ -931,7 +931,7 @@ async def assistant_feedback(request: Request):
                 media_type="application/json",
                 status_code=403,
             )
-        return guarded_unlock_redirect(request, "/assistant", "Unlock required.")
+        return guarded_unlock_redirect(request, "/unlock?next=/assistant", "Unlock required.")
     fields = _parse_body_fields(
         form, payload, "msg_index", "rating", "corrected_intent", "user_note", "corrected_slots_json"
     )
@@ -1673,7 +1673,7 @@ async def assistant_models_select(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -1701,7 +1701,7 @@ async def assistant_models_eval(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -1733,7 +1733,7 @@ async def assistant_models_rollback(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -1781,7 +1781,7 @@ async def assistant_policy_validate(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -1821,7 +1821,7 @@ async def assistant_models_upsert(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -1858,7 +1858,7 @@ async def assistant_models_delete(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -1891,7 +1891,7 @@ async def assistant_models_verify(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -1920,7 +1920,7 @@ async def assistant_models_install(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -1991,7 +1991,7 @@ async def assistant_models_pull_bundle(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -2019,7 +2019,7 @@ async def assistant_training_build_dataset(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -2148,7 +2148,7 @@ async def assistant_models_job_cancel(request: Request, job_id: int):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -2186,7 +2186,7 @@ async def assistant_models_job_fail(request: Request, job_id: int):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -2224,7 +2224,7 @@ async def assistant_models_finetune(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:
@@ -2267,7 +2267,7 @@ async def assistant_models_pull_bundle_job(request: Request):
             media_type="application/json",
             status_code=403,
         )
-    form = await request.form()
+    form = await deps.get_form(request)
     try:
         deps.verify_csrf(request, str(form.get("csrf") or request.headers.get("X-CSRF-Token") or ""))
     except Exception:

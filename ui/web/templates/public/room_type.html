@@ -20,7 +20,8 @@
   </script>
   {% include "public/_style.html" %}
 </head>
-<body>
+<body>{% for f in flashes %}<div class="flash {{ f.level }}" role="status">{{ f.message }}</div>{% endfor %}
+
 <div class="public-wrap">
   <p><a href="/public">← {{ property.name }}</a></p>
   {% if hero_image %}

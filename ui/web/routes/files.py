@@ -15,23 +15,35 @@ router = APIRouter()
 
 
 def _safe_download_name(kind: str, name: str) -> str:
+    # Confined relative subpaths allowed (e.g. analytics/<file>); each segment
+    # strictly validated. Resolution/confinement happens in safe_download_path.
     raw_name = str(name or "")
-    if not raw_name or raw_name in {".", ".."} or "/" in raw_name or "\\" in raw_name or "\x00" in raw_name:
+    if (
+        not raw_name
+        or raw_name in {".", ".."}
+        or "\\" in raw_name
+        or "\x00" in raw_name
+        or raw_name.startswith("/")
+    ):
         raise HTTPException(status_code=400, detail="Invalid file")
-    safe_name = Path(raw_name).name
-    if safe_name != raw_name or not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", safe_name):
+    _parts = raw_name.split("/")
+    for part in _parts:
+        if part in ("", ".", "..") or not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", part):
+            raise HTTPException(status_code=400, detail="Invalid file")
+    if len(_parts) > 1 and not (kind == "export" and len(_parts) == 2 and _parts[0] == "analytics"):
         raise HTTPException(status_code=400, detail="Invalid file")
     if kind not in ("export", "invoice"):
         raise HTTPException(status_code=400, detail="Invalid file")
-    return safe_name
+    return raw_name
 
 
-@router.get("/files/{kind}/{name}")
+@router.get("/files/{kind}/{name:path}")
 def download(kind: str, name: str, request: Request):
     deps.require_unlock(request)
     safe_name = _safe_download_name(kind, name)
-    quoted = quote(safe_name, safe="")
-    disposition = f"attachment; filename=\"{safe_name}\"; filename*=UTF-8''{quoted}"
+    base_name = Path(safe_name).name
+    quoted = quote(base_name, safe="")
+    disposition = f"attachment; filename=\"{base_name}\"; filename*=UTF-8''{quoted}"
     headers = {
         "X-Content-Type-Options": "nosniff",
         "Content-Disposition": disposition,
@@ -61,7 +73,7 @@ def download(kind: str, name: str, request: Request):
         if data is None:
             # Fallback to local if present (migration/compat).
             safe_file = deps.safe_download_path(kind, safe_name)
-            return FileResponse(path=str(safe_file), filename=safe_name, headers=headers)
+            return FileResponse(path=str(safe_file), filename=base_name, headers=headers)
         media_type, _ = mimetypes.guess_type(safe_name)
         return Response(content=data, media_type=media_type or "application/octet-stream", headers=headers)
 
