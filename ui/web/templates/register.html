@@ -1,26 +1,48 @@
-{% extends "base.html" %}
-{% from "partials/ui.html" import page_header %}
-{% block content %}
-{{ page_header('Register your camp', 'SPMS OS Cloud: choose your subdomain, then complete first-run setup on your own app address.') }}
-<div class="panel" style="max-width:720px">
-  <h3>Cloud registration</h3>
-  <p class="muted">Your app will live at <code>https://&lt;subdomain&gt;.{{ tenant_base_domain }}</code>. An operator review may be required before it goes live.</p>
-  <form method="post" action="/register">
-    <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-    <label>Subdomain (e.g. sunrise-camp)
-      <input name="tenant_slug" pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxlength="32" required autocomplete="off"/>
-    </label>
-    <label>Camp / property name
-      <input name="camp_name" required/>
-    </label>
-    <label>Owner email
-      <input type="email" name="owner_email" required autocomplete="email"/>
-    </label>
-    <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"/>
-    {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" style="margin:8px 0"></div>{% endif %}
-    <div style="margin-top:12px">
-      <button type="submit" class="primary">Request registration</button>
-    </div>
-  </form>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="color-scheme" content="light dark"/>
+  <meta name="description" content="Register your camp for SPMS OS Cloud — your own subdomain, managed updates and backups."/>
+  <title>Register your camp — SPMS OS Cloud</title>
+  <link rel="stylesheet" href="/static/app.css"/>
+  <style>
+    .register-wrap{max-width:720px;margin:0 auto;padding:32px 16px 64px}
+  </style>
+</head>
+<body>
+<div class="register-wrap">
+  <header>
+    <h1>Register your camp</h1>
+    <p class="muted">SPMS OS Cloud: choose your subdomain, then complete first-run setup on your own app address.</p>
+  </header>
+  {% for f in flashes %}<div class="flash {{ f.level }}">{{ f.message }}</div>{% endfor %}
+  <div class="panel" style="margin-top:16px">
+    <h3>Cloud registration</h3>
+    <p class="muted">Your app will live at <code>https://&lt;subdomain&gt;.{{ tenant_base_domain }}</code>. An operator review may be required before it goes live.</p>
+    <form method="post" action="/register">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>Subdomain (e.g. sunrise-camp)
+        <input name="tenant_slug" pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxlength="32" required autocomplete="off"/>
+      </label>
+      <label>Camp / property name
+        <input name="camp_name" required/>
+      </label>
+      <label>Owner email
+        <input type="email" name="owner_email" required autocomplete="email"/>
+      </label>
+      <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"/>
+      {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" style="margin:8px 0"></div>{% endif %}
+      <div style="margin-top:12px">
+        <button type="submit" class="primary">Request registration</button>
+      </div>
+    </form>
+  </div>
+  <p class="muted">Already have an account? Sign in at your camp address, e.g. <code>https://your-camp.{{ tenant_base_domain }}</code>.</p>
 </div>
-{% endblock %}
+{% if turnstile_enabled and turnstile_site_key %}
+<script src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>
+{% endif %}
+</body>
+</html>

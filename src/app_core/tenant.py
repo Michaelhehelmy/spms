@@ -286,6 +286,27 @@ def resolve_tenant_alias(host: Any) -> str | None:
     return tenant_alias_map().get(h)
 
 
+def host_is_operator_or_alias(host: Any) -> bool:
+    """True for alias hosts and reserved subdomains of the tenant base domain.
+
+    Such hosts must never serve the full app UI: they are public-facing
+    (custom domains, registration host) and are restricted to public paths
+    by the web middleware. Operator app hosts (spms.<zone>) and tenant slug
+    hosts return False here.
+    """
+    h = _normalize_hostname(host)
+    if not h:
+        return False
+    if resolve_tenant_alias(h):
+        return True
+    base = tenant_base_domain()
+    if h.endswith("." + base):
+        slug = h[: -(len(base) + 1)]
+        if slug and "." not in slug and slug in RESERVED_TENANT_SLUGS:
+            return True
+    return False
+
+
 def resolve_tenant_from_request(request: Any = None) -> str:
     """Resolve tenant from a request-like object (expects `.headers`).
 

@@ -346,6 +346,45 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     return JSONResponse({"detail": "Unknown tenant"}, status_code=404)
         except Exception:
             pass
+        # Operator/alias/reserved hosts (custom domains, app.spmsos.com) must
+        # never serve the full app UI — only public paths (public pages,
+        # media, registration, health/static). Tenant slug hosts and the
+        # operator's app subdomain are unaffected.
+        try:
+            if tenant.tenant_host_routing_enabled() and tenant.host_is_operator_or_alias(
+                request.headers.get("host")
+            ):
+                _path = str(request.url.path or "/")
+                _public_on = (
+                    str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
+                )
+                if _path == "/":
+                    if _tenant_token is not None:
+                        try:
+                            tenant.reset_current_tenant_id(_tenant_token)
+                        except Exception:
+                            pass
+                    if _public_on:
+                        return RedirectResponse(url="/public", status_code=303)
+                    return JSONResponse({"detail": "Not available on this host"}, status_code=404)
+                _allowed = _path in (
+                    "/register",
+                    "/robots.txt",
+                    "/sitemap.xml",
+                    "/favicon.ico",
+                    "/health",
+                    "/healthz",
+                    "/readyz",
+                ) or _path.startswith(("/public", "/api/public/", "/media/", "/static/"))
+                if not _allowed:
+                    if _tenant_token is not None:
+                        try:
+                            tenant.reset_current_tenant_id(_tenant_token)
+                        except Exception:
+                            pass
+                    return JSONResponse({"detail": "Not available on this host"}, status_code=404)
+        except Exception:
+            pass
         # Evaluate per-browser unlock expiry and slide activity for unlocked sessions.
         if deps.is_unlocked(request):
             deps.touch_web_unlock(request)

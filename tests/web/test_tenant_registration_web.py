@@ -173,3 +173,35 @@ def test_setup_wizard_sets_super_password_when_unset(client):
     )
     assert r.status_code == 303
     assert services.has_super_password() is True
+
+
+def test_register_page_has_no_default_tenant_branding(client, registration_on):
+    r = client.get("/register", headers={"Host": "app.spmsos.com"})
+    assert r.status_code == 200
+    assert "Register your camp — SPMS OS Cloud" in r.text
+    # Standalone page: no app sidebar / default-tenant property branding.
+    assert 'id="sidebar"' not in r.text
+    assert "My Property" not in r.text
+
+
+def test_operator_hosts_blocked_from_app_ui(client, registration_on, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_HOST_ROUTING_ENV, "1")
+    monkeypatch.setenv(tenant.TENANT_BASE_DOMAIN_ENV, "spmsos.com")
+    monkeypatch.setenv(tenant.TENANT_HOST_ALIASES_ENV, "acaciacamp.com=local-default")
+    # Reserved registration host: app pages blocked, register allowed.
+    blocked = client.get("/settings", headers={"Host": "app.spmsos.com"})
+    assert blocked.status_code == 404
+    allowed = client.get("/register", headers={"Host": "app.spmsos.com"})
+    assert allowed.status_code == 200
+    # Alias root: public page disabled -> 404; enabled -> redirect /public.
+    root_off = client.get("/", headers={"Host": "acaciacamp.com"}, follow_redirects=False)
+    assert root_off.status_code == 404
+    from app_core import services as _svc
+
+    _svc.set_setting("public_page_enabled", "true")
+    root_on = client.get("/", headers={"Host": "acaciacamp.com"}, follow_redirects=False)
+    assert root_on.status_code == 303
+    assert root_on.headers.get("location") == "/public"
+    root_app = client.get("/", headers={"Host": "app.spmsos.com"}, follow_redirects=False)
+    assert root_app.status_code == 303
+    assert root_app.headers.get("location") == "/public"

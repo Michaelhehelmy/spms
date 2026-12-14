@@ -71,6 +71,13 @@ Notes:
   (its hosts are exempt); registering slug `acacia` as a tenant is reserved
   by the alias and must not be provisioned as a separate file.
 
+Operator/alias/reserved hosts (`app.spmsos.com`, apex/custom domains,
+`acacia.spmsos.com`, …) are restricted by the app itself to public paths
+only (`/public*`, `/api/public/*`, `/media/*`, `/register`, health/static):
+the full app UI is never served there, even before Cloudflare Access is
+enabled. Tenant slug hosts (`<tenant>.spmsos.com`) serve the app behind
+Access (when enabled) + the in-app super-password unlock.
+
 Tenant routing (already set on the acacia instance):
 
 ```ini

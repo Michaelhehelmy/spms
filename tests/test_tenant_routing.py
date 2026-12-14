@@ -199,3 +199,14 @@ def test_registry_custom_hostname_alias(tenant_env, monkeypatch):
     # Env aliases override registry entries.
     monkeypatch.setenv(tenant.TENANT_HOST_ALIASES_ENV, "booking.example.com=local-default")
     assert tenant.resolve_tenant_alias("booking.example.com") == "local-default"
+
+
+def test_host_is_operator_or_alias(tenant_env, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_HOST_ALIASES_ENV, "acaciacamp.com=local-default")
+    assert tenant.host_is_operator_or_alias("acaciacamp.com") is True
+    assert tenant.host_is_operator_or_alias("acaciacamp.com:443") is True
+    assert tenant.host_is_operator_or_alias("app.spmsos.com") is True
+    assert tenant.host_is_operator_or_alias("www.spmsos.com") is True
+    assert tenant.host_is_operator_or_alias("sunrise-camp.spmsos.com") is False
+    assert tenant.host_is_operator_or_alias("spms.acaciacamp.com") is False
+    assert tenant.host_is_operator_or_alias("testserver") is False
