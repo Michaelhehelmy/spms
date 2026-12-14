@@ -541,11 +541,12 @@ def seed_guest(e2e_server):
 def seed_inventory(e2e_server):
     """Add an inventory item via the services API (requires the test super password)."""
 
-    def _seed(name: str, selling_price: float = 12.5, stock_qty: int = 5):
+    def _seed(name: str, selling_price: float = 12.5, stock_qty: int = 5, barcode: str = "", sku: str = ""):
         code = (
             "from app_core import services\n"
             "item_id = services.add_inventory_item(\n"
-            f"    {name!r}, 'Supplies', 'unit', {stock_qty!r}, 0.0, {selling_price!r}, 0, 0, {TEST_PASSWORD!r})\n"
+            f"    {name!r}, 'Supplies', 'unit', {stock_qty!r}, 0.0, {selling_price!r}, 0, 0, {TEST_PASSWORD!r},"
+            f" sku={sku!r}, barcode={barcode!r})\n"
             "print(item_id)\n"
         )
         env = {**os.environ, **SERVER_ENV, "PM_DATA_DIR": str(e2e_server.data_dir)}

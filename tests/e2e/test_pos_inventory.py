@@ -85,3 +85,38 @@ def test_walkin_sale_flow(e2e_server, page, setup_app, unlock):
     page.get_by_role("button", name="Complete walk-in sale & get receipt").click()
     page.wait_for_load_state("networkidle", timeout=15000)
     assert invoice_responses and invoice_responses[0].status == 200
+
+
+def test_pos_wedge_scan_auto_adds_and_merges(e2e_server, page, setup_app, unlock, seed_inventory):
+    """Keyboard-wedge burst + Enter auto-adds to cart without reload; repeat scans merge qty."""
+    base = e2e_server.base_url
+    setup_app("E2E Property")
+    unlock()
+    seed_inventory("E2E Wedge Cola", selling_price=5.0, stock_qty=20, barcode="8905555")
+    page.goto(base + "/pos?tab=sell")
+    expect(page.get_by_text("Walk-in cart (0 items)")).to_be_visible()
+    scan_input = page.locator("#pos-scan-input")
+    expect(scan_input).to_be_visible()
+
+    # Unknown code: inline feedback, cart stays empty.
+    scan_input.click()
+    page.keyboard.type("ZZZZ9999", delay=5)
+    page.keyboard.press("Enter")
+    expect(page.locator("#scan-feedback")).to_contain_text("No item matched", timeout=10000)
+    expect(page.get_by_text("Walk-in cart (0 items)")).to_be_visible()
+
+    # Known barcode wedge: auto-adds, heading updates in place.
+    scan_input.click()
+    page.keyboard.type("8905555", delay=5)
+    page.keyboard.press("Enter")
+    expect(page.get_by_text("Walk-in cart (1 items)")).to_be_visible(timeout=10000)
+    expect(page.locator("#cart-table td:has-text('E2E Wedge Cola')").first).to_be_visible()
+    expect(page.locator("#cart-table tbody tr").nth(1).locator("td").nth(2)).to_have_text("1")
+
+    # Second scan merges into the same cart line (qty 2), still one line.
+    page.wait_for_timeout(900)
+    scan_input.click()
+    page.keyboard.type("8905555", delay=5)
+    page.keyboard.press("Enter")
+    expect(page.locator("#cart-table tbody tr").nth(1).locator("td").nth(2)).to_have_text("2", timeout=10000)
+    expect(page.get_by_text("Walk-in cart (1 items)")).to_be_visible()
