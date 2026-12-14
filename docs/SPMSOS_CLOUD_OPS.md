@@ -18,10 +18,21 @@ in place; the steps below activate it. Domain layout:
 2. **Zero Trust enablement:** create the Zero Trust organization/team domain;
    configure an IdP (Google / Microsoft / OIDC, or One-time PIN email for owners).
 3. **Per tenant, at approval time** (order matters — owner needs Access *before*
-   they can open their setup wizard):
-   a. Create Access **group** `tenant-<slug>` containing the owner identity(ies).
-   b. Create Access **application** for `<slug>.spmsos.com` allowing only that group.
-   c. Copy the application's **AUD** value.
+   they can open their setup wizard). Automated path (recommended): one
+   **wildcard Access application** for `*.spmsos.com` with one policy per
+   tenant group `tenant-<slug>` — the app enforces group↔hostname match
+   (403 on mismatch), so this is as safe as per-host apps with a single AUD:
+   a. `scripts/approve_tenant.py <slug> --approve --sync-access` (or
+      `scripts/cloudflare_access_sync.py --apply` anytime) ensures each active
+      tenant's group (owner email from registration metadata), rebuilds the
+      wildcard app policies, and writes `SPMS_CF_ACCESS_*` (incl. AUD) to the
+      instance env file. Restart `spms-web` afterwards.
+   b. Token: scoped to the spmsos.com account (Access Apps/Policies edit +
+      Groups edit + Zone Access edit), stored only in the instance env
+      (`CLOUDFLARE_API_TOKEN` etc.), never in the repo.
+   Manual fallback: create group `tenant-<slug>` + application for
+   `<slug>.spmsos.com` in the dashboard, copy its AUD into
+   `SPMS_CF_ACCESS_AUD` (comma-append), restart.
 4. **Turnstile:** create a widget for `app.spmsos.com` (and `spmsos.com` if the
    form ever moves there); keep site key public, secret key server-only.
 

@@ -37,6 +37,43 @@ def _apply_data_dir(argv: list[str]) -> list[str]:
     return out
 
 
+def _sync_access(env_file: str) -> dict:
+    """Best-effort Cloudflare Access sync after approval (never fails the approval)."""
+    token = str(os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN") or "").strip()
+    account_id = str(os.environ.get("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    zone_id = str(os.environ.get("CLOUDFLARE_ZONE_ID") or "").strip()
+    if not token or not account_id or not zone_id:
+        return {"skipped": "CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_ZONE_ID not set"}
+    try:
+        import importlib.util
+        from pathlib import Path
+
+        spec = importlib.util.spec_from_file_location(
+            "cloudflare_access_sync", Path(__file__).with_name("cloudflare_access_sync.py")
+        )
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        api = mod._urllib_api(token)
+        plan = mod.sync_access(
+            api, account_id=account_id, zone_id=zone_id, tenants=mod.active_tenants(), apply=True
+        )
+        restart = False
+        if plan.get("aud"):
+            st, org = api("GET", f"/accounts/{account_id}/access/organizations")
+            updates = {
+                "SPMS_CF_ACCESS_ENABLED": "1",
+                "SPMS_CF_ACCESS_JWT_VERIFY": "1",
+                "SPMS_CF_ACCESS_AUD": str(plan["aud"]),
+            }
+            if st == 200 and isinstance(org.get("result"), dict) and org["result"].get("auth_domain"):
+                updates["SPMS_CF_ACCESS_TEAM_DOMAIN"] = str(org["result"]["auth_domain"])
+            restart = mod.update_env_file(Path(env_file), updates)
+        return {**plan, "restart_required": restart}
+    except Exception as e:  # best-effort: approval already succeeded
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _apply_data_dir(list(sys.argv[1:] if argv is None else argv))
     parser = argparse.ArgumentParser(description="Approve/reject pending tenant registrations")
@@ -45,6 +82,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--status", default="pending", help="Status filter for --list (default: pending)")
     parser.add_argument("--approve", action="store_true", help="Approve + provision (default action)")
     parser.add_argument("--reject", action="store_true", help="Reject the registration")
+    parser.add_argument(
+        "--sync-access",
+        action="store_true",
+        help="After approval, sync Cloudflare Access groups/wildcard app + instance env (needs CLOUDFLARE_* env)",
+    )
+    parser.add_argument("--env-file", default="/etc/spms/spms.env", help="Instance env file for access sync")
     ns = parser.parse_args(args)
 
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -63,16 +106,15 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ok": True, "action": "rejected", "tenant": row}))
             return 0
         row = tenant.approve_tenant_registration(ns.slug)
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "action": "approved",
-                    "tenant": row,
-                    "hostname": f"{row['tenant_key']}.{tenant.tenant_base_domain()}",
-                }
-            )
-        )
+        payload: dict = {
+            "ok": True,
+            "action": "approved",
+            "tenant": row,
+            "hostname": f"{row['tenant_key']}.{tenant.tenant_base_domain()}",
+        }
+        if ns.sync_access:
+            payload["access_sync"] = _sync_access(ns.env_file)
+        print(json.dumps(payload))
         return 0
     except LookupError as e:
         print(json.dumps({"ok": False, "error": str(e)}))
