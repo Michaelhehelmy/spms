@@ -29,6 +29,10 @@ def setup_wizard(page, base: str, *, name="Acadia Camp", tagline="Desert comfort
         page.evaluate('document.querySelector(\'form[action="/setup"] button[type="submit"]\').click()')
     else:
         page.locator('form[action="/setup"] button[type="submit"]').click()
+    page.wait_for_url(lambda u: u.rstrip("/") == base or "/recovery-codes" in u, timeout=20000)
+    if "/recovery-codes" in page.url:
+        page.get_by_role("link", name="Continue").click()
+        page.wait_for_load_state("domcontentloaded")
     page.wait_for_url(lambda u: u.rstrip("/") == base, timeout=20000)
     page.wait_for_load_state("domcontentloaded")
     ensure_demo_ready(page)
@@ -60,6 +64,14 @@ def create_super_password(page, base: str, password: str = TEST_PASSWORD):
         click_button(page, "Unlock")
     page.wait_for_load_state("domcontentloaded")
     ensure_demo_ready(page)
+    try:
+        page.wait_for_url(lambda u: "/recovery-codes" in u, timeout=3000)
+    except Exception:
+        pass
+    if "/recovery-codes" in page.url:
+        page.get_by_role("link", name="Continue").click()
+        page.wait_for_load_state("domcontentloaded")
+        ensure_demo_ready(page)
     expect(page.locator('form[action="/lock"]')).to_be_visible()
     maybe_caption(page, "Result: super password created/unlocked", duration=1.2)
 

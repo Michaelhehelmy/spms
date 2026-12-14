@@ -205,3 +205,26 @@ def test_operator_hosts_blocked_from_app_ui(client, registration_on, monkeypatch
     root_app = client.get("/", headers={"Host": "app.spmsos.com"}, follow_redirects=False)
     assert root_app.status_code == 303
     assert root_app.headers.get("location") == "/public"
+
+
+def test_unlock_create_shows_recovery_codes_once(client):
+    # Fresh state: no super password. Creating it redirects to the one-time
+    # recovery-codes page; codes are shown exactly once.
+    db.execute("DELETE FROM app_metadata WHERE key LIKE 'super_password%' OR key LIKE 'recovery_%'")
+    assert services.has_super_password() is False
+    page = client.get("/unlock")
+    csrf = get_csrf(page.text)
+    r = client.post(
+        "/unlock",
+        data={"csrf": csrf, "password": "owner-pass-123", "confirm_password": "owner-pass-123", "next": "/"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert r.headers.get("location") == "/recovery-codes"
+    codes_page = client.get("/recovery-codes")
+    assert codes_page.status_code == 200
+    assert "Save your recovery codes" in codes_page.text
+    # Second visit: codes are gone (popped from session).
+    again = client.get("/recovery-codes", follow_redirects=False)
+    assert again.status_code == 303
+    assert again.headers.get("location") == "/"

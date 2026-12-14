@@ -61,10 +61,15 @@ async def unlock_post(request: Request):
         if password != confirm:
             return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), "Passwords do not match", "error")
         try:
-            services.set_super_password(password)
+            codes = services.set_super_password(password)
         except Exception as e:
             return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), str(e), "error")
         if deps.unlock(request, password):
+            if codes:
+                deps.get_session(request)["recovery_codes_once"] = {"codes": list(codes), "next": nxt}
+                r = deps.redirect("/recovery-codes")
+                deps.save_session(r, deps.get_session(request))
+                return r
             return flash_redirect(request, nxt, "Super password created. Unlocked", "success")
         return flash_redirect(
             request,
@@ -312,8 +317,14 @@ async def setup_wizard_post(request: Request):
             form_str(form, "animation", "reveal"),
             sync_property_name=True,
         )
+        codes = []
         if new_password:
-            services.set_super_password(new_password)
+            codes = services.set_super_password(new_password) or []
+        if codes:
+            deps.get_session(request)["recovery_codes_once"] = {"codes": list(codes), "next": "/"}
+            r = deps.redirect("/recovery-codes")
+            deps.save_session(r, deps.get_session(request))
+            return r
         deps.add_flash(request, "Setup saved. Welcome!", "success")
         r = deps.redirect("/")
     except Exception as e:
@@ -321,6 +332,19 @@ async def setup_wizard_post(request: Request):
         r = deps.redirect("/setup")
     deps.save_session(r, deps.get_session(request))
     return r
+
+
+@router.get("/recovery-codes")
+def recovery_codes_once(request: Request):
+    """One-time display of freshly generated recovery codes (popped from session)."""
+    payload = deps.get_session(request).pop("recovery_codes_once", None)
+    if not payload or not payload.get("codes"):
+        return deps.redirect("/")
+    return render(
+        request,
+        "recovery_codes.html",
+        {"title": "Save your recovery codes", "codes": list(payload.get("codes") or []), "next": str(payload.get("next") or "/")},
+    )
 
 
 @router.post("/settings/branding")

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel" style="max-width:640px;margin-top:20px">
+  <h2>Save your recovery codes</h2>
+  <p>Your super password is set. These one-time recovery codes can reset it if you ever forget it — each code works once. Store them somewhere safe offline; they will not be shown again.</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:16px 0">
+    {% for code in codes %}<code style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;text-align:center">{{ code }}</code>{% endfor %}
+  </div>
+  <p><a class="button primary" href="{{ next }}">Continue</a></p>
+</div>
+{% endblock %}

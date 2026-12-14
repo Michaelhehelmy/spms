@@ -454,6 +454,9 @@ def _setup_unlock(page, e2e_server):
         page.fill('input[name="password"]', "e2e-pass-123")
         page.fill('input[name="confirm_password"]', "e2e-pass-123")
     page.click('button[type="submit"]:not(.ghost)')
+    page.wait_for_load_state("domcontentloaded")
+    if "/recovery-codes" in page.url:
+        page.get_by_role("link", name="Continue").click()
     page.wait_for_url(lambda url: url == base + "/")
     page.goto(base + "/unlock")
     page.fill('input[name="password"]', "e2e-pass-123")
@@ -490,6 +493,9 @@ def setup_app(page, e2e_server):
             page.fill('input[name="password"]', TEST_PASSWORD)
             page.fill('input[name="confirm_password"]', TEST_PASSWORD)
         page.click('button[type="submit"]:not(.ghost)')
+        page.wait_for_load_state("domcontentloaded")
+        if "/recovery-codes" in page.url:
+            page.get_by_role("link", name="Continue").click()
         page.wait_for_url(lambda url: url == f"{base}/")
         return page
 

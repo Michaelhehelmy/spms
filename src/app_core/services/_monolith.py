@@ -756,6 +756,7 @@ def set_super_password(password):
         raise ValueError("Super password is already set.")
     salt = secrets.token_hex(16)
     pw_hash = _scrypt_hash(password, salt)
+    recovery_codes = []
     with db.transaction() as conn:
         conn.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('super_password_salt', ?)", (salt,))
         conn.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('super_password_hash', ?)", (pw_hash,))
@@ -765,7 +766,11 @@ def set_super_password(password):
             code = secrets.token_hex(4).upper()
             ch = hashlib.sha256(code.encode()).hexdigest()
             conn.execute("INSERT INTO app_metadata (key, value) VALUES (?, ?)", (f"recovery_{ch}", "1"))
+            recovery_codes.append(code)
     _audit("password_set")
+    # Plaintext codes are returned ONCE for the caller to display; only their
+    # hashes are stored, so they cannot be retrieved again afterwards.
+    return recovery_codes
 
 
 def verify_password(password):
