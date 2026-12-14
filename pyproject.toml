@@ -45,7 +45,7 @@ Issues = "https://github.com/Michaelhehelmy/spms/issues"
 assistant-ml = [
   "scikit-learn>=1.3",
   "joblib>=1.3",
-  "setfit>=1.0",
+  "setfit>=1.2.0",
   "sentence-transformers>=2.2",
 ]
 # Optional local "talking" LLM runtime (GGUF via llama.cpp). Model files are not bundled.
