@@ -201,6 +201,37 @@
     <p class="muted">Create backups and test label printing (configured label/default printer or saved export).</p>
     <form method="post" action="/settings/backup" style="margin-bottom:10px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button>Backup now</button></form>
     <form method="post" action="/settings/test-label"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit">Test label print</button></form>
+    <div style="margin-top:10px">
+      <button type="button" id="detect-printers">Detect printers</button>
+      <select id="printer-select" style="width:auto;display:inline-block"><option value="">— detected printers —</option></select>
+      <span class="muted" id="printer-source"></span>
+    </div>
+    <script>
+    (function(){
+      var btn = document.getElementById('detect-printers'); if(!btn) return;
+      btn.addEventListener('click', async function(){
+        try{
+          var resp = await fetch('/settings/printers', {headers:{'Accept':'application/json'}});
+          var data = await resp.json();
+          if(!data.ok) throw new Error(data.error || 'detect failed');
+          var sel = document.getElementById('printer-select');
+          sel.innerHTML = '';
+          var prefix = data.source === 'winspool' ? 'win:' : 'cups:';
+          (data.queues || []).forEach(function(q){
+            var o = document.createElement('option');
+            o.value = prefix + q; o.textContent = q + (q === data.default ? ' (default)' : '');
+            sel.appendChild(o);
+          });
+          document.getElementById('printer-source').textContent = data.source || '';
+        }catch(e){ alert('Printer detection failed'); }
+      });
+      var sel2 = document.getElementById('printer-select');
+      if(sel2) sel2.addEventListener('change', function(){
+        var inp = document.querySelector('input[name="label_printer"]');
+        if(inp && sel2.value) inp.value = sel2.value;
+      });
+    })();
+    </script>
     <p class="muted" style="margin-top:8px">Barcode/label device settings (barcode_*, label_printer, label_format, expiry policy) are in the catalog below.</p>
   </div>
 </div>

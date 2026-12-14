@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
 from app_core import barcodes, services
 from app_core.commands import read_service
 from app_core.db import connect
@@ -328,6 +330,102 @@ async def cart_add(request: Request):
     r = deps.redirect("/pos?tab=sell")
     deps.save_session(r, deps.get_session(request))
     return r
+
+
+@router.post("/pos/scan-add")
+async def scan_add(request: Request):
+    """Scanner auto-add: resolve a scanned code and add it to cart/folio.
+
+    JSON body: {code, qty?, reservation_id?}. Walks the same resolution as
+    the manual scan lookup (services.resolve_barcode) and either appends or
+    merges into the session walk-in cart (walk-in mode) or posts directly to
+    a reservation folio (reservation mode). CSRF via x-csrf-token header is
+    enforced by middleware, same as other JSON posts.
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "invalid_json"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "invalid_json"}, status_code=400)
+    code = barcodes.normalize_code(payload.get("code") or "")
+    if not code:
+        return JSONResponse({"ok": False, "error": "code_required"}, status_code=400)
+    _qty_raw = payload.get("qty")
+    try:
+        qty = int(_qty_raw) if _qty_raw not in (None, "") else 1
+    except Exception:
+        return JSONResponse({"ok": False, "error": "invalid_qty"}, status_code=400)
+    if qty <= 0:
+        return JSONResponse({"ok": False, "error": "invalid_qty"}, status_code=400)
+    try:
+        resolved = services.resolve_barcode(code)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": "resolve_failed", "detail": str(e)}, status_code=400)
+    item = resolved.get("item") if isinstance(resolved, dict) else None
+    if not item:
+        return JSONResponse({"ok": False, "error": "unknown_code", "code": code}, status_code=400)
+    batch = resolved.get("batch") if isinstance(resolved, dict) else None
+    inv_id = int(item["id"]) if item.get("id") is not None else None
+    batch_id = int(batch["id"]) if batch and batch.get("id") is not None else None
+    lot_code = str(batch.get("lot_code") or "") if batch else ""
+    desc = str(item.get("item_name") or "Item")
+    if lot_code:
+        desc = f"{desc} [{lot_code}]"
+    price = float(item.get("selling_price") or 0)
+
+    reservation_raw = payload.get("reservation_id")
+    if reservation_raw not in (None, ""):
+        try:
+            reservation_id = int(reservation_raw)
+        except Exception:
+            return JSONResponse({"ok": False, "error": "invalid_reservation_id"}, status_code=400)
+        try:
+            services.add_pos_item(
+                reservation_id, desc, qty, price, inv_id=inv_id, batch_id=batch_id, lot_code=lot_code or None
+            )
+        except Exception as e:
+            return JSONResponse({"ok": False, "error": "add_failed", "detail": str(e)}, status_code=400)
+        return JSONResponse(
+            {
+                "ok": True,
+                "mode": "reservation",
+                "reservation_id": reservation_id,
+                "added": {"desc": desc, "qty": qty, "price": price, "inv_id": inv_id, "batch_id": batch_id, "lot_code": lot_code},
+            }
+        )
+
+    cart = _get_cart(request)
+    existing = next(
+        (line for line in cart if line.get("inv_id") == inv_id and line.get("batch_id") == batch_id),
+        None,
+    )
+    if existing is not None:
+        existing["qty"] = int(existing.get("qty") or 0) + qty
+    else:
+        cart_line = {
+            "desc": desc,
+            "qty": qty,
+            "price": price,
+            "inv_id": inv_id,
+            "batch_id": batch_id,
+            "lot_code": lot_code or None,
+        }
+        cart_line.update({k: v for k, v in _batch_trace(batch_id, lot_code).items() if v not in (None, "")})
+        cart.append(cart_line)
+    deps.get_session(request)["walkin_cart"] = cart
+    lines, cart_total = _cart_view(cart)
+    resp = JSONResponse(
+        {
+            "ok": True,
+            "mode": "cart",
+            "added": {"desc": desc, "qty": qty, "price": price, "inv_id": inv_id, "batch_id": batch_id, "lot_code": lot_code},
+            "cart": lines,
+            "cart_total": cart_total,
+        }
+    )
+    deps.save_session(resp, deps.get_session(request))
+    return resp
 
 
 @router.post("/pos/cart/remove")

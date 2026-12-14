@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import cast
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
 from app_core import demo, services, updater
 from app_core.commands import read_service
 from ui.web import deps
@@ -976,6 +978,18 @@ async def room_public_update(request: Request, room_id: int):
     r = deps.redirect("/settings?tab=rooms")
     deps.save_session(r, deps.get_session(request))
     return r
+
+
+@router.get("/settings/printers")
+def settings_printers(request: Request):
+    """Autodetected printers for the label_printer picker (unlock required)."""
+    if not deps.is_unlocked(request):
+        return JSONResponse({"ok": False, "error": "Unlock required"}, status_code=403)
+    try:
+        info = services.list_printers()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    return {"ok": True, **{k: info.get(k) for k in ("queues", "default", "source")}}
 
 
 @router.post("/settings/test-label")

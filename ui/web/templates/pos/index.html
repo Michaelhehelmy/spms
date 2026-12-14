@@ -22,7 +22,9 @@
 
 <div class="panel"><h3>Barcode scan / lookup (item or batch/lot)</h3>
   <p class="muted">Resolves item SKU/barcode or lot code and shows batch data. Embedded QR payloads are decoded if present.</p>
-  <form method="get" action="/pos" class="row"><input type="hidden" name="tab" value="sell"/><label style="flex:1">Scan or enter code<input name="scan" value="{{scan}}" placeholder="Scan barcode / lot code" autofocus/></label><div class="row-action"><button type="submit">Resolve</button></div></form>
+  <form method="get" action="/pos" class="row"><input type="hidden" name="tab" value="sell"/><label style="flex:1">Scan or enter code<input name="scan" id="pos-scan-input" value="{{scan}}" placeholder="Scan barcode / lot code" autofocus/></label><div class="row-action"><button type="submit">Resolve</button></div></form>
+    <div id="scan-feedback" role="status"></div>
+    <label class="writes-toggle" style="margin-top:6px"><input type="checkbox" id="scan-to-folio"/> Auto-add scans to selected reservation folio</label>
   {% if scan_result %}
     {% if scan_result.type == 'batch' %}
       <div class="ok" style="margin-top:8px"><strong>Batch/Lot found:</strong> {{scan_result.batch.lot_code}} — {{scan_result.item.item_name if scan_result.item else ''}} (item #{{scan_result.batch.item_id}})</div>
@@ -71,8 +73,8 @@
     </form>
   </div>
 
-  <div class="panel"><h3>Walk-in cart ({{ cart|length }} items)</h3>
-    <div class="table-wrap"><table>
+  <div class="panel"><h3 id="cart-heading">Walk-in cart ({{ cart|length }} items)</h3>
+    <div class="table-wrap"><table id="cart-table">
       <tr><th>Item</th><th>Lot/Batch trace</th><th>Qty</th><th>Unit</th><th>Tax</th><th>Gross</th><th></th></tr>
       {% for it in cart %}
       <tr>
@@ -140,6 +142,107 @@
   </div>
 </div>
 
+
+<script>
+(function(){
+  var scanInput = document.getElementById('pos-scan-input');
+  var feedback = document.getElementById('scan-feedback');
+  var lastCode = '', lastAt = 0;
+  function beep(ok){
+    try{
+      var Ctx = window.AudioContext || window.webkitAudioContext; if(!Ctx) return;
+      var ctx = window.__beepCtx || (window.__beepCtx = new Ctx());
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.frequency.value = ok ? 880 : 180; g.gain.value = 0.08;
+      o.start(); o.stop(ctx.currentTime + (ok ? 0.07 : 0.18));
+    }catch(e){}
+  }
+  function say(msg, isErr){
+    if(!feedback) return;
+    feedback.textContent = msg;
+    feedback.className = isErr ? 'err' : 'ok';
+    feedback.style.marginTop = '6px';
+  }
+  function renderCart(data){
+    var table = document.getElementById('cart-table'); if(!table) return;
+    var tbody = table.querySelector('tbody'); if(!tbody || tbody.rows.length < 2) return;
+    var csrfEl = document.getElementById('csrf-global');
+    var totalRow = tbody.rows[tbody.rows.length - 1];
+    while(tbody.rows.length > 2) tbody.deleteRow(1);
+    (data.cart || []).forEach(function(it){
+      var tr = document.createElement('tr');
+      var cells = [
+        it.desc + (it.inv_id ? ' [inv ' + it.inv_id + ']' : ''),
+        it.lot_code || (it.batch_id ? '#' + it.batch_id : '—'),
+        String(it.qty), Number(it.price || 0).toFixed(2), Number(it.tax || 0).toFixed(2), Number(it.gross || 0).toFixed(2)
+      ];
+      cells.forEach(function(txt){ var td = document.createElement('td'); td.textContent = txt; tr.appendChild(td); });
+      var td = document.createElement('td');
+      var form = document.createElement('form'); form.method = 'post'; form.action = '/pos/cart/remove'; form.className = 'inline';
+      var i1 = document.createElement('input'); i1.type = 'hidden'; i1.name = 'csrf'; i1.value = csrfEl ? csrfEl.value : '';
+      var i2 = document.createElement('input'); i2.type = 'hidden'; i2.name = 'idx'; i2.value = it.idx;
+      var btn = document.createElement('button'); btn.type = 'submit'; btn.className = 'err'; btn.textContent = 'Remove';
+      form.appendChild(i1); form.appendChild(i2); form.appendChild(btn); td.appendChild(form); tr.appendChild(td);
+      tbody.insertBefore(tr, totalRow);
+    });
+    var totalCell = totalRow.querySelector('th:last-child, td:last-child');
+    if(totalCell) totalCell.textContent = Number(data.cart_total || 0).toFixed(2) + ' EGP';
+    var heading = document.getElementById('cart-heading');
+    if(heading) heading.textContent = 'Walk-in cart (' + (data.cart || []).length + ' items)';
+    var completeBtn = document.querySelector('form[action="/pos/walkin"] button[type="submit"]');
+    if(completeBtn) completeBtn.disabled = !(data.cart || []).length;
+  }
+  async function scanAdd(code){
+    var now = Date.now();
+    if(code === lastCode && now - lastAt < 800) return;
+    lastCode = code; lastAt = now;
+    var payload = {code: code};
+    var folio = document.getElementById('scan-to-folio');
+    if(folio && folio.checked){
+      var sel = document.querySelector('select[name="reservation_id"]');
+      if(sel && sel.value) payload.reservation_id = sel.value;
+    }
+    var csrfEl = document.getElementById('csrf-global');
+    try{
+      var resp = await fetch('/pos/scan-add', {method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token': csrfEl ? csrfEl.value : ''}, body: JSON.stringify(payload)});
+      var data = await resp.json();
+      if(!resp.ok || !data.ok){
+        beep(false);
+        say(data.error === 'unknown_code' ? ('No item matched code ' + code + ' — add it in Inventory first (barcode field).') : ('Scan failed: ' + (data.detail || data.error || resp.status)), true);
+        return;
+      }
+      beep(true);
+      if(data.mode === 'reservation'){ say('Added to folio: ' + data.added.desc + ' ×' + data.added.qty); }
+      else { renderCart(data); say('Added: ' + data.added.desc + ' ×' + data.added.qty); }
+    }catch(e){
+      beep(false); say('Network error while scanning.', true);
+    }finally{
+      if(scanInput){ scanInput.value = ''; scanInput.focus(); }
+    }
+  }
+  var buf = '', times = [];
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Enter'){
+      var code = buf.trim();
+      var intervals = [];
+      for(var i = 1; i < times.length; i++) intervals.push(times[i] - times[i-1]);
+      var avg = intervals.length ? intervals.reduce(function(a,b){ return a + b; }, 0) / intervals.length : 9999;
+      buf = ''; times = [];
+      if(code.length >= 4 && intervals.length >= 3 && avg <= 50){
+        e.preventDefault();
+        scanAdd(code);
+      }
+      return;
+    }
+    if(e.key && e.key.length === 1){
+      var t = Date.now();
+      if(times.length && t - times[times.length - 1] > 300){ buf = ''; times = []; }
+      buf += e.key; times.push(t);
+    }
+  }, true);
+})();
+</script>
 {% elif active_tab == 'inventory' %}
 <div class="subtab-help">Manage inventory items, barcodes/SKU, and restocking. Use Batches for received lots and expiry traceability.</div>
 <details class="help-box"><summary>How to use Inventory</summary><ul>
