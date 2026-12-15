@@ -191,7 +191,8 @@ def _urllib_api(token: str) -> ApiFn:
         req.add_header("Content-Type", "application/json")
         data = json.dumps(body).encode() if body is not None else None
         try:
-            with urllib.request.urlopen(req, data=data, timeout=30) as resp:
+            # Fixed https URL to trusted Cloudflare API endpoint.
+            with urllib.request.urlopen(req, data=data, timeout=30) as resp:  # nosec B310
                 return resp.status, json.loads(resp.read().decode() or "{}")
         except urllib.error.HTTPError as e:
             try:
