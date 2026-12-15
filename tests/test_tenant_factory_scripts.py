@@ -206,7 +206,7 @@ def test_provision_with_custom_hostname(tmp_path):
     ).fetchone()
     control.close()
     assert row is not None
-    assert "booking.example.com" in json.loads(row[0])["hostnames"]
+    assert json.loads(row[0])["hostnames"].count("booking.example.com") >= 1
 
 
 def test_tunnel_ingress_script_adds_registry_hostnames(tmp_path):

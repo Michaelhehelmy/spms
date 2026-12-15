@@ -54,6 +54,7 @@ assistant-llm = [
 ]
 # Development and test tools.
 dev = [
+  "certifi>=2026.10.18",
   "pytest>=7.0",
   "httpx>=0.24",
   "pytest-cov>=4.0",

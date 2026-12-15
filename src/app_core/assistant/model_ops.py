@@ -947,13 +947,16 @@ def _safe_download(url: str, dest_tmp: Path, job_id: int) -> dict[str, Any]:
     # host) may be fetched, with no embedded credentials.
     _parsed = urlparse(str(url))
     _host = (_parsed.hostname or "").lower().strip(".")
-    _allowed_hosts = get_download_allow_hosts()
+    try:
+        _sink_allowed = tuple(DEFAULT_DOWNLOAD_ALLOW_HOSTS) + tuple(get_download_allow_hosts())
+    except Exception:
+        _sink_allowed = tuple(DEFAULT_DOWNLOAD_ALLOW_HOSTS)
     if (
         _parsed.scheme != "https"
         or not _host
         or _parsed.username
         or _parsed.password
-        or not any(_host == a or _host.endswith("." + a) for a in _allowed_hosts)
+        or not any(_host == a or _host.endswith("." + a) for a in _sink_allowed)
     ):
         raise ValueError(f"url_not_allowed:{why or 'sink_guard'}")
 

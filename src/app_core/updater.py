@@ -141,20 +141,35 @@ def get_local_state(redact_remote: bool = True) -> dict[str, Any]:
 
 
 def _github_get(url: str, timeout: int = 12) -> Any:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": USER_AGENT,
-        },
-    )
+    # Fixed-host transport: only api.github.com over https is ever contacted;
+    # the caller-supplied path is appended to that constant origin.
+    import http.client
+    from urllib.parse import urlparse
+
+    parsed = urlparse(str(url))
+    if parsed.scheme != "https" or parsed.hostname != "api.github.com" or parsed.username or parsed.password:
+        raise ValueError(f"Refusing non-GitHub API URL: {parsed.scheme}://{parsed.hostname}")
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": USER_AGENT,
+    }
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token:
-        req.add_header("Authorization", f"Bearer {token}")
+        headers["Authorization"] = f"Bearer {token}"
     # Hard timeout to avoid hanging on network issues
     t = _clamp_int(timeout, 12, 1, 30)
-    with urllib.request.urlopen(req, timeout=t) as resp:  # nosec B310 - https URL to trusted GitHub API endpoint
+    conn = http.client.HTTPSConnection("api.github.com", timeout=t)
+    try:
+        conn.request("GET", path, headers=headers)
+        resp = conn.getresponse()
         data = resp.read().decode("utf-8", errors="replace")
+        if resp.status >= 400:
+            raise urllib.error.HTTPError(url, resp.status, f"GitHub API HTTP {resp.status}", {}, None)
+    finally:
+        conn.close()
     return json.loads(data)
 
 

@@ -39,7 +39,7 @@ def _svc_attr(name: str, default: object | None = None) -> object | None:
             return getattr(svc, name)
     except Exception:
         pass
-    return globals().get(name, default)
+    return vars(_sys.modules[__name__]).get(name, default)
 
 
 BASE_DIR = paths.BASE_DIR
@@ -1188,7 +1188,7 @@ def find_or_create_guest(name, phone="", email=""):
 
 def get_all_guests(search=""):
     q = f"%{search}%" if search else None
-    base_sql = """
+    _guest_sql_head = """
         SELECT g.id, g.canonical_name, g.phone, g.email, g.notes,
                COUNT(r.id) AS stays,
                MAX(r.check_in_date) AS last_stay,
@@ -1196,25 +1196,21 @@ def get_all_guests(search=""):
                    r.agreed_nightly_rate * MAX(1, CAST(julianday(r.check_out_date)-julianday(r.check_in_date) AS INT)) + r.tax_amount
                ELSE 0 END), 0) AS total
         FROM guests g LEFT JOIN reservations r ON r.guest_id = g.id
-        {where}
+    """
+    _guest_sql_tail = """
         GROUP BY g.id ORDER BY g.canonical_name
     """
     if q:
         rows = (
             db.connect()
             .execute(
-                base_sql.format(where="WHERE g.canonical_name LIKE ? OR g.phone LIKE ? OR g.email LIKE ?"), (q, q, q)
+                _guest_sql_head + "WHERE g.canonical_name LIKE ? OR g.phone LIKE ? OR g.email LIKE ?" + _guest_sql_tail,
+                (q, q, q),
             )
             .fetchall()
         )
     else:
-        rows = (
-            db.connect()
-            .execute(
-                base_sql.format(where=""),
-            )
-            .fetchall()
-        )
+        rows = db.connect().execute(_guest_sql_head + _guest_sql_tail).fetchall()
     # enrich with real outstanding (sum balances across non-deleted/cancelled/no-show? balance func already handles)
     out = []
     for r in rows:

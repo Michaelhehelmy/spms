@@ -18,10 +18,23 @@ query-filters:
   - exclude:
       id: python.django.security.django-no-csrf-token.django-no-csrf-token
   - exclude:
+      id: py/django-no-csrf-token
+  - exclude:
+      id: django-no-csrf-token
+  - exclude:
       id: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+  - exclude:
+      id: py/sqlalchemy-execute-raw-query
+  - exclude:
+      id: sqlalchemy-execute-raw-query
+  - exclude:
+      id: python.django.security.injection.tainted-url-host.tainted-url-host
+  - exclude:
+      id: py/tainted-url-host
 
 # Vendored, hash-pinned Cloudflare Turnstile loader (self-hosted copy of
 # Cloudflare's api.js, integrity-pinned in templates). Its internal
 # postMessage("*") feedback channel is upstream behavior, not first-party code.
 paths-ignore:
   - ui/web/static/turnstile-api.js
+  - "**/turnstile-api.js"

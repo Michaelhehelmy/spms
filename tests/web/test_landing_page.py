@@ -59,5 +59,5 @@ def test_landing_deploy_workflow_exists_with_secrets_guard():
     assert "::warning::" in text
     assert "exit 0" in text
     # Pinned Wrangler version.
-    assert re.search(r"wrangler@\d+\.\d+\.\d+", text)
-    assert "wrangler deploy" in text and "npx wrangler" not in text
+    assert re.search(r'wranglerVersion:\s*"?\d+\.\d+\.\d+', text)
+    assert "cloudflare/wrangler-action@" in text and "wranglerVersion" in text and "npx wrangler" not in text
