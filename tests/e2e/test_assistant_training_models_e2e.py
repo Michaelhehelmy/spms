@@ -460,12 +460,12 @@ def test_pull_bundle_job_local_completion_and_file_failure(e2e_server, page, set
 
 # 7. Finetune with a built dataset creates a finetune job ----------------------
 def test_finetune_with_built_dataset_creates_job(e2e_server, page, setup_app, unlock):
-    # No SPMS_TRAINER_CMD override exists in src/, and start_finetune_job's
-    # background thread calls start_training (training.py:910-935) which
-    # passes --dataset to scripts/train_assistant_intent.py — an arg its
-    # argparse does not define (training.py:393-394 vs the script:24-28), so
-    # the thread fails fast (returncode 2). Job creation is synchronous and
-    # asserted strictly; terminal state is asserted permissively per that bug.
+    # start_finetune_job's background thread calls start_training, which runs
+    # scripts/train_assistant_intent.py --dataset <built dataset>. sklearn is
+    # an OPTIONAL extra (pyproject `ml`), absent from the runtime/E2E CI
+    # venvs, so the trainer exits non-zero there (rc=1 ImportError); with ML
+    # deps installed it can succeed. Job creation is synchronous and asserted
+    # strictly; the terminal state is asserted per environment.
     base = _open_assistant(page, e2e_server, setup_app, unlock)
     _ask(page, base, "Who owes money?")
     built = _post_fetch(page, "/assistant/training/build-dataset", {})
@@ -492,8 +492,9 @@ def test_finetune_with_built_dataset_creates_job(e2e_server, page, setup_app, un
     job = _poll_job(page, base, job_id)
     assert job["status"] in TERMINAL_JOB_STATUSES | {"queued", "running"}, job
     if job["status"] == "failed":
-        # The --dataset argparse bug documented above.
-        assert job["metrics_json"].get("returncode") == 2, job
+        # Trainer failed gracefully (e.g. optional sklearn extra missing):
+        # a non-zero returncode must be recorded, never a false success.
+        assert job["metrics_json"].get("returncode") not in (0, None), job
 
 
 # 8. Cancel a slow pull-bundle job inside the delay window ---------------------
