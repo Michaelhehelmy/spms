@@ -281,6 +281,16 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             training_data_share.start_monthly_upload_on_startup()
         except Exception:
             logger.debug("assistant training share startup failed", exc_info=True)
+        # Warm the assistant chat stack (imports + tool registry sync) so the
+        # first user ask after boot is not penalized by lazy-load latency.
+        try:
+            from app_core.assistant import runtime as _assistant_runtime
+            from app_core.assistant.tool_registry import sync_from_unified
+
+            _assistant_runtime._pkg()
+            sync_from_unified()
+        except Exception:
+            logger.debug("assistant warmup failed", exc_info=True)
 
     app = FastAPI(title=f"{services.get_app_display_name()} Web UI")
     static_dir = Path(__file__).resolve().parent / "static"
@@ -621,7 +631,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             k.lower() == b"set-cookie" and v.startswith((deps.SESSION_COOKIE + "=").encode())
             for k, v in response.headers.raw
         )
-        if not has_session_cookie:
+        # The assistant widget polls /assistant/state frequently; re-saving the
+        # session on that read-only GET can clobber a concurrent POST's
+        # session writes (stateless cookie sessions race last-writer-wins).
+        if not has_session_cookie and str(request.url.path or "") != "/assistant/state":
             deps.save_session(response, deps.get_session(request))
         try:
             # Authenticated app pages must never be served from back/forward

@@ -1290,6 +1290,21 @@ def _fuse_rule_semantic(rl: dict, sem: dict, slots: dict) -> dict:
     }
 
 
+def _smart_mode_enabled() -> bool:
+    """Tier-2 ML / Tier-3 semantic routers only run when Smart Mode is ON.
+
+    With smart mode off (the default) classification is deterministic rules
+    only — no sklearn/sentence-transformers imports and no model downloads
+    on the chat path.
+    """
+    try:
+        from app_core import services as _services
+
+        return str(_services.get_setting("assistant_smart_enabled", "false")).strip().lower() == "true"
+    except Exception:
+        return False
+
+
 def classify_intent(text: str, history=None) -> dict:
     slots = extract_slots(text, history)
     # Tier 1: guardrails/safety + exemplars
@@ -1309,7 +1324,8 @@ def classify_intent(text: str, history=None) -> dict:
         }
 
     rl = unsafe  # already computed
-    ml = feedback_mod._predict_intent_ml(text)
+    _smart = _smart_mode_enabled()
+    ml = feedback_mod._predict_intent_ml(text) if _smart else None
 
     # Tier 2: high-confidence rules win quickly
     r_conf = float(rl.get("confidence") or 0.0)
@@ -1330,8 +1346,8 @@ def classify_intent(text: str, history=None) -> dict:
                 }
         return rl
 
-    # Tier 3: semantic router when rule is weak/ambiguous
-    use_semantic = (
+    # Tier 3: semantic router when rule is weak/ambiguous (smart mode only)
+    use_semantic = _smart and (
         r_conf < 0.72 or r_margin < 0.25 or rl.get("low_confidence") or rl.get("intent") == "capabilities_help"
     )
     sem = semantic_classify(text) if use_semantic else None

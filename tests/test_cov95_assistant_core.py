@@ -141,6 +141,7 @@ def test_feedback_exemplar_match_and_ml_load_branches(monkeypatch, tmp_path):
 
 
 def test_nlu_rule_and_classify_branches(monkeypatch):
+    monkeypatch.setattr(nlu, "_smart_mode_enabled", lambda: True)  # ML/semantic tiers run in smart mode
     # specific rule cue refinements
     r = nlu.rule_classify("show occupancy performance report", {"report_kind": "occupancy"})
     assert r["intent"] == "report_occupancy"

@@ -260,8 +260,8 @@ def _load_sklearn_router():
 def _load_setfit_router():
     global _SETFIT_CACHE, _SETFIT_CACHE_PATH
     try:
-        from setfit import SetFitModel  # type: ignore
-
+        # Resolve the model dir BEFORE importing setfit (heavy torch-adjacent
+        # import): with no local SetFit model present this stays cheap.
         bp = _bundle_model_paths()
         path = Path(
             services.get_setting("assistant_setfit_model_dir", "")
@@ -276,6 +276,8 @@ def _load_setfit_router():
         if not path.exists():
             _SETFIT_CACHE = False
             return None
+        from setfit import SetFitModel  # type: ignore
+
         _SETFIT_CACHE = SetFitModel.from_pretrained(str(path))
         return _SETFIT_CACHE
     except Exception:

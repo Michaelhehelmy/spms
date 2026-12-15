@@ -814,6 +814,17 @@ def create_job(
 def update_job(job_id: int, **fields: Any) -> dict[str, Any] | None:
     if not fields:
         return get_job(job_id)
+    # Terminal statuses are final: a late-finishing background thread (or a
+    # progress heartbeat) must never overwrite cancelled/success/failed.
+    # Non-status fields (metrics/error/artifact) still update.
+    if "status" in fields:
+        try:
+            _row = db.connect().execute("SELECT status FROM assistant_model_jobs WHERE id=?", (int(job_id),)).fetchone()
+        except Exception:
+            _row = None
+        if _row and str(_row["status"] or "").lower() in {"success", "failed", "cancelled", "canceled"}:
+            if str(fields.get("status") or "").lower() != str(_row["status"] or "").lower():
+                fields = {k: v for k, v in fields.items() if k != "status"}
     sets = []
     vals = []
     for k in (

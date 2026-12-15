@@ -122,6 +122,7 @@ def test_nlu_classify_intent_no_semantic_unsafe_ml_path(monkeypatch):
 
 
 def test_nlu_classify_intent_no_semantic_ml_override_and_fallback(monkeypatch):
+    monkeypatch.setattr(nlu, "_smart_mode_enabled", lambda: True)  # ML/semantic tiers run in smart mode
     # Cover lines 1358-1360: strong rule but capabilities_help/ambiguous excluded tier2,
     # no semantic, ml arbitration.
     def fake_rule_classify(text, slots):

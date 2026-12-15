@@ -254,6 +254,7 @@ def test_billing_docs_quickwins(tmp_path, monkeypatch):
 
 def test_nlu_quickwins(monkeypatch):
     import app_core.assistant.nlu as nlu
+    monkeypatch.setattr(nlu, "_smart_mode_enabled", lambda: True)  # ML/semantic tiers run in smart mode
     import app_core.assistant.feedback as fb
 
     # _has_any empty key continue and other branches

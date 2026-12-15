@@ -183,9 +183,11 @@ def pull_bundle_on_startup(bundle_id: str | None = None, repo_url: str | None = 
         manifest = json.loads(_fetch(manifest_url).decode("utf-8"))
     except Exception as exc:
         logger.info("assistant models: could not fetch manifest from %s: %s", manifest_url, exc)
+        summary["failed"].append(f"manifest_fetch:{manifest_url}")
         return summary
     if not isinstance(manifest, dict):
         logger.warning("assistant models: manifest from %s is not a JSON object", manifest_url)
+        summary["failed"].append(f"manifest_invalid:{manifest_url}")
         return summary
     files = manifest.get("files") or manifest.get("legacy_files") or []
     # bundle-style manifests may not list files; try to infer from targets
@@ -195,6 +197,7 @@ def pull_bundle_on_startup(bundle_id: str | None = None, repo_url: str | None = 
             files = [{"path": p} for p in targets.values()]
         else:
             logger.info("assistant models: manifest from %s lists no files", manifest_url)
+            summary["failed"].append(f"manifest_empty:{manifest_url}")
             return summary
     dest_root = DEST_DIR / bid if bid and bid != "cocamp" else DEST_DIR
     # legacy cocamp flat layout: keep DEST_DIR for backward compat

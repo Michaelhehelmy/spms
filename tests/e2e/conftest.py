@@ -112,7 +112,7 @@ def _wait_health(base_url: str, timeout: float = 90.0, log_file: Path | None = N
 
 def _seed_db(data_dir: Path, *, set_password: bool = True) -> None:
     """Fresh DB with seeded defaults + optional deterministic super password + auto-pull off."""
-    env = {**os.environ, **SERVER_ENV, "PM_DATA_DIR": str(data_dir)}
+    env = {**os.environ, **SERVER_ENV, "PM_DATA_DIR": str(data_dir), "PYTEST_CURRENT_TEST": ""}
     lines = [
         "from app_core import services",
         "services.init_db()",
@@ -133,7 +133,7 @@ def e2e_server(tmp_path, request):
     server_log = art / "server.log"
     data_dir = tmp_path / "data"
     data_dir.mkdir()
-    env = {**os.environ, **SERVER_ENV, "PM_DATA_DIR": str(data_dir)}
+    env = {**os.environ, **SERVER_ENV, "PM_DATA_DIR": str(data_dir), "PYTEST_CURRENT_TEST": ""}
     _seed_db(data_dir)
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -162,7 +162,7 @@ def e2e_server_fresh(tmp_path, request):
     server_log = art / "server.log"
     data_dir = tmp_path / "data"
     data_dir.mkdir()
-    env = {**os.environ, **SERVER_ENV, "PM_DATA_DIR": str(data_dir)}
+    env = {**os.environ, **SERVER_ENV, "PM_DATA_DIR": str(data_dir), "PYTEST_CURRENT_TEST": ""}
     _seed_db(data_dir, set_password=False)
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -261,6 +261,7 @@ def tenant_server(tmp_path, request):
     }
     tenant_env.pop("SPMS_TENANT_ID", None)
     tenant_env.pop("SPMS_TENANT_REGISTRATION_AUTO_APPROVE", None)
+    tenant_env.pop("PYTEST_CURRENT_TEST", None)
     tenant_env.pop("SPMS_CF_ACCESS_ENABLED", None)
     seed_lines = [
         "from app_core import services, tenant",

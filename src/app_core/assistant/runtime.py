@@ -811,47 +811,54 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
             "source": "policy_deny",
             "needs_clarification": False,
         }
-    elif intent == "compound_multi_intent":
-        core = _execute_compound(message, slots, ui_context=ui_context)
-    elif (
-        confidence < 0.45
-        and not strong
-        and intent not in ("capabilities_help", "unsupported_or_unsafe", "greeting_smalltalk")
-    ):
-        # stay local: clarify rather than calling external llm
-        core = _execute_single("ambiguous_needs_clarification", message, slots, ui_context=ui_context)
-        core["intent"] = intent
     else:
-        if intent == "capabilities_help" and confidence < 0.5 and cls.get("low_confidence"):
+        # Write-action proposals BEFORE the compound/confidence gates: the proposal
+        # factory has its own imperative detection (add/charge/record/book +
+        # slots), and imperatives often classify at low confidence. The web
+        # route persists proposed_action/write_draft and gates execution
+        # behind Allow/Disallow confirmation; nothing executes here. When
+        # writes are OFF only the factory's writes_disabled outcome for a
+        # complete imperative surfaces; needs-info/read fall-through stays
+        # intact (the engine itself re-checks the toggle before proposing).
+        _proposal_core = None
+        _writes_on = False
+        try:
+            from .. import services as _svc
+
+            _writes_on = str(_svc.get_setting("assistant_writes_enabled", "false")).strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
+        except Exception:
+            _writes_on = False
+        try:
+            from .engine import _maybe_propose_action
+
+            _proposal_core = _maybe_propose_action(intent, message, slots, ui_context=ui_context)
+        except Exception:
+            logger.debug("assistant proposal wiring failed", exc_info=True)
+            _proposal_core = None
+        if _proposal_core is not None and not (
+            not _writes_on and str(_proposal_core.get("source") or "") != "writes_disabled"
+        ):
+            core = _proposal_core
+        elif intent == "compound_multi_intent":
+            core = _execute_compound(message, slots, ui_context=ui_context)
+        elif (
+            confidence < 0.45
+            and not strong
+            and intent not in ("capabilities_help", "unsupported_or_unsafe", "greeting_smalltalk")
+        ):
+            # stay local: clarify rather than calling external llm
+            core = _execute_single("ambiguous_needs_clarification", message, slots, ui_context=ui_context)
+            core["intent"] = intent
+        elif intent == "capabilities_help" and confidence < 0.5 and cls.get("low_confidence"):
             core = _execute_single("ambiguous_needs_clarification", message, slots, ui_context=ui_context)
             core["intent"] = "ambiguous_needs_clarification"
         else:
-            # Write-action proposals: when assistant writes are enabled, let the
-            # proposal factory (imperative add/charge/record-payment detection)
-            # produce a confirmable proposal or slot-fill draft. The web route
-            # persists proposed_action/write_draft and gates execution behind
-            # Allow/Disallow confirmation; nothing executes here.
-            _proposal_core = None
-            try:
-                from .. import services as _svc
-
-                _writes_on = str(_svc.get_setting("assistant_writes_enabled", "false")).strip().lower() in {
-                    "1",
-                    "true",
-                    "yes",
-                    "on",
-                }
-            except Exception:
-                _writes_on = False
-            if _writes_on:
-                try:
-                    from .engine import _maybe_propose_action
-
-                    _proposal_core = _maybe_propose_action(intent, message, slots, ui_context=ui_context)
-                except Exception:
-                    logger.debug("assistant proposal wiring failed", exc_info=True)
-                    _proposal_core = None
-            core = _proposal_core or _execute_single(intent, message, slots, ui_context=ui_context)
+            core = _execute_single(intent, message, slots, ui_context=ui_context)
 
     core.setdefault("source", "core_deterministic")
     core["intent"] = core.get("intent") or intent

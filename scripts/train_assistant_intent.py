@@ -13,7 +13,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from app_core.assistant.intent_training import load_intent_dataset, train_intent_model  # noqa: E402
+from app_core.assistant.intent_training import load_intent_dataset, load_rows_from_paths, train_intent_model  # noqa: E402
 
 SK_OUT = ROOT / "models" / "assistant_intent_sklearn.joblib"
 SF_OUT = ROOT / "models" / "assistant_intent_setfit"
@@ -24,10 +24,14 @@ def main():
     ap.add_argument("--backend", choices=["sklearn", "setfit"], default="sklearn")
     ap.add_argument("--base-model", default="sentence-transformers/paraphrase-MiniLM-L3-v2")
     ap.add_argument("--extra-jsonl", default="")
+    ap.add_argument("--dataset", default="", help="Train ONLY from this built dataset JSONL (takes precedence over seed/feedback defaults).")
     ap.add_argument("--include-cocamp-persona", action="store_true", help="Include optional Co-Camp persona overlay examples.")
     args = ap.parse_args()
 
-    rows = load_intent_dataset(ROOT, extra_jsonl=args.extra_jsonl, include_cocamp_persona=args.include_cocamp_persona)
+    if args.dataset:
+        rows = load_rows_from_paths([Path(args.dataset) if Path(args.dataset).is_absolute() else ROOT / args.dataset])
+    else:
+        rows = load_intent_dataset(ROOT, extra_jsonl=args.extra_jsonl, include_cocamp_persona=args.include_cocamp_persona)
     if not rows:
         raise SystemExit("No training data found. Ensure data/assistant_nlu/intents_seed.jsonl exists.")
     print(f"Loaded {len(rows)} labeled examples ({len({r['label'] for r in rows})} intents)")

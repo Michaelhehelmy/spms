@@ -139,6 +139,76 @@ def _load_session(request: Request) -> dict[str, Any]:
         return {}
 
 
+_SESSION_COOKIE_MAX = 3600  # stay safely under the 4096-byte browser cookie limit
+
+
+def _trim_session_for_cookie(data: dict[str, Any]) -> dict[str, Any]:
+    """Bound the serialized session so browsers never silently drop the cookie.
+
+    Assistant history/pending payloads (previews, prechecks, verification
+    blobs) can push the signed cookie past 4096 bytes, after which browsers
+    discard the newest state (lost confirmations/history). Heavy per-entry
+    fields are stripped here; the durable pending store remains the source
+    of truth for full pending actions (refreshed by action_id on read).
+    """
+    try:
+        if len(_serializer.dumps(data)) <= _SESSION_COOKIE_MAX:
+            return data
+    except Exception:
+        return data
+    out = dict(data)
+    # Pending action -> pointer only (durable store holds the full payload).
+    pending = out.get("assistant_pending_action")
+    if isinstance(pending, dict):
+        keep = (
+            "action_id",
+            "id",
+            "type",
+            "action_type",
+            "status",
+            "summary",
+            "policy",
+            "expires_at",
+            "expires_at_ts",
+            "requires_password",
+            "requires_confirmation",
+        )
+        out["assistant_pending_action"] = {k: pending.get(k) for k in keep if k in pending}
+    # History -> newest entries, heavy sub-payloads stripped.
+    hist = out.get("assistant_history")
+    if isinstance(hist, list):
+        trimmed = []
+        for entry in hist[-12:]:
+            if not isinstance(entry, dict):
+                continue
+            e = dict(entry)
+            pa = e.get("proposed_action")
+            if isinstance(pa, dict):
+                e["proposed_action"] = {
+                    k: pa.get(k)
+                    for k in ("action_id", "id", "type", "action_type", "summary", "status", "policy")
+                    if k in pa
+                }
+            ar = e.get("action_result")
+            if isinstance(ar, dict):
+                e["action_result"] = {
+                    k: ar.get(k)
+                    for k in ("ok", "status", "answer", "message", "error", "action_type", "execute_action_type")
+                    if k in ar
+                }
+            trimmed.append(e)
+        out["assistant_history"] = trimmed
+    try:
+        if len(_serializer.dumps(out)) <= _SESSION_COOKIE_MAX:
+            return out
+    except Exception:
+        return out
+    # Last resort: keep only the newest few history entries.
+    if isinstance(out.get("assistant_history"), list):
+        out["assistant_history"] = out["assistant_history"][-3:]
+    return out
+
+
 def save_session(response, data: dict[str, Any]) -> None:
     # HttpOnly always; SameSite/Secure configurable for HTTPS deployments.
     # max_age aligns cookie lifetime with unlock/session timeout window (+grace) while
@@ -149,7 +219,7 @@ def save_session(response, data: dict[str, Any]) -> None:
         max_age = 3600
     response.set_cookie(
         SESSION_COOKIE,
-        _serializer.dumps(data),
+        _serializer.dumps(_trim_session_for_cookie(data)),
         httponly=True,
         samesite=cookie_samesite(),
         secure=cookie_secure_enabled(),

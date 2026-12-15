@@ -74,20 +74,27 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
                 )
             )
             break
-    # item id / sku / barcode hints
+    # item id / sku / barcode hints. The keyword decides the slot: an explicit
+    # sku/barcode/code hint is ALWAYS a code (even when numeric, e.g. EAN
+    # "barcode 8907002"), never an internal item_id.
     m = re.search(
-        r"\b(?:item|product|inv(?:entory)?(?:[ \t]{1,8}item)?|sku|barcode|code)[ \t]{0,8}#?[ \t]{0,8}([A-Za-z0-9._\-]{1,128})\b",
+        r"\b(item|product|inv(?:entory)?(?:[ \t]{1,8}item)?|sku|barcode|code)[ \t]{0,8}#?[ \t]{0,8}([A-Za-z0-9._\-]{1,128})\b",
         t,
         re.I,
     )
     if m:
-        val = m.group(1)
-        ival = _safe_int(val)
-        if ival is not None:
-            args["item_id"] = ival
-        else:
+        keyword = m.group(1).lower()
+        val = m.group(2)
+        if keyword in ("sku", "barcode", "code"):
             args["sku"] = val
             args["barcode"] = val
+        else:
+            ival = _safe_int(val)
+            if ival is not None:
+                args["item_id"] = ival
+            else:
+                args["sku"] = val
+                args["barcode"] = val
     # lot/batch
     m = re.search(r"\b(?:batch|lot)[ \t]{0,8}#?[ \t]{0,8}([A-Za-z0-9._\-]{1,128})\b", t, re.I)
     if m:
@@ -153,7 +160,7 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
                 "ok": True,
                 "intent": "action_needs_info",
                 "tools_used": [],
-                "data": {"action": "propose_add_pos_item", "missing": ["reservation_id"], "args": args},
+                "data": {"action": "propose_add_pos_item", "missing": ["reservation_id"], "args": args, "write_draft": {"action_type": "propose_add_pos_item", "args": args, "ui_context": ui_context or {}}},
                 "answer": "To add a POS item, I need the **reservation** (e.g. `reservation #12`) and the **item** (name/SKU/barcode/item ID), plus quantity if not 1. I’ll verify the reservation and item exist before proposing the action.",
             }
     # complete walk-in sale
@@ -179,7 +186,7 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
                 "ok": True,
                 "intent": "action_needs_info",
                 "tools_used": [],
-                "data": {"action": "propose_complete_walkin_sale", "missing": ["items"], "args": args},
+                "data": {"action": "propose_complete_walkin_sale", "missing": ["items"], "args": args, "write_draft": {"action_type": "propose_complete_walkin_sale", "args": args, "ui_context": ui_context or {}}},
                 "answer": "To prepare a **walk-in sale** (no reservation), tell me the **item(s)** (name/SKU/barcode/ID), quantity, and payment method. I’ll verify each item exists and is sellable before proposing.",
             }
         if not args.get("method"):
@@ -187,7 +194,7 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
                 "ok": True,
                 "intent": "action_needs_info",
                 "tools_used": [],
-                "data": {"action": "propose_complete_walkin_sale", "missing": ["method"], "args": args},
+                "data": {"action": "propose_complete_walkin_sale", "missing": ["method"], "args": args, "write_draft": {"action_type": "propose_complete_walkin_sale", "args": args, "ui_context": ui_context or {}}},
                 "answer": "I can prepare that walk-in sale — which **payment method** should I use (Cash, Card, Bank Transfer, Mobile Money, etc.)? I’ll validate the item(s) first.",
             }
     # record payment
@@ -206,7 +213,7 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
                 "ok": True,
                 "intent": "action_needs_info",
                 "tools_used": [],
-                "data": {"action": "propose_record_payment", "missing": missing, "args": args},
+                "data": {"action": "propose_record_payment", "missing": missing, "args": args, "write_draft": {"action_type": "propose_record_payment", "args": args, "ui_context": ui_context or {}}},
                 "answer": "To record a payment, I need the **reservation** (e.g. `reservation #12`), **amount**, and **method** (Cash/Card/etc.). I’ll verify the reservation exists and show the balance impact before proposing.",
             }
     # book activity
@@ -224,7 +231,7 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
                 "ok": True,
                 "intent": "action_needs_info",
                 "tools_used": [],
-                "data": {"action": "propose_book_activity", "missing": missing, "args": args},
+                "data": {"action": "propose_book_activity", "missing": missing, "args": args, "write_draft": {"action_type": "propose_book_activity", "args": args, "ui_context": ui_context or {}}},
                 "answer": "To book an activity, I need the **reservation** (e.g. `reservation #12`) and **activity ID**. I’ll verify both exist and the reservation is eligible before proposing.",
             }
     # create reservation
@@ -250,7 +257,7 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
                 "ok": True,
                 "intent": "action_needs_info",
                 "tools_used": [],
-                "data": {"action": "propose_create_reservation", "missing": required, "args": args},
+                "data": {"action": "propose_create_reservation", "missing": required, "args": args, "write_draft": {"action_type": "propose_create_reservation", "args": args, "ui_context": ui_context or {}}},
                 "answer": "To create a reservation, I need **guest name/ID, room, check-in, check-out, and nightly rate** (and source/rate plan/deposit if applicable). I’ll verify guest/room/rate plan exist and check availability before proposing.",
             }
         if args.get("amount") is not None and not args.get("rate"):

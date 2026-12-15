@@ -148,6 +148,7 @@ def test_fuse_rule_semantic_same_intent_carries_subintents():
 
 
 def test_classify_intent_strong_rule_overridden_by_much_stronger_ml(monkeypatch):
+    monkeypatch.setattr(nlu, "_smart_mode_enabled", lambda: True)  # ML/semantic tiers run in smart mode
     """Covers nlu.py 1324-1325."""
     monkeypatch.setattr(feedback_mod, "exemplar_match", lambda text: None)
     monkeypatch.setattr(
@@ -168,6 +169,7 @@ def test_classify_intent_strong_rule_overridden_by_much_stronger_ml(monkeypatch)
 
 
 def test_classify_intent_semantic_fusion_ml_agrees_and_overrides(monkeypatch):
+    monkeypatch.setattr(nlu, "_smart_mode_enabled", lambda: True)  # ML/semantic tiers run in smart mode
     """Covers nlu.py 1343-1348."""
     # rule weak -> semantic path used
     monkeypatch.setattr(feedback_mod, "exemplar_match", lambda text: None)
@@ -204,6 +206,7 @@ def test_classify_intent_semantic_fusion_ml_agrees_and_overrides(monkeypatch):
 
 
 def test_classify_intent_no_semantic_ml_paths(monkeypatch):
+    monkeypatch.setattr(nlu, "_smart_mode_enabled", lambda: True)  # ML/semantic tiers run in smart mode
     """Covers nlu.py 1354, 1358-1360."""
     monkeypatch.setattr(feedback_mod, "exemplar_match", lambda text: None)
     monkeypatch.setattr(nlu, "semantic_classify", lambda text: None)

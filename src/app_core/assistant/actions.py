@@ -665,6 +665,26 @@ def create_proposal(
         }
         if isinstance(pol, dict):
             out["policy"] = pol
+            # Audit policy denials even when prechecks fail first, so the
+            # audit trail shows the blocked decision (deny + action_type).
+            if str(pol.get("effect") or "").lower() == "deny":
+                try:
+                    from . import policy as _policy_engine
+
+                    _policy_engine.log_decision(
+                        pol,
+                        session_id=sid,
+                        actor=actr,
+                        actor_user_id=ui_ctx.get("actor_user_id"),
+                        actor_role=str(ui_ctx.get("actor_role") or ""),
+                        message=str(ui_ctx.get("message") or ""),
+                        intent=str(ui_ctx.get("intent") or ""),
+                        action_type=action_type,
+                        args=normalized_args,
+                        outcome="blocked",
+                    )
+                except Exception:
+                    logger.debug("policy audit log (precheck deny) failed", exc_info=True)
         return out
 
     # Policy gate (V1): deterministic allow/ask/deny, last-match-wins; sensitive actions always require confirmation.
