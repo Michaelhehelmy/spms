@@ -121,6 +121,17 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     except Exception:
         spms_mode = "local"
         demo_mode = False
+    # Cash-shift gate: when the owner enables cash shifts, an unlocked
+    # session with no open shift gets the forced open-shift modal (base.html).
+    cash_shifts_enabled = False
+    shift_modal_required = False
+    try:
+        cash_shifts_enabled = str(services.get_setting("cash_shifts_enabled", "false")).strip().lower() == "true"
+        if cash_shifts_enabled and deps.is_unlocked(request):
+            shift_modal_required = services.get_open_cash_shift() is None
+    except Exception:
+        cash_shifts_enabled = False
+        shift_modal_required = False
     try:
         turnstile_enabled = bool(_cloudflare and _cloudflare.turnstile_enabled())
         turnstile_site_key = str(_cloudflare.turnstile_site_key()) if turnstile_enabled and _cloudflare else ""
@@ -147,6 +158,8 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
         "demo_mode": demo_mode,
         "turnstile_enabled": turnstile_enabled,
         "turnstile_site_key": turnstile_site_key,
+        "cash_shifts_enabled": cash_shifts_enabled,
+        "shift_modal_required": shift_modal_required,
     }
     if ctx:
         context.update(ctx)

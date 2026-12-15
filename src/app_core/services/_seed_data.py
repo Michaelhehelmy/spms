@@ -42,6 +42,13 @@ SETTINGS_CATALOG = {
     "public_show_activities": ("Public: Show Activities", "bool", "true", "property", "Show activities section on the public page"),
     "public_show_offers": ("Public: Show Offers", "bool", "true", "property", "Show offers/packages section on the public page"),
     "invoice_footer_text": ("Invoice Footer", "text", "Thank you for staying with us!", "property", ""),
+    "cash_shifts_enabled": (
+        "Cash Shifts Enabled",
+        "bool",
+        "false",
+        "financial",
+        "When ON, managers must open a cash shift after unlocking (forced modal) before using the app",
+    ),
     "vat_rate": ("VAT Rate (decimal)", "pct", "0.14", "financial", "Applies to new charges only"),
     "service_charge_rate": ("Service Charge (decimal)", "pct", "0.10", "financial", "Applies to new charges only"),
     "city_tax_per_night": ("City Tax / Night (EGP)", "float", "0.0", "financial", ""),

@@ -513,6 +513,7 @@
     fd.append('assistant_action_policy_json', document.getElementById('sm-policy-json').value || '[]');
     fd.append('assistant_property_rules', document.getElementById('sm-property-rules').value || '');
     const r=await fetch('/assistant/policy/validate',{method:'POST',body:fd,credentials:'same-origin',headers:{'Accept':'application/json'}});
+    if(r.status===401){ location.href='/unlock?next=/settings'; return; }
     const j=await r.json().catch(()=>({ok:false,error:'bad_json'}));
     document.getElementById('sm-policy-preview').textContent=JSON.stringify(j,null,2);
   });}
@@ -529,6 +530,7 @@
       const fd = new FormData(f);
       try {
         const r = await fetch(f.action, {method:'POST', body:fd, credentials:'same-origin', headers:{'Accept':'application/json'}});
+        if(r.status===401){ location.href='/unlock?next=/settings'; return; }
         const j = await r.json().catch(()=>({ok:false,error:'bad_json',message:'Invalid server response'}));
         const msg = j.ok ? (j.message || 'OK') : ('Error: ' + (j.error || 'failed') + (j.message ? ' — ' + j.message : '') + (j.reason ? ' (' + j.reason + ')' : ''));
         smSetStatus(msg, !!j.ok);
@@ -622,18 +624,31 @@
 </div>
 
 <div class="panel" style="margin-top:14px"><h3>Settings catalog (unlock + password to save)</h3>
-  <p class="muted">Edit values supported by <code>services.save_settings</code>. Sensitive save requires super password.</p>
-  <form method="post" action="/settings/save"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-    <table><tr><th>Key</th><th>Label</th><th>Value</th></tr>
-    {% for k, spec in catalog.items() %}
-    {% if spec[1] != 'internal' %}
-    <tr><td><code>{{k}}</code></td><td>{{spec[0]}}<div class="muted">{{spec[4]}}</div></td>
+  <p class="muted">Everyday settings are grouped below. Less-used technical values live under <strong>Advanced settings</strong> at the bottom (collapsed) — nothing was removed, just tidied.</p>
+  {% macro setting_row(k, spec) %}
+    <tr><td><code>{{k}}</code></td><td>{{spec[0]}}{% if spec[4] %}<div class="muted">{{spec[4]}}</div>{% endif %}</td>
     <td>{% if spec[1] == 'bool' %}<select name="{{k}}"><option value="true" {% if values.get(k)=='true' %}selected{% endif %}>true</option><option value="false" {% if values.get(k)!='true' %}selected{% endif %}>false</option></select>
     {% elif spec[1] == 'enum' %}<select name="{{k}}">{% for o in spec[5] %}<option value="{{o}}" {% if values.get(k)==o %}selected{% endif %}>{{o}}</option>{% endfor %}</select>
     {% elif spec[1] == 'text' %}<textarea name="{{k}}">{{values.get(k,'')}}</textarea>
     {% else %}<input name="{{k}}" value="{{values.get(k,'')}}" {% if 'api_key' in k or 'password' in k or 'secret' in k %}type="password" autocomplete="off"{% endif %}/>{% endif %}</td></tr>
-    {% endif %}
-    {% endfor %}</table>
+  {% endmacro %}
+  <form method="post" action="/settings/save"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+  {% for sec_key, sec_label in [('property','Property & public page'),('reservations','Reservations'),('inventory','Inventory'),('financial','Financial & taxes'),('system','System & devices')] %}
+    <h4 style="margin:16px 0 6px">{{ sec_label }}</h4>
+    <div class="table-wrap"><table class="data-table"><tr><th>Key</th><th>Label</th><th>Value</th></tr>
+    {% for k, spec in catalog.items() %}
+      {% if spec[3] == sec_key and spec[1] != 'internal' and k not in advanced_setting_keys %}{{ setting_row(k, spec) }}{% endif %}
+    {% endfor %}
+    </table></div>
+  {% endfor %}
+  <details style="margin-top:16px">
+    <summary><strong>Advanced settings</strong> <span class="muted">(model paths, API endpoints, policy JSON, internal tuning — rarely changed)</span></summary>
+    <div class="table-wrap" style="margin-top:8px"><table class="data-table"><tr><th>Key</th><th>Label</th><th>Value</th></tr>
+    {% for k, spec in catalog.items() %}
+      {% if k in advanced_setting_keys and spec[1] != 'internal' %}{{ setting_row(k, spec) }}{% endif %}
+    {% endfor %}
+    </table></div>
+  </details>
     <label>Super password (required to save)<input type="password" name="password"/></label>
     <button type="submit">Save settings</button>
   </form>

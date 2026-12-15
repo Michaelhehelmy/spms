@@ -76,6 +76,14 @@ def accounting(request: Request, tab: str = "overview", shift_id: int | None = N
         night_audits = read_service("list_night_audit_runs", 30)
     except Exception:
         night_audits = []
+    try:
+        recent_payments = read_service("get_recent_payments", 50)
+    except Exception:
+        recent_payments = []
+    try:
+        cash_shifts_enabled = str(services.get_setting("cash_shifts_enabled", "false")).strip().lower() == "true"
+    except Exception:
+        cash_shifts_enabled = False
     allowed = {"overview", "expenses", "payments", "ledger", "shifts", "night_audit"}
     tab = (tab or "overview").strip().lower()
     if tab not in allowed:
@@ -98,6 +106,8 @@ def accounting(request: Request, tab: str = "overview", shift_id: int | None = N
             "selected_shift_recon": selected_shift_recon,
             "selected_shift_movements": selected_shift_movements,
             "night_audits": night_audits,
+            "recent_payments": recent_payments,
+            "cash_shifts_enabled": cash_shifts_enabled,
             "active_tab": tab,
         },
     )

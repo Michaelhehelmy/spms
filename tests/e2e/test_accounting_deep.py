@@ -8,10 +8,26 @@ filter params are asserted to be ignored), and overpayment behaviour.
 """
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from playwright.sync_api import expect
+
+
+def _set_setting(e2e_server, key, value):
+    root = Path(__file__).resolve().parents[2]
+    code = f"from app_core import services\nservices.set_setting({key!r}, {value!r})\n"
+    env = {
+        **os.environ,
+        "PM_WEB_SECRET_KEY": "e2e-test-secret-" + "x" * 48,
+        "PYTHONPATH": f"{root / 'src'}{os.pathsep}{root}",
+        "PM_DATA_DIR": str(e2e_server.data_dir),
+    }
+    subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, cwd=root, env=env)
 
 
 def _today() -> str:
@@ -46,14 +62,19 @@ def _create_reservation(page, base, guest_name: str, rate: str = "100") -> int:
     return int(href.split("/reservations/")[-1])
 
 
-def _open_shift(page, base, name: str, opening_float: str) -> int:
-    page.goto(base + "/accounting?tab=shifts")
-    form = page.locator('form[action="/accounting/shifts/open"]')
-    form.locator('input[name="name"]').fill(name)
-    form.locator('input[name="opening_float"]').fill(opening_float)
-    form.get_by_role("button", name="Open shift").click()
+def _open_shift(page, e2e_server, base, name: str, opening_float: str) -> int:
+    # Shifts are owner-enabled; opening happens via the forced post-unlock
+    # modal, not from the accounting tab.
+    _set_setting(e2e_server, "cash_shifts_enabled", "true")
+    page.goto(base + "/")
+    modal = page.locator("#shift-open-modal")
+    expect(modal).to_be_visible()
+    modal.locator('input[name="name"]').fill(name)
+    modal.locator('input[name="opening_float"]').fill(opening_float)
+    modal.get_by_role("button", name="Open shift & continue").click()
     page.wait_for_load_state("networkidle", timeout=15000)
     expect(page.get_by_text("Cash shift opened")).to_be_visible()
+    page.goto(base + "/accounting?tab=shifts")
     expect(page.get_by_role("button", name="Record movement")).to_be_visible()
     action = page.locator('form[action$="/movement"]').first.get_attribute("action")
     return int(action.split("/")[3])
@@ -80,7 +101,7 @@ def test_shift_close_with_counted_cash_shows_expected_and_variance(
     base = e2e_server.base_url
     setup_app("E2E Property")
     unlock()
-    _open_shift(page, base, "Deep Close Shift", "100.00")
+    _open_shift(page, e2e_server, base, "Deep Close Shift", "100.00")
     _record_movement(page, "cash_in", "50.00")
 
     # Close form lives in a collapsed <details>; expand it first.
@@ -104,7 +125,7 @@ def test_shift_movements_in_and_out_reflected_in_totals(e2e_server, page, setup_
     base = e2e_server.base_url
     setup_app("E2E Property")
     unlock()
-    _open_shift(page, base, "Deep Movements Shift", "200.00")
+    _open_shift(page, e2e_server, base, "Deep Movements Shift", "200.00")
     _record_movement(page, "cash_in", "50.00")
     _record_movement(page, "cash_out", "30.00")
 
@@ -247,13 +268,13 @@ def test_payment_exceeding_reservation_balance_accepted_not_clamped(
     unlock()
     rid = _create_reservation(page, base, "Deep Overpay Guest", rate="100")
 
-    page.goto(base + "/accounting?tab=payments")
-    form = page.locator('form[action="/accounting/payment"]')
-    form.locator('select[name="reservation_id"]').select_option(value=str(rid))
-    form.locator('input[name="amount"]').fill("9999.00")
-    form.get_by_role("button", name="Record payment").click()
+    # Recorded from the reservation side (accounting no longer has a manual
+    # payment form); same recording path + flash.
+    page.goto(f"{base}/reservations/{rid}")
+    page.fill('#pay_amount', "9999.00")
+    page.get_by_role("button", name="Record payment").click()
     page.wait_for_load_state("networkidle", timeout=15000)
-    expect(page.get_by_text("Payment recorded")).to_be_visible()
+    expect(page.get_by_text("Payment recorded").first).to_be_visible()
 
     page.goto(f"{base}/reservations/{rid}")
     expect(page.get_by_text("Net paid: 9999.00 (deposits 0.00, refunds 0.00)")).to_be_visible()

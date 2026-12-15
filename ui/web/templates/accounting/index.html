@@ -13,7 +13,7 @@
 
 {% if active_tab == 'overview' %}
 {{ subtab_help('High-level financial summary and quick guidance.') }}
-<details class="help-box" open><summary>How to use Accounting</summary><ul><li><strong>Expenses:</strong> record and review/void operational expenses (void requires unlock + super password and is audited/reversed).</li><li><strong>Payments &amp; Refunds:</strong> record reservation or walk-in payments; refunds require unlock + super password.</li><li><strong>Ledger:</strong> review recent ledger entries (real data).</li><li><strong>Reports:</strong> use Reports &amp; Analytics for P&L, cash flow, VAT and more.</li></ul></details>
+<details class="help-box" open><summary>How to use Accounting</summary><ul><li><strong>Expenses:</strong> record and review/void operational expenses (void requires unlock + super password and is audited/reversed).</li><li><strong>Payments &amp; Refunds:</strong> payments are recorded automatically from Reservations/POS; refunds require unlock + super password.</li><li><strong>Ledger:</strong> review recent ledger entries (real data).</li><li><strong>Reports:</strong> use Reports &amp; Analytics for P&L, cash flow, VAT and more.</li></ul></details>
 <div class="grid grid-4">
   {{ stat_card('Billed revenue', "%.2f"|format(summary.billed_revenue|default(summary.revenue|default(0)))) }}
   {{ stat_card('Expenses+COGS', "%.2f"|format(summary.expenses|default(0))) }}
@@ -21,7 +21,7 @@
   {{ stat_card('A/R', "%.2f"|format(summary.ar_balance|default(summary.accounts_receivable|default(0)))) }}
 </div>
 <div class="panel"><h3>Quick actions</h3>
-  <p><a class="button-like" href="/accounting?tab=expenses">Record / review expenses</a> <a class="button-like" href="/accounting?tab=payments">Record payment or refund</a> <a class="button-like" href="/accounting?tab=ledger">View recent ledger</a> <a class="button-like" href="/reports">Reports &amp; Analytics</a></p>
+  <p><a class="button-like" href="/accounting?tab=expenses">Record / review expenses</a> <a class="button-like" href="/accounting?tab=payments">Review payments &amp; refunds</a> <a class="button-like" href="/accounting?tab=ledger">View recent ledger</a> <a class="button-like" href="/reports">Reports &amp; Analytics</a></p>
 </div>
 
 {% elif active_tab == 'expenses' %}
@@ -44,19 +44,13 @@
 </div>
 
 {% elif active_tab == 'payments' %}
-{{ subtab_help('Record payments (reservation or walk-in) and process refunds (password protected).') }}
+{{ subtab_help('Payments are recorded automatically from Reservations and POS sales. Refunds (password protected) are processed here.') }}
 <div class="grid grid-2">
-  <div class="panel"><h3>Record payment</h3>
-    <form method="post" action="/accounting/payment"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-      <label>Reservation<select name="reservation_id"><option value="">(walk-in/none)</option>{% for r in reservations %}<option value="{{r['id']}}">#{{r['id']}} {{r['guest_name']}}</option>{% endfor %}</select></label>
-      <div class="row"><label>Amount<input name="amount" type="number" step="0.01"/></label><label>Method<select name="method"><option>Cash</option><option>Card</option><option>OTA</option><option>Bank Transfer</option></select></label><label>Type<select name="payment_type"><option>Payment</option><option>Deposit</option></select></label></div>
-      <div class="row"><label>Reference<input name="reference" placeholder="Receipt/txn ref (optional)"/></label><label>Notes<input name="notes" placeholder="Notes"/></label></div>
-      <details style="margin-top:6px"><summary class="muted">Allocation (optional, advanced)</summary>
-        <label>Idempotency key (optional)<input name="idempotency_key" placeholder="Optional unique key to prevent duplicate submissions"/></label>
-        <label>Allocation JSON<textarea name="allocation_json" rows="2" placeholder='e.g. {"accommodation": 100.00, "services": 25.00}'></textarea></label>
-      </details>
-      <button class="ok">Record payment</button>
-    </form>
+  <div class="panel"><h3>Recent payments</h3>
+    <p class="muted">Recorded automatically when a reservation or walk-in sale is paid — there is nothing to enter here.</p>
+    <table><tr><th>ID</th><th>Date</th><th>Reservation</th><th>Type</th><th>Amount</th><th>Method</th><th>Ref/Notes</th></tr>
+    {% for p in recent_payments %}<tr><td>{{p.id}}</td><td>{{p.at}}</td><td>{{p.reservation_id or 'walk-in'}}</td><td>{{p.payment_type}}</td><td class="num">{{"%.2f"|format(p.amount or 0)}}</td><td>{{p.method}}</td><td>{{p.reference or p.notes or ''}}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">No payments recorded yet.</td></tr>{% endfor %}</table>
   </div>
   <div class="panel"><h3>Refund (password)</h3>
     <form method="post" action="/accounting/refund"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
@@ -101,14 +95,10 @@
       <h4 style="margin-top:12px">Recent movements</h4>
       <table><tr><th>ID</th><th>Type</th><th>Amount</th><th>Method</th><th>Ref</th><th>At</th></tr>
       {% for m in shift_movements %}<tr><td>{{m.id}}</td><td>{{m.movement_type}}</td><td>{{"%.2f"|format(m.amount or 0)}}</td><td>{{m.method}}</td><td>{{m.reference}}</td><td>{{m.at}}</td></tr>{% else %}<tr><td colspan="6" class="muted">No movements</td></tr>{% endfor %}</table>
+    {% elif cash_shifts_enabled %}
+      <p class="muted">No open shift. You will be prompted to open a shift right after unlocking, before using the app.</p>
     {% else %}
-      <form method="post" action="/accounting/shifts/open"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-        <label>Name<input name="name" placeholder="Shift name (optional)"/></label>
-        <label>Opening float<input name="opening_float" type="number" step="0.01" value="0"/></label>
-        <label>Notes<input name="notes"/></label>
-        <button class="ok" type="submit">Open shift</button>
-      </form>
-      <p class="muted">No open shift. Open a shift to track cash movements.</p>
+      <p class="muted">Cash shifts are disabled. Enable <strong>Cash Shifts Enabled</strong> in Settings (owner toggle) to track register shifts; managers will then open a shift after unlocking.</p>
     {% endif %}
   </div>
   <div class="panel"><h3>Recent shifts</h3>

@@ -203,9 +203,28 @@ def _trim_session_for_cookie(data: dict[str, Any]) -> dict[str, Any]:
             return out
     except Exception:
         return out
-    # Last resort: keep only the newest few history entries.
-    if isinstance(out.get("assistant_history"), list):
-        out["assistant_history"] = out["assistant_history"][-3:]
+    # Last resort: progressively drop oldest history entries and truncate
+    # remaining message bodies until the cookie fits. This must ALWAYS fit:
+    # a dropped (oversized) cookie silently loses unlock state mid-session.
+    hist = out.get("assistant_history") if isinstance(out.get("assistant_history"), list) else []
+    while hist:
+        hist = hist[1:]
+        out["assistant_history"] = hist
+        try:
+            if len(_serializer.dumps(out)) <= _SESSION_COOKIE_MAX:
+                return out
+        except Exception:
+            return out
+    # History exhausted and still over: truncate bulky fields, then pending.
+    for entry in list(out.get("assistant_history") or []):
+        if isinstance(entry, dict) and isinstance(entry.get("content"), str):
+            entry["content"] = entry["content"][:200]
+    pend = out.get("assistant_pending_action")
+    if isinstance(pend, dict):
+        out["assistant_pending_action"] = {k: pend.get(k) for k in ("action_id", "id", "type", "action_type") if k in pend}
+    flashes = out.get("flashes")
+    if isinstance(flashes, list) and len(flashes) > 2:
+        out["flashes"] = flashes[-2:]
     return out
 
 
