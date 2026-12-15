@@ -3,8 +3,7 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-  <meta name="color-scheme" content="light dark"/>
-  <script>(function(){try{var p=localStorage.getItem('spms-theme');if(['light','dark','system'].indexOf(p)<0)p='system';var r=p==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePref=p;}catch(e){}})();</script>
+  {% include "public/_theme.html" %}
   <meta name="description" content="{{ property.tagline or property.name }}"/>
   <title>{{ property.name }} — Rooms, Menu &amp; Booking</title>
   <link rel="canonical" href="{{ canonical_url }}"/>
@@ -29,7 +28,7 @@
   <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','{{ property.ga_id }}',{anonymize_ip:true});</script>
   {% endif %}
 </head>
-<body>{% for f in flashes %}<div class="flash {{ f.level }}" role="status">{{ f.message }}</div>{% endfor %}
+<body>{% include "public/_flash.html" %}
 
 <header class="public-bar">
   <div class="public-bar-inner">
@@ -53,14 +52,14 @@
     <h1>{{ property.name }}</h1>
     {% if property.tagline %}<p class="muted" style="font-size:1.05rem">{{ property.tagline }}</p>{% endif %}
     <div class="chip-row">
-      {% if property.address %}<a class="chip" href="https://www.google.com/maps/search/?api=1&amp;query={{ property.address|urlencode }}" target="_blank" rel="noopener">📍 {{ property.address }}</a>{% endif %}
-      {% if property.phone %}<a class="chip" href="tel:{{ property.phone }}">📞 {{ property.phone }}</a>{% endif %}
-      {% if property.email %}<a class="chip" href="mailto:{{ property.email }}">✉️ {{ property.email }}</a>{% endif %}
-      {% if property.whatsapp %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener">💬 WhatsApp</a>{% endif %}
-      {% if property.google_business_url %}<a class="chip" href="{{ property.google_business_url }}" target="_blank" rel="noopener">★ Reviews &amp; photos on Google</a>{% endif %}
+      {% if property.address %}<a class="chip" href="https://www.google.com/maps/search/?api=1&amp;query={{ property.address|urlencode }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-pin"/></svg> {{ property.address }}</a>{% endif %}
+      {% if property.phone %}<a class="chip" href="tel:{{ property.phone }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-phone"/></svg> {{ property.phone }}</a>{% endif %}
+      {% if property.email %}<a class="chip" href="mailto:{{ property.email }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-mail"/></svg> {{ property.email }}</a>{% endif %}
+      {% if property.whatsapp %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
+      {% if property.google_business_url %}<a class="chip" href="{{ property.google_business_url }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-star"/></svg> Reviews &amp; photos on Google</a>{% endif %}
       <span class="chip">Check-in {{ property.checkin_time }}</span>
       <span class="chip">Check-out {{ property.checkout_time }}</span>
-      <button type="button" class="chip" id="share-btn" hidden>↗ Share</button>
+      <button type="button" class="chip" id="share-btn" hidden><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-share"/></svg> Share</button>
     </div>
   </header>
 
@@ -83,7 +82,7 @@
           {% endif %}
           <div class="spacer"></div>
           <p><span class="public-price">from {{ "%.2f"|format(rt.from_price or 0) }} {{ property.currency }}</span> / night</p>
-          <button type="button" class="book-room-btn" data-capacity="{{ rt.capacity_per_room }}">Check dates for this room</button>
+          <button type="button" class="book-room-btn" data-capacity="{{ rt.capacity_per_room }}" data-room-type="{{ rt.room_type }}">Check dates · sleeps {{ rt.capacity_per_room }}</button>
         </div>
       </article>
       {% else %}
@@ -127,41 +126,59 @@
 
   <section id="book">
     <h2>Check availability &amp; request booking</h2>
-    <form method="post" action="/public/book">
+    <form method="post" action="/public/book" class="booking-form" id="bk-form">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-      <div id="bk-calendar" style="margin:12px 0">
-        <div style="display:flex;align-items:center;gap:10px">
-          <button type="button" id="bk-cal-prev" aria-label="Previous month">‹</button>
-          <strong id="bk-cal-label"></strong>
-          <button type="button" id="bk-cal-next" aria-label="Next month">›</button>
+      <input type="hidden" name="room_type" id="bk-room-type" value=""/>
+
+      <fieldset class="bk-step">
+        <legend><span class="step-num">1</span> When are you visiting?</legend>
+        <div id="bk-calendar" class="cal">
+          <div class="cal-head">
+            <strong id="bk-cal-label" aria-live="polite"></strong>
+            <div class="cal-nav">
+              <button type="button" id="bk-cal-prev" aria-label="Previous month">‹</button>
+              <button type="button" id="bk-cal-next" aria-label="Next month">›</button>
+            </div>
+          </div>
+          <div class="cal-dow-row" aria-hidden="true"><span class="cal-dow">Mon</span><span class="cal-dow">Tue</span><span class="cal-dow">Wed</span><span class="cal-dow">Thu</span><span class="cal-dow">Fri</span><span class="cal-dow">Sat</span><span class="cal-dow">Sun</span></div>
+          <div id="bk-cal-grid" class="cal-grid"></div>
+          <p class="muted" style="margin-top:6px">Tap a day to set check-in, then a later day for check-out. Numbers show available rooms.</p>
         </div>
-        <div id="bk-cal-grid" style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:8px"></div>
-        <p class="muted" style="margin-top:6px">Tap a day to set check-in. Numbers show available rooms.</p>
-      </div>
-      <div class="public-form">
-        <label>Check-in<input type="date" name="check_in" id="bk-ci" required/></label>
-        <label>Check-out<input type="date" name="check_out" id="bk-co" required/></label>
-        <label>Guests
-          <span class="stepper"><button type="button" data-step="-1" data-for="bk-guests" aria-label="Fewer guests">−</button><input type="number" name="guests" id="bk-guests" min="1" value="2" required/><button type="button" data-step="1" data-for="bk-guests" aria-label="More guests">+</button></span>
+        <div class="bk-row">
+          <label class="field">Check-in<input type="date" name="check_in" id="bk-ci" required/></label>
+          <label class="field">Check-out<input type="date" name="check_out" id="bk-co" required/></label>
+          <label class="field">Guests
+            <span class="stepper"><button type="button" data-step="-1" data-for="bk-guests" aria-label="Fewer guests">−</button><input type="number" name="guests" id="bk-guests" min="1" value="2" required/><button type="button" data-step="1" data-for="bk-guests" aria-label="More guests">+</button></span>
+          </label>
+          <label class="field">Rooms
+            <span class="stepper"><button type="button" data-step="-1" data-for="bk-rooms" aria-label="Fewer rooms">−</button><input type="number" name="rooms" id="bk-rooms" min="1" value="1" required/><button type="button" data-step="1" data-for="bk-rooms" aria-label="More rooms">+</button></span>
+          </label>
+        </div>
+        <div style="margin-top:var(--s-3)"><button type="button" id="bk-check" class="btn-ghost">Check availability</button></div>
+        <div class="estimate" id="bk-estimate" hidden></div>
+      </fieldset>
+
+      <fieldset class="bk-step">
+        <legend><span class="step-num">2</span> Who is coming?</legend>
+        <div class="bk-row">
+          <label class="field">Full name<input name="guest_name" autocomplete="name" required/></label>
+          <label class="field">Phone<input name="guest_phone" autocomplete="tel" inputmode="tel" required/></label>
+          <label class="field">Email (optional)<input type="email" name="guest_email" autocomplete="email"/></label>
+        </div>
+        <label class="field" style="margin-top:var(--s-3)">Notes <span class="muted">(optional)</span>
+          <input name="notes" placeholder="Arrival time, dietary needs, questions…"/>
         </label>
-        <label>Rooms
-          <span class="stepper"><button type="button" data-step="-1" data-for="bk-rooms" aria-label="Fewer rooms">−</button><input type="number" name="rooms" id="bk-rooms" min="1" value="1" required/><button type="button" data-step="1" data-for="bk-rooms" aria-label="More rooms">+</button></span>
-        </label>
-      </div>
-      <div style="margin-top:10px"><button type="button" id="bk-check">Check availability</button></div>
-      <div class="estimate" id="bk-estimate" hidden></div>
-      <div class="public-form" style="margin-top:12px">
-        <label>Your name<input name="guest_name" required/></label>
-        <label>Phone<input name="guest_phone" required/></label>
-        <label>Email<input type="email" name="guest_email"/></label>
-        <label>Notes (optional)<input name="notes"/></label>
-      </div>
-      <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"/>
-      <input type="hidden" name="utm_json" id="bk-utm" value="{}"/>
-      <input type="hidden" name="gclid" id="bk-gclid" value=""/>
-      {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" style="margin:10px 0"></div>{% endif %}
-      <p class="muted">No payment is taken online. Send a request — the camp confirms manually and replies with your reference number.</p>
-      <button type="submit">Send booking request</button>
+      </fieldset>
+
+      <fieldset class="bk-step">
+        <legend><span class="step-num">3</span> Send request</legend>
+        <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"/>
+        <input type="hidden" name="utm_json" id="bk-utm" value="{}"/>
+        <input type="hidden" name="gclid" id="bk-gclid" value=""/>
+        {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" style="margin:10px 0"></div>{% endif %}
+        <p class="muted">No payment is taken online. We confirm manually and reply with your reference number.</p>
+        <button type="submit" class="btn-primary" id="bk-submit">Send booking request</button>
+      </fieldset>
     </form>
   </section>
 
@@ -219,7 +236,7 @@
     <h2>Location &amp; getting here</h2>
     <div class="panel"><p style="white-space:pre-line">{{ property.getting_here }}</p>
     {% if property.address %}<p><a href="https://www.google.com/maps/search/?api=1&amp;query={{ property.address|urlencode }}" target="_blank" rel="noopener">Open in Google Maps</a></p>{% endif %}
-    {% if property.google_business_url %}<p><a href="{{ property.google_business_url }}" target="_blank" rel="noopener">★ Reviews &amp; photos on Google</a></p>{% endif %}
+    {% if property.google_business_url %}<p><a href="{{ property.google_business_url }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-star"/></svg> Reviews &amp; photos on Google</a></p>{% endif %}
     </div>
   </section>
   {% endif %}
@@ -237,8 +254,8 @@
 </div>
 
 <div class="bottom-bar" aria-label="Quick actions">
-  {% if property.phone %}<a class="btn ghost" href="tel:{{ property.phone }}">📞 Call</a>{% endif %}
-  {% if property.whatsapp %}<a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener">💬 WhatsApp</a>{% endif %}
+  {% if property.phone %}<a class="btn ghost" href="tel:{{ property.phone }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-phone"/></svg> Call</a>{% endif %}
+  {% if property.whatsapp %}<a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
   <a class="btn ok" href="#book">Book</a>
 </div>
 
@@ -270,6 +287,7 @@
       var cap = parseInt(btn.getAttribute('data-capacity') || '1', 10);
       var g = document.getElementById('bk-guests'); if(g && cap > 0) g.value = cap;
       var target = document.getElementById('book'); if(target) target.scrollIntoView({behavior:'smooth'});
+      if(ci) ci.focus({preventScroll:true});
       var check = document.getElementById('bk-check'); if(check && ci && ci.value && co && co.value) check.click();
     });
   });
@@ -280,6 +298,8 @@
   async function runCheck(){
     if(!checkBtn || !out) return;
     var g = document.getElementById('bk-guests').value, r = document.getElementById('bk-rooms').value;
+    var _origCheckText = checkBtn.textContent;
+    checkBtn.disabled = true; checkBtn.textContent = 'Checking…';
     out.hidden = false; out.textContent = 'Checking…';
     try{
       var resp = await fetch('/api/public/availability?check_in=' + encodeURIComponent(ci.value) + '&check_out=' + encodeURIComponent(co.value) + '&guests=' + encodeURIComponent(g) + '&rooms=' + encodeURIComponent(r));
@@ -295,8 +315,8 @@
           });
         });
       }
-      if(!resp.ok || !data.ok){ out.textContent = data.detail || 'Could not check availability.'; return; }
-      if(!data.available){ out.textContent = data.reason || 'Not available for these dates.'; return; }
+      if(!resp.ok || !data.ok){ out.innerHTML = '<div class="est-head"><span class="est-badge err">Could not check</span></div><p class="muted" style="margin:0">' + (data.detail || 'Could not check availability.') + '</p>'; return; }
+      if(!data.available){ out.innerHTML = '<div class="est-head"><span class="est-badge err">Not available</span></div><p class="muted" style="margin:0">' + (data.reason || 'Not available for these dates.') + '</p>'; return; }
       var e = data.estimate;
       pushEvent('availability_check', {value: e.total_amount, currency: e.currency});
       try{
@@ -307,15 +327,17 @@
           a.href = base + '?text=' + encodeURIComponent(waText);
         });
       }catch(err){}
-      out.textContent = 'Available ✓\n'
-        + data.rooms.length + ' room(s), ' + data.nights + ' night(s)\n'
-        + 'Rooms: ' + e.nightly_subtotal.toFixed(2) + ' ' + e.currency + '\n'
-        + 'Service: ' + e.service_amount.toFixed(2) + '\n'
-        + 'VAT: ' + e.vat_amount.toFixed(2) + '\n'
-        + (e.city_tax_amount ? 'City tax: ' + e.city_tax_amount.toFixed(2) + '\n' : '')
-        + 'Estimated total: ' + e.total_amount.toFixed(2) + ' ' + e.currency + '\n'
-        + 'No payment taken online — the camp confirms manually.';
+      out.innerHTML =
+        '<div class="est-head"><span class="est-badge">✓ Available</span><span class="muted">' + data.nights + ' night' + (data.nights > 1 ? 's' : '') + ' · ' + data.rooms.length + ' room' + (data.rooms.length > 1 ? 's' : '') + '</span></div>'
+        + '<dl class="est-lines">'
+        + '<div><dt>Rooms</dt><dd>' + e.nightly_subtotal.toFixed(2) + ' ' + e.currency + '</dd></div>'
+        + '<div><dt>Service</dt><dd>' + e.service_amount.toFixed(2) + '</dd></div>'
+        + '<div><dt>VAT</dt><dd>' + e.vat_amount.toFixed(2) + '</dd></div>'
+        + (e.city_tax_amount ? '<div><dt>City tax</dt><dd>' + e.city_tax_amount.toFixed(2) + '</dd></div>' : '')
+        + '<div class="est-total"><dt>Estimated total</dt><dd>' + e.total_amount.toFixed(2) + ' ' + e.currency + '</dd></div>'
+        + '</dl><p class="muted est-note">No payment online — the camp confirms manually and replies with your reference.</p>';
     }catch(err){ out.textContent = 'Network error while checking. Please try again or contact us.'; }
+    finally{ checkBtn.disabled = false; checkBtn.textContent = _origCheckText; }
   }
   if(checkBtn) checkBtn.addEventListener('click', runCheck);
 
@@ -355,6 +377,7 @@
     function setVal(id, v){ var el = document.getElementById(id); if(el && v) el.value = v; }
     setVal('bk-ci', params.get('check_in')); setVal('bk-co', params.get('check_out'));
     setVal('bk-guests', params.get('guests')); setVal('bk-rooms', params.get('rooms'));
+    setVal('bk-room-type', params.get('room_type'));
     if(params.get('check_in') && params.get('check_out')){
       var c = document.getElementById('bk-check'); if(c) setTimeout(function(){ c.click(); }, 50);
     }
@@ -371,9 +394,13 @@
     a.addEventListener('click', function(){ pushEvent('call_click'); });
   });
   var bkForm = document.querySelector('#book form');
-  if(bkForm) bkForm.addEventListener('submit', function(){ pushEvent('booking_request_submitted'); });
+  if(bkForm) bkForm.addEventListener('submit', function(){
+    pushEvent('booking_request_submitted');
+    var sb = document.getElementById('bk-submit');
+    if(sb){ sb.disabled = true; sb.textContent = 'Sending…'; }
+  });
 
-  // Availability calendar.
+  // Availability calendar (class-based cells with range selection).
   (function(){
     var grid = document.getElementById('bk-cal-grid'), label = document.getElementById('bk-cal-label');
     var prev = document.getElementById('bk-cal-prev'), next = document.getElementById('bk-cal-next');
@@ -381,8 +408,32 @@
     if(!grid || !label) return;
     var cursor = new Date(); cursor.setDate(1);
     var cache = {};
+    var cells = {};  // ds -> cell element (current month)
+    var today = new Date(); today.setHours(0,0,0,0);
     function ymd(d){ return d.toISOString().slice(0,10); }
+    function refreshRange(){
+      var a = ciIn && ciIn.value ? ciIn.value : '', b = coIn && coIn.value ? coIn.value : '';
+      Object.keys(cells).forEach(function(ds){
+        var c = cells[ds];
+        c.classList.toggle('is-selected', ds === a || ds === b);
+        c.classList.toggle('is-in-range', !!(a && b && ds > a && ds < b));
+      });
+    }
+    function pick(ds, dt){
+      if(!ciIn || !coIn) return;
+      var cur = ciIn.value || '', curOut = coIn.value || '';
+      if(!cur || (cur && curOut) || ds < cur){
+        ciIn.value = ds; ciIn.dispatchEvent(new Event('change'));
+        var nx = new Date(dt); nx.setDate(nx.getDate() + 1); coIn.value = ymd(nx);
+      } else if(ds > cur){
+        coIn.value = ds;
+      } else {
+        var nx2 = new Date(dt); nx2.setDate(nx2.getDate() + 1); coIn.value = ymd(nx2);
+      }
+      refreshRange();
+    }
     function render(){
+      cells = {};
       var y = cursor.getFullYear(), m = cursor.getMonth();
       var monthStr = y + '-' + String(m + 1).padStart(2, '0');
       label.textContent = cursor.toLocaleString('en', {month: 'long', year: 'numeric'});
@@ -397,16 +448,19 @@
           var ds = ymd(dt);
           var cell = document.createElement('button');
           cell.type = 'button';
-          cell.style.cssText = 'min-height:44px;border-radius:8px;font-size:13px';
+          cell.className = 'cal-cell';
           var info = cover ? (cover[ds] || 0) : null;
-          cell.innerHTML = '<strong>' + dnum + '</strong>' + (info === null ? '' : '<br/><small>' + info + ' avail.</small>');
-          cell.addEventListener('click', function(){
-            if(ciIn){ ciIn.value = ds; ciIn.dispatchEvent(new Event('change')); }
-            if(coIn && (!coIn.value || coIn.value <= ds)){ var nx = new Date(dt); nx.setDate(nx.getDate() + 1); coIn.value = ymd(nx); }
-          });
+          if(dt >= today && dt.getTime() === today.getTime()) cell.classList.add('is-today');
+          if(dt < today){ cell.classList.add('is-past'); cell.disabled = true; }
+          else if(info !== null && info <= 0){ cell.classList.add('is-unavailable'); cell.disabled = true; }
+          cell.innerHTML = '<strong>' + dnum + '</strong>' + (info === null ? '' : '<small>' + info + ' avail.</small>');
+          cell.setAttribute('aria-label', ds + (info !== null ? ', ' + info + ' available' : ''));
+          cell.addEventListener('click', function(){ pick(ds, dt); });
+          cells[ds] = cell;
           grid.appendChild(cell);
         })(day);
       }
+      refreshRange();
       if(!cover){
         fetch('/api/public/calendar?month=' + monthStr).then(function(r){ return r.json(); }).then(function(data){
           var map = {};
@@ -418,8 +472,11 @@
     }
     if(prev) prev.addEventListener('click', function(){ cursor.setMonth(cursor.getMonth() - 1); render(); });
     if(next) next.addEventListener('click', function(){ cursor.setMonth(cursor.getMonth() + 1); render(); });
+    if(ciIn) ciIn.addEventListener('change', refreshRange);
+    if(coIn) coIn.addEventListener('change', refreshRange);
     render();
   })();
+
 })();
 </script>
 </body>

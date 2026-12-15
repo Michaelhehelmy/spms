@@ -118,7 +118,7 @@ def _submit_booking(
 
 def _estimated_total(page) -> float:
     txt = page.locator("body").inner_text()
-    m = re.search(r"ESTIMATED TOTAL\s*([0-9]+(?:\.[0-9]+)?)", txt)
+    m = re.search(r"estimated total\s*([0-9]+(?:\.[0-9]+)?)", txt, re.I)
     assert m, f"no estimated total on booking page:\n{txt}"
     return float(m.group(1))
 
@@ -322,6 +322,9 @@ def test_public_booking_guest_cancel(e2e_server, page, setup_app, unlock):
     _prepare(e2e_server, setup_app, unlock)
     ref = _submit_booking(page, base)
 
+    # The cancel button asks for confirmation (receipt UX); accept dialogs.
+    page.on("dialog", lambda d: d.accept())
+
     # Wrong phone: the cancel is rejected and the guest lands on the
     # phone-gated booking page, which 404s for the wrong phone.
     cancel_form = page.locator(f'form[action="/public/booking/{ref}/cancel"]')
@@ -334,7 +337,7 @@ def test_public_booking_guest_cancel(e2e_server, page, setup_app, unlock):
     # Correct phone (from the booking URL) cancels the pending request.
     page.goto(f"{base}/public/booking/{ref}?phone={_PHONE}")
     expect(page.locator("body")).to_contain_text("pending")
-    page.get_by_role("button", name="Cancel this request").click()
+    page.get_by_role("button", name="Cancel request").click()
     page.wait_for_url(lambda u: "/public/booking/" in u, timeout=15000)
     expect(page.locator("body")).to_contain_text("cancelled")
     assert page.locator(f'form[action="/public/booking/{ref}/cancel"]').count() == 0

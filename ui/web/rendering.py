@@ -50,6 +50,40 @@ def _update_notice_key(update_notice: dict | None) -> str:
     return ""
 
 
+def datetimeformat(value: Any) -> str:
+    """Human-scannable timestamp: '2h ago · 14 Mar, 10:12' (or date only if old)."""
+    if value in (None, ""):
+        return ""
+    from datetime import datetime, timezone
+
+    s = str(value).strip()
+    dt = None
+    for cand in (s, s.replace("Z", "+00:00")):
+        try:
+            dt = datetime.fromisoformat(cand)
+            break
+        except Exception:
+            continue
+    if dt is None:
+        try:
+            dt = datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
+        except Exception:
+            return s
+    try:
+        now = datetime.now(dt.tzinfo) if dt.tzinfo else datetime.now()
+        delta = (now - dt).total_seconds()
+        absolute = dt.strftime("%d %b, %H:%M")
+        if delta < 60:
+            return "just now"
+        if delta < 3600:
+            return f"{int(delta // 60)}m ago · {absolute}"
+        if delta < 86400:
+            return f"{int(delta // 3600)}h ago · {absolute}"
+        return absolute
+    except Exception:
+        return s
+
+
 def render(request: Request, name: str, ctx: dict | None = None, status: int = 200) -> HTMLResponse:
     templates = request.app.state.templates
     # Best-effort cached update notice (polling-based). Avoid blocking UI on network issues.

@@ -298,6 +298,9 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
     if static_dir.exists():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     templates = Jinja2Templates(directory=str(templates_dir))
+    from ui.web.rendering import datetimeformat as _datetimeformat
+
+    templates.env.filters["datetimeformat"] = _datetimeformat
     app.state.templates = templates
 
     @app.middleware("http")

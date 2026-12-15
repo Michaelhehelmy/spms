@@ -7,27 +7,48 @@
   </div>
 </div>
 <div class="panel">
-  <table>
+  <div class="admin-toolbar" style="display:flex;flex-wrap:wrap;gap:var(--s-3);align-items:flex-end;margin-bottom:var(--s-4)">
+    <label class="field" style="max-width:240px">Super password
+      <input type="password" id="super-pw" placeholder="Enter to enable actions" autocomplete="current-password"/>
+    </label>
+    <span class="muted" style="font-size:var(--fs-sm)">Required for confirm/reject. Entered once — injected into each action form on submit.</span>
+  </div>
+  <div class="table-wrap">
+  <table class="data-table">
     <tr><th>Reference</th><th>Received</th><th>Guest</th><th>Dates</th><th>Guests / rooms</th><th>Est. total</th><th>Status</th><th>Action</th></tr>
     {% for b in bookings %}
     <tr>
       <td><code>{{ b.reference }}</code></td>
-      <td>{{ b.created_at }}</td>
+      <td class="num">{{ b.created_at|datetimeformat }}</td>
       <td>{{ b.guest_name }}{% if b.guest_phone %}<br/><span class="muted">{{ b.guest_phone }}</span>{% endif %}{% if b.guest_email %}<br/><span class="muted">{{ b.guest_email }}</span>{% endif %}</td>
       <td>{{ b.check_in_date }} → {{ b.check_out_date }}<br/><span class="muted">{{ b.nights }} night(s){% if b.room_type %} · {{ b.room_type }}{% endif %}</span></td>
-      <td>{{ b.guests }} / {{ b.rooms_count }}</td>
-      <td>{{ "%.2f"|format(b.total_amount or 0) }} {{ b.currency }}</td>
+      <td class="num">{{ b.guests }} / {{ b.rooms_count }}</td>
+      <td class="num">{{ "%.2f"|format(b.total_amount or 0) }} {{ b.currency }}</td>
       <td>{{ b.status }}{% if b.reservation_ids %}<br/><span class="muted">res: {{ b.reservation_ids|join(', ') }}</span>{% endif %}</td>
       <td>
         {% if b.status == 'pending' %}
-        <form method="post" action="/booking-requests/{{ b.reference }}/confirm" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Super password" style="width:130px;display:inline-block"/><button type="submit">Confirm</button></form>
-        <form method="post" action="/booking-requests/{{ b.reference }}/reject" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Super password" style="width:130px;display:inline-block"/><button type="submit" class="warn ghost">Reject</button></form>
+        <form method="post" action="/booking-requests/{{ b.reference }}/confirm" class="inline" data-admin-action><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit">Confirm</button></form>
+        <form method="post" action="/booking-requests/{{ b.reference }}/reject" class="inline" data-admin-action><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit" class="warn ghost">Reject</button></form>
         {% endif %}
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="8" class="muted">No booking requests yet.</td></tr>
+    <tr><td colspan="8" class="muted">No booking requests yet. Share your public page link to start receiving requests.</td></tr>
     {% endfor %}
   </table>
+  </div>
 </div>
+<script>
+(function(){
+  var pw = document.getElementById('super-pw');
+  if(!pw) return;
+  document.querySelectorAll('form[data-admin-action]').forEach(function(f){
+    f.addEventListener('submit', function(){
+      var h = f.querySelector('input[name="password"]');
+      if(!h){ h = document.createElement('input'); h.type = 'hidden'; h.name = 'password'; f.appendChild(h); }
+      h.value = pw.value;
+    });
+  });
+})();
+</script>
 {% endblock %}

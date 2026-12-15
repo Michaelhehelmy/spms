@@ -91,7 +91,7 @@ def _decide_via_inbox(page, base: str, reference: str, action: str) -> "object":
     page.goto(base + "/booking-requests")
     form = page.locator(f'form[action="/booking-requests/{reference}/{action}"]')
     expect(form).to_be_visible()
-    form.locator('input[name="password"]').fill(_PW)
+    page.locator("#super-pw").fill(_PW)  # single toolbar password, injected on submit
     form.locator('button[type="submit"]').click()
     expect(page.locator(".flash").first).to_contain_text(reference, timeout=15000)
     return page.locator("tr", has_text=reference)

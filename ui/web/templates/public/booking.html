@@ -1,49 +1,65 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <meta name="color-scheme" content="light dark"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  {% include "public/_theme.html" %}
   <meta name="robots" content="noindex"/>
   <title>Booking {{ booking.reference }} — {{ property.name }}</title>
   <link rel="stylesheet" href="/static/app.css"/>
+  {% include "public/_style.html" %}
 </head>
 <body>
-{% for f in flashes %}<div class="flash {{ f.level }}" role="status">{{ f.message }}</div>{% endfor %}
-<div style="max-width:720px;margin:0 auto;padding:32px 16px 64px">
-  <div class="panel" style="padding:20px">
-  <h1 style="margin-top:0">Booking request {{ booking.reference }}</h1>
-  <p>Status: <strong>{{ booking.status }}</strong></p>
-  <p class="muted">Guest: {{ booking.guest_name }}{% if booking.guest_phone %} · {{ booking.guest_phone }}{% endif %}</p>
-  <table>
-    <tr><th style="text-align:left">Check-in</th><td>{{ booking.check_in_date }} (from {{ property.checkin_time }})</td></tr>
-    <tr><th style="text-align:left">Check-out</th><td>{{ booking.check_out_date }} (until {{ property.checkout_time }})</td></tr>
-    <tr><th style="text-align:left">Nights</th><td>{{ booking.nights }}</td></tr>
-    <tr><th style="text-align:left">Guests / rooms</th><td>{{ booking.guests }} guest(s), {{ booking.rooms_count }} room(s){% if booking.room_type %} — {{ booking.room_type }}{% endif %}</td></tr>
-    <tr><th style="text-align:left">Rooms subtotal</th><td>{{ "%.2f"|format(booking.nightly_subtotal or 0) }} {{ booking.currency }}</td></tr>
-    <tr><th style="text-align:left">Service</th><td>{{ "%.2f"|format(booking.service_amount or 0) }} {{ booking.currency }}</td></tr>
-    <tr><th style="text-align:left">VAT</th><td>{{ "%.2f"|format(booking.vat_amount or 0) }} {{ booking.currency }}</td></tr>
-    {% if booking.city_tax_amount %}
-    <tr><th style="text-align:left">City tax</th><td>{{ "%.2f"|format(booking.city_tax_amount or 0) }} {{ booking.currency }}</td></tr>
+{% include "public/_flash.html" %}
+<div class="page-narrow">
+  <div class="receipt">
+    <header class="receipt-head">
+      <div>
+        <p class="muted" style="margin:0;font-size:var(--fs-sm)">Booking request</p>
+        <h1 style="margin:0"><code>{{ booking.reference }}</code></h1>
+      </div>
+      <span class="status status-{{ booking.status }}">{{ booking.status }}</span>
+    </header>
+
+    <p class="muted">Guest: {{ booking.guest_name }}{% if booking.guest_phone %} · {{ booking.guest_phone }}{% endif %}</p>
+
+    <dl class="receipt-lines">
+      <div><dt>Check-in</dt><dd>{{ booking.check_in_date }} <span class="muted">from {{ property.checkin_time }}</span></dd></div>
+      <div><dt>Check-out</dt><dd>{{ booking.check_out_date }} <span class="muted">until {{ property.checkout_time }}</span></dd></div>
+      <div><dt>Nights</dt><dd>{{ booking.nights }}</dd></div>
+      <div><dt>Guests / rooms</dt><dd>{{ booking.guests }} guest(s) · {{ booking.rooms_count }} room(s){% if booking.room_type %} · {{ booking.room_type }}{% endif %}</dd></div>
+    </dl>
+
+    <dl class="receipt-lines">
+      <div><dt>Rooms subtotal</dt><dd>{{ "%.2f"|format(booking.nightly_subtotal or 0) }} {{ booking.currency }}</dd></div>
+      <div><dt>Service</dt><dd>{{ "%.2f"|format(booking.service_amount or 0) }} {{ booking.currency }}</dd></div>
+      <div><dt>VAT</dt><dd>{{ "%.2f"|format(booking.vat_amount or 0) }} {{ booking.currency }}</dd></div>
+      {% if booking.city_tax_amount %}<div><dt>City tax</dt><dd>{{ "%.2f"|format(booking.city_tax_amount) }} {{ booking.currency }}</dd></div>{% endif %}
+      <div class="receipt-total"><dt>Estimated total</dt><dd>{{ "%.2f"|format(booking.total_amount or 0) }} {{ booking.currency }}</dd></div>
+    </dl>
+
+    {% if booking.status == 'pending' %}
+    <div class="notice">Awaiting confirmation by {{ property.name }}. No payment has been taken online — the camp will confirm manually. Please quote <strong>{{ booking.reference }}</strong> in any message.</div>
+    {% elif booking.status == 'confirmed' %}
+    <div class="notice ok">Confirmed ✓ — reservations created. We look forward to hosting you.</div>
+    {% elif booking.status == 'rejected' %}
+    <div class="notice err">This request could not be accepted for the selected dates. Please contact us{% if property.phone %} at {{ property.phone }}{% endif %} for alternatives.</div>
+    {% elif booking.status == 'cancelled' %}
+    <div class="notice err">This booking request was cancelled.</div>
     {% endif %}
-    <tr><th style="text-align:left">Estimated total</th><td><strong>{{ "%.2f"|format(booking.total_amount or 0) }} {{ booking.currency }}</strong></td></tr>
-  </table>
-  {% if booking.status == 'pending' %}
-  <p class="muted">Awaiting confirmation by {{ property.name }}. No payment has been taken online — the camp will confirm manually. Please quote reference <strong>{{ booking.reference }}</strong> in any message.</p>
-  {% elif booking.status == 'confirmed' %}
-  <p class="muted">Confirmed ✓ — reservations created. We look forward to hosting you. Reference: <strong>{{ booking.reference }}</strong>.</p>
-  {% elif booking.status == 'rejected' %}
-  <p class="muted">This request could not be accepted for the selected dates. Please contact us{% if property.phone %} at {{ property.phone }}{% endif %} to find alternatives.</p>
-  {% endif %}
-  <p><a href="/public/booking/{{ booking.reference }}.ics?phone={{ booking.guest_phone | urlencode }}">⬇ Download calendar file (.ics)</a></p>
-  {% if booking.status == 'pending' %}
-  <form method="post" action="/public/booking/{{ booking.reference }}/cancel">
-    <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-    <input type="hidden" name="phone" value="{{ booking.guest_phone }}"/>
-    <button type="submit" class="warn ghost">Cancel this request</button>
-  </form>
-  {% endif %}
-  <p><a href="/public">← Back to {{ property.name }}</a></p>
+
+    <div class="receipt-actions">
+      <a class="btn ghost" href="/public/booking/{{ booking.reference }}.ics?phone={{ booking.guest_phone|urlencode }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-download"/></svg> Add to calendar</a>
+      {% if booking.status == 'pending' %}
+      <form method="post" action="/public/booking/{{ booking.reference }}/cancel" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+        <input type="hidden" name="phone" value="{{ booking.guest_phone }}"/>
+        <button class="btn warn-ghost" type="submit" onclick="return confirm('Cancel this booking request?')">Cancel request</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <p style="margin-top:var(--s-6)"><a href="/public">← Back to {{ property.name }}</a></p>
   </div>
 </div>
 </body>

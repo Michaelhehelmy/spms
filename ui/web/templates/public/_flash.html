@@ -1,0 +1,2 @@
+{% for f in flashes %}<div class="flash {{ f.level }}" role="status">{{ f.message }}</div>{% endfor %}
+<script>(function(){document.querySelectorAll('.flash').forEach(function(f){var b=document.createElement('button');b.type='button';b.className='flash-dismiss';b.textContent='×';b.setAttribute('aria-label','Dismiss notification');b.addEventListener('click',function(){f.remove();});f.appendChild(b);setTimeout(function(){f.remove();},6000);});})();</script>

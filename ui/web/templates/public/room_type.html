@@ -3,8 +3,7 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-  <meta name="color-scheme" content="light dark"/>
-  <script>(function(){try{var p=localStorage.getItem('spms-theme');if(['light','dark','system'].indexOf(p)<0)p='system';var r=p==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePref=p;}catch(e){}})();</script>
+  {% include "public/_theme.html" %}
   <meta name="description" content="{{ room_type.description or room_type.room_type }} at {{ property.name }}"/>
   <title>{{ room_type.room_type }} — {{ property.name }}</title>
   <link rel="canonical" href="{{ canonical_url }}"/>
@@ -20,7 +19,7 @@
   </script>
   {% include "public/_style.html" %}
 </head>
-<body>{% for f in flashes %}<div class="flash {{ f.level }}" role="status">{{ f.message }}</div>{% endfor %}
+<body>{% include "public/_flash.html" %}
 
 <div class="public-wrap">
   <p><a href="/public">← {{ property.name }}</a></p>
@@ -33,15 +32,15 @@
     <span class="chip">Sleeps {{ room_type.capacity_per_room }}</span>
     <span class="chip">{{ room_type.units }} unit(s)</span>
     <span class="chip">From <strong>&nbsp;{{ "%.2f"|format(room_type.from_price or 0) }} {{ property.currency }}</strong>&nbsp;/ night</span>
-    {% if property.phone %}<a class="chip" href="tel:{{ property.phone }}">📞 {{ property.phone }}</a>{% endif %}
-    {% if property.whatsapp %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener">💬 WhatsApp</a>{% endif %}
+    {% if property.phone %}<a class="chip" href="tel:{{ property.phone }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-phone"/></svg> {{ property.phone }}</a>{% endif %}
+    {% if property.whatsapp %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
   </div>
   {% if room_type.amenities %}
   <div class="amenities" style="margin:10px 0">
     {% for am in room_type.amenities.split(',') %}{% if am.strip() %}<span class="amenity">{{ am.strip() }}</span>{% endif %}{% endfor %}
   </div>
   {% endif %}
-  <p><a class="btn ok" href="/public?guests={{ room_type.capacity_per_room }}#book">Check availability &amp; book</a></p>
+  <p><a class="btn ok" href="/public?guests={{ room_type.capacity_per_room }}&room_type={{ room_type.room_type|urlencode }}#book">Check availability &amp; book</a></p>
 
   {% if gallery_images %}
   <section id="gallery">
@@ -59,9 +58,9 @@
   </footer>
 </div>
 <div class="bottom-bar" aria-label="Quick actions">
-  {% if property.phone %}<a class="btn ghost" href="tel:{{ property.phone }}">📞 Call</a>{% endif %}
-  {% if property.whatsapp %}<a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener">💬 WhatsApp</a>{% endif %}
-  <a class="btn ok" href="/public?guests={{ room_type.capacity_per_room }}#book">Book</a>
+  {% if property.phone %}<a class="btn ghost" href="tel:{{ property.phone }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-phone"/></svg> Call</a>{% endif %}
+  {% if property.whatsapp %}<a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
+  <a class="btn ok" href="/public?guests={{ room_type.capacity_per_room }}&room_type={{ room_type.room_type|urlencode }}#book">Book</a>
 </div>
 <script>
 if('IntersectionObserver' in window){
