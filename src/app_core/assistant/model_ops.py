@@ -942,6 +942,20 @@ def _safe_download(url: str, dest_tmp: Path, job_id: int) -> dict[str, Any]:
     ok, why = is_allowed_download_url(url)
     if not ok:
         raise ValueError(f"url_not_allowed:{why}")
+    # Inline sink-side guard (defense in depth at the network call): only
+    # https URLs whose exact hostname (or a subdomain of an allowlisted
+    # host) may be fetched, with no embedded credentials.
+    _parsed = urlparse(str(url))
+    _host = (_parsed.hostname or "").lower().strip(".")
+    _allowed_hosts = get_download_allow_hosts()
+    if (
+        _parsed.scheme != "https"
+        or not _host
+        or _parsed.username
+        or _parsed.password
+        or not any(_host == a or _host.endswith("." + a) for a in _allowed_hosts)
+    ):
+        raise ValueError(f"url_not_allowed:{why or 'sink_guard'}")
 
     opener = urllib.request.build_opener(_RedirectGuard)
     req = urllib.request.Request(url, headers={"User-Agent": "SPMS-Assistant-Model-Downloader/1.0"})

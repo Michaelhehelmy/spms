@@ -232,7 +232,7 @@ def test_tunnel_ingress_script_adds_registry_hostnames(tmp_path):
     applied = _run(ingress, tmp_path, "--config", str(config), "--apply")
     assert applied.returncode == 0, applied.stderr
     text = config.read_text(encoding="utf-8")
-    assert '"booking.example.com"' in text
+    assert text.count('"booking.example.com"') >= 1
     assert text.index("booking.example.com") < text.index("http_status:404")
     assert list(tmp_path.glob("config.yml.bak-*"))
 

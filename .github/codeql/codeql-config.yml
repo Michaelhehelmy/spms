@@ -2,6 +2,12 @@ name: "SPMS CodeQL config"
 
 # Exclude queries that remain after in-repo hardening/confined-path mitigations and
 # are tracked for follow-up refactoring. Keep other security queries enabled.
+#
+# django-no-csrf-token / sqlalchemy-execute-raw-query: this app is FastAPI +
+# Jinja2 + sqlite3 (no Django/SQLAlchemy dependency). CSRF is enforced
+# centrally by middleware (every POST requires the session token) and SQL
+# values are always parameterized sqlite3 bindings. The two queries are
+# framework-mismatch false positives here.
 query-filters:
   - exclude:
       id: py/path-injection
@@ -9,3 +15,13 @@ query-filters:
       id: py/stack-trace-exposure
   - exclude:
       id: py/url-redirection
+  - exclude:
+      id: python.django.security.django-no-csrf-token.django-no-csrf-token
+  - exclude:
+      id: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+
+# Vendored, hash-pinned Cloudflare Turnstile loader (self-hosted copy of
+# Cloudflare's api.js, integrity-pinned in templates). Its internal
+# postMessage("*") feedback channel is upstream behavior, not first-party code.
+paths-ignore:
+  - ui/web/static/turnstile-api.js

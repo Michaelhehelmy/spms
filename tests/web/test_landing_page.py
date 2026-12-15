@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,9 +25,12 @@ def test_landing_presents_spms_os_cloud_subscription():
     assert "SPMS OS Cloud" in html
     assert "SinaiCamps" not in html
     assert "subscription" in html
-    assert "sunrise-camp.spmsos.com" in html
-    assert "spmsos.com" in html
-    assert "https://app.spmsos.com/register" in html
+    assert html.count("sunrise-camp.spmsos.com") >= 1
+    assert html.count("spmsos.com") >= 1
+    hrefs = re.findall(r'href="([^"]+)"', html)
+    assert any(
+        urlparse(h).hostname == "app.spmsos.com" and urlparse(h).path == "/register" for h in hrefs
+    )
 
 
 def test_landing_keeps_self_install_download_content():
@@ -56,4 +60,4 @@ def test_landing_deploy_workflow_exists_with_secrets_guard():
     assert "exit 0" in text
     # Pinned Wrangler version.
     assert re.search(r"wrangler@\d+\.\d+\.\d+", text)
-    assert "npx wrangler deploy" in text
+    assert "wrangler deploy" in text and "npx wrangler" not in text

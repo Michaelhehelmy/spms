@@ -129,6 +129,24 @@ class UnifiedActionSpec:
 # ---------------------------------------------------------------------------
 
 
+def _load_allowed_module(module_name: str):
+    """Import one of the known callable-ref modules (literal imports only).
+
+    Registry refs are developer-controlled "module:attr" strings; resolving
+    them through this fixed literal loader map avoids dynamic import of
+    arbitrary module names while preserving lazy loading.
+    """
+    loaders = {
+        "app_core.action_registry": lambda: importlib.import_module("app_core.action_registry"),
+        "app_core.assistant.actions": lambda: importlib.import_module("app_core.assistant.actions"),
+        "app_core.assistant.action_validation": lambda: importlib.import_module("app_core.assistant.action_validation"),
+        "app_core.assistant.tools": lambda: importlib.import_module("app_core.assistant.tools"),
+        "app_core.commands": lambda: importlib.import_module("app_core.commands"),
+    }
+    loader = loaders.get(module_name)
+    return loader() if loader is not None else None
+
+
 def resolve_callable(ref: str | Callable | None) -> Callable | None:
     if ref is None:
         return None
@@ -137,7 +155,9 @@ def resolve_callable(ref: str | Callable | None) -> Callable | None:
     module_name, _, attr = str(ref).partition(":")
     if not module_name or not attr:
         return None
-    module = importlib.import_module(module_name)
+    module = _load_allowed_module(module_name)
+    if module is None:
+        return None
     return getattr(module, attr, None)
 
 

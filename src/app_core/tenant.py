@@ -28,7 +28,7 @@ TENANT_HOST_ROUTING_ENV = "SPMS_TENANT_HOST_ROUTING"
 TENANT_HOST_ALIASES_ENV = "SPMS_TENANT_HOST_ALIASES"
 TENANT_REGISTRATION_ENABLED_ENV = "SPMS_TENANT_REGISTRATION_ENABLED"
 TENANT_REGISTRATION_AUTO_APPROVE_ENV = "SPMS_TENANT_REGISTRATION_AUTO_APPROVE"
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL_RE = re.compile(r"[^@\s]++@[^@\s.]++(?:\.[^@\s.]++)+")  # possessive, label-wise: linear-time (ReDoS-safe)
 DEFAULT_TENANT_BASE_DOMAIN = "spmsos.com"
 RESERVED_TENANT_SLUGS = frozenset(
     {
@@ -523,20 +523,20 @@ def _control_db_path() -> Path:
     return Path(str(_db().DB_PATH))
 
 
-def is_tenant_provisioned(tenant_key: Any) -> bool:
-    """True when the tenant is registered (active) in the control database.
+def tenant_status(tenant_key: Any) -> str | None:
+    """Registration status ('active'/'pending'/'rejected'/...) from the control DB.
 
-    Reads the control DB directly (read-only) so the answer is independent of
-    the current tenant context/routing.
+    Reads the control DB directly so the answer is independent of the current
+    tenant context/routing. Returns None when the tenant is not registered.
     """
     key = normalize_tenant_key(tenant_key, default="")
     if not key:
-        return False
+        return None
     if key == DEFAULT_TENANT_ID:
-        return True
+        return "active"
     control = _control_db_path()
     if not control.exists():
-        return False
+        return None
     conn = None
     try:
         # Normal (read-write) connection on purpose: a mode=ro connection can
@@ -547,14 +547,21 @@ def is_tenant_provisioned(tenant_key: Any) -> bool:
             (key,),
         ).fetchone()
     except Exception:
-        return False
+        return None
     finally:
         if conn is not None:
             try:
                 conn.close()
             except Exception:
                 pass
-    return bool(row is not None and str(row[0] or "").strip().lower() == "active")
+    if row is None:
+        return None
+    return str(row[0] or "").strip().lower() or None
+
+
+def is_tenant_provisioned(tenant_key: Any) -> bool:
+    """True when the tenant is registered (active) in the control database."""
+    return tenant_status(tenant_key) == "active"
 
 
 def _validate_hostnames(hostnames: Any) -> list[str]:

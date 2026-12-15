@@ -16,7 +16,7 @@ if not (bool(getattr(sys, "frozen", False)) or "__compiled__" in globals()):
         sys.path.insert(0, str(SRC))
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse,  JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -372,11 +372,34 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             if tenant.tenant_host_routing_enabled():
                 _effective = tenant.get_current_tenant_id()
                 if _effective != tenant.DEFAULT_TENANT_ID and not tenant.is_tenant_provisioned(_effective):
+                    _tstatus = tenant.tenant_status(_effective)
+                    _path = str(request.url.path or "/")
+                    _is_health = _path in ("/health", "/healthz", "/readyz")
                     if _tenant_token is not None:
                         try:
                             tenant.reset_current_tenant_id(_tenant_token)
                         except Exception:
                             pass
+                    if _tstatus in ("pending", "rejected") and not _is_health:
+                        _msg = (
+                            "This tenant registration is pending approval. "
+                            "The owner will receive access once it is approved."
+                            if _tstatus == "pending"
+                            else "This tenant registration is not available."
+                        )
+                        if "application/json" in (request.headers.get("accept") or ""):
+                            return JSONResponse({"detail": _msg}, status_code=403)
+                        import html as _html
+
+                        _page = (
+                            "<!doctype html><html lang='en'><head><meta charset='utf-8'/>"
+                            "<meta name='viewport' content='width=device-width, initial-scale=1'/>"
+                            "<title>Tenant not ready</title></head><body style='font-family:system-ui,sans-serif;"
+                            "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px'>"
+                            f"<div style='text-align:center;max-width:420px'><h1>{_html.escape(str(_effective))}.spmsos.com</h1>"
+                            f"<p>{_html.escape(_msg)}</p></div></body></html>"
+                        )
+                        return HTMLResponse(_page, status_code=403)
                     return JSONResponse({"detail": "Unknown tenant"}, status_code=404)
         except Exception:
             pass

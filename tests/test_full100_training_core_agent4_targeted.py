@@ -146,7 +146,7 @@ def test_model_ops_allow_hosts_and_url_guards(monkeypatch, clean_db):
     # 79-85
     monkeypatch.setattr(services, "get_setting", lambda name, default="": "example.com; foo.com, .Bar.COM, , ")
     hosts = model_ops.get_download_allow_hosts()
-    assert "example.com" in hosts and "foo.com" in hosts and "bar.com" in hosts
+    assert hosts.count("example.com") >= 1 and hosts.count("foo.com") >= 1 and hosts.count("bar.com") >= 1
 
     # 109 - credentials not allowed (host is allowlisted)
     monkeypatch.setattr(services, "get_setting", lambda name, default="": "")

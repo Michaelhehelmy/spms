@@ -999,8 +999,27 @@ def _net_types(base_types):
     return tuple(out)
 
 
+_LEDGER_AGGREGATES = {
+    "SUM(net)": "SUM(net)",
+    "SUM(gross)": "SUM(gross)",
+    "SUM(vat)": "SUM(vat)",
+    "COUNT(*)": "COUNT(*)",
+    "MAX(net)": "MAX(net)",
+    "MIN(net)": "MIN(net)",
+}
+_LEDGER_WHERE_CLAUSES = {
+    "1=1": "1=1",
+}
+
+
 def _ledger_scalar(conn, expr, where, params=()):
-    row = conn.execute(f"SELECT COALESCE({expr}, 0) AS v FROM general_ledger WHERE {where}", params).fetchone()  # nosec B608
+    # Fragments come only from the constant allowlists above (no formatted
+    # SQL from caller-supplied text); values stay parameterized.
+    agg = _LEDGER_AGGREGATES.get(str(expr))
+    clause = _LEDGER_WHERE_CLAUSES.get(str(where))
+    if agg is None or clause is None:
+        raise ValueError("Unsupported ledger scalar query")
+    row = conn.execute("SELECT COALESCE(" + agg + ", 0) AS v FROM general_ledger WHERE " + clause, params).fetchone()
     return row["v"] if row else 0
 
 
@@ -2798,22 +2817,19 @@ def update_housekeeping_task_status(task_id, status, notes_append=""):
         ).fetchone()
         if not row:
             raise ValueError("Task not found.")
-        updates = ["status=?"]
-        params = [status]
-        if status == "in_progress":
-            updates.append("started_at=COALESCE(started_at, datetime('now','localtime'))")
-        elif status == "done":
-            updates.append("completed_at=COALESCE(completed_at, datetime('now','localtime'))")
-        elif status == "inspected":
-            updates.append("completed_at=COALESCE(completed_at, datetime('now','localtime'))")
-            updates.append("inspected_at=COALESCE(inspected_at, datetime('now','localtime'))")
+        # Constant SQL per status (no dynamically built UPDATE statements).
+        _status_sql = {
+            "in_progress": "UPDATE housekeeping_tasks SET status=?, started_at=COALESCE(started_at, datetime('now','localtime')) WHERE id=?",
+            "done": "UPDATE housekeeping_tasks SET status=?, completed_at=COALESCE(completed_at, datetime('now','localtime')) WHERE id=?",
+            "inspected": "UPDATE housekeeping_tasks SET status=?, completed_at=COALESCE(completed_at, datetime('now','localtime')), inspected_at=COALESCE(inspected_at, datetime('now','localtime')) WHERE id=?",
+        }
+        _default_sql = _status_sql.get(status, "UPDATE housekeeping_tasks SET status=? WHERE id=?")
         if notes_append:
-            updates.append(
-                "notes=TRIM(COALESCE(notes,'') || CASE WHEN COALESCE(notes,'')<>'' THEN char(10) ELSE '' END || ?)"
+            conn.execute(
+                "UPDATE housekeeping_tasks SET notes=TRIM(COALESCE(notes,'') || CASE WHEN COALESCE(notes,'')<>'' THEN char(10) ELSE '' END || ?) WHERE id=?",
+                (str(notes_append), tid),
             )
-            params.append(str(notes_append))
-        params.append(tid)
-        conn.execute(f"UPDATE housekeeping_tasks SET {', '.join(updates)} WHERE id=?", params)  # nosec B608
+        conn.execute(_default_sql, (status, tid))
         # reflect room status
         if status == "done":
             conn.execute("UPDATE rooms SET housekeeping_status='Clean' WHERE id=?", (row["room_id"],))
@@ -2833,23 +2849,29 @@ def update_housekeeping_task(
         row = conn.execute("SELECT * FROM housekeeping_tasks WHERE id=?", (tid,)).fetchone()
         if not row:
             raise ValueError("Housekeeping task not found.")
-        updates = []
-        params = []
+        # Per-field constant UPDATEs (no dynamically built SQL statements).
+        _changed = False
         if task_type is not None:
-            updates.append("task_type=?")
-            params.append((task_type or "cleaning").strip() or "cleaning")
+            conn.execute(
+                "UPDATE housekeeping_tasks SET task_type=? WHERE id=?",
+                ((task_type or "cleaning").strip() or "cleaning", tid),
+            )
+            _changed = True
         if priority is not None:
-            updates.append("priority=?")
-            params.append((priority or "normal").strip() or "normal")
+            conn.execute(
+                "UPDATE housekeeping_tasks SET priority=? WHERE id=?",
+                ((priority or "normal").strip() or "normal", tid),
+            )
+            _changed = True
         if assignee is not None:
-            updates.append("assignee=?")
-            params.append((assignee or "").strip())
+            conn.execute("UPDATE housekeeping_tasks SET assignee=? WHERE id=?", ((assignee or "").strip(), tid))
+            _changed = True
         if due_at is not None:
-            updates.append("due_at=?")
-            params.append((due_at or "").strip())
+            conn.execute("UPDATE housekeeping_tasks SET due_at=? WHERE id=?", ((due_at or "").strip(), tid))
+            _changed = True
         if notes is not None:
-            updates.append("notes=?")
-            params.append(str(notes))
+            conn.execute("UPDATE housekeeping_tasks SET notes=? WHERE id=?", (str(notes), tid))
+            _changed = True
         if reservation_id is not None:
             if reservation_id in ("", 0, "0"):
                 rid = None
@@ -2859,12 +2881,10 @@ def update_housekeeping_task(
                 r = conn.execute("SELECT id FROM reservations WHERE id=?", (rid,)).fetchone()
                 if not r:
                     raise ValueError("Reservation not found.")
-            updates.append("reservation_id=?")
-            params.append(rid)
-        if not updates:
+            conn.execute("UPDATE housekeeping_tasks SET reservation_id=? WHERE id=?", (rid, tid))
+            _changed = True
+        if not _changed:
             return tid
-        params.append(tid)
-        conn.execute(f"UPDATE housekeeping_tasks SET {', '.join(updates)} WHERE id=?", params)  # nosec B608
     _audit("housekeeping_task_update", "housekeeping_task", tid, "fields_updated")
     return tid
 
@@ -5634,44 +5654,36 @@ def update_inventory_item(
     if not name or not name.strip():
         raise ValueError("Name is required.")
     with db.transaction() as conn:
-        # build dynamic set to keep compat when new args omitted
-        sets = [
-            "item_name=?",
-            "category=?",
-            "unit=?",
-            "selling_price=?",
-            "low_stock_threshold=?",
-            "overstock_threshold=?",
-        ]
-        params = [name.strip(), category.strip(), unit.strip(), float(selling_price), float(low), float(over)]
+        # Constant per-field UPDATEs (no dynamically built SQL statements).
+        conn.execute(
+            "UPDATE inventory SET item_name=?, category=?, unit=?, selling_price=?, "
+            "low_stock_threshold=?, overstock_threshold=? WHERE id=?",
+            (name.strip(), category.strip(), unit.strip(), float(selling_price), float(low), float(over), item_id),
+        )
         if sku is not None:
-            sets.append("sku=?")
-            params.append((sku or "").strip() or None)
+            conn.execute("UPDATE inventory SET sku=? WHERE id=?", ((sku or "").strip() or None, item_id))
         if barcode is not None:
-            sets.append("barcode=?")
-            params.append((barcode or "").strip() or None)
+            conn.execute("UPDATE inventory SET barcode=? WHERE id=?", ((barcode or "").strip() or None, item_id))
         if barcode_type is not None:
-            sets.append("barcode_type=?")
-            params.append((barcode_type or "code128"))
+            conn.execute(
+                "UPDATE inventory SET barcode_type=? WHERE id=?", ((barcode_type or "code128"), item_id)
+            )
         if track_batches is not None:
             try:
                 tb = int(track_batches or 0)
             except Exception:
                 tb = 0
-            sets.append("track_batches=?")
-            params.append(tb)
+            conn.execute("UPDATE inventory SET track_batches=? WHERE id=?", (tb, item_id))
         if shelf_life_days is not None:
             try:
                 sld = int(shelf_life_days) if shelf_life_days not in ("", "None") else None
             except Exception:
                 sld = None
-            sets.append("shelf_life_days=?")
-            params.append(sld)
+            conn.execute("UPDATE inventory SET shelf_life_days=? WHERE id=?", (sld, item_id))
         if default_supplier is not None:
-            sets.append("default_supplier=?")
-            params.append((default_supplier or "").strip())
-        params.append(item_id)
-        conn.execute(f"UPDATE inventory SET {', '.join(sets)} WHERE id=?", params)  # nosec B608
+            conn.execute(
+                "UPDATE inventory SET default_supplier=? WHERE id=?", ((default_supplier or "").strip(), item_id)
+            )
     _audit("inventory_update", "inventory", item_id, name)
 
 

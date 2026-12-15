@@ -31,6 +31,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
@@ -185,8 +186,14 @@ def update_env_file(path: Path, updates: dict[str, str]) -> bool:
 
 
 def _urllib_api(token: str) -> ApiFn:
+    # Sink-side guard: this transport only ever talks to the Cloudflare API
+    # host over https; refuse anything else before it reaches urlopen.
     def _call(method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-        req = urllib.request.Request("https://api.cloudflare.com/client/v4" + path, method=method)
+        _url = "https://api.cloudflare.com/client/v4" + path
+        _parsed = urllib.parse.urlparse(_url)
+        if _parsed.scheme != "https" or _parsed.hostname != "api.cloudflare.com" or _parsed.username or _parsed.password:
+            raise ValueError(f"Refusing non-Cloudflare API URL: {_parsed.scheme}://{_parsed.hostname}")
+        req = urllib.request.Request(_url, method=method)
         req.add_header("Authorization", f"Bearer {token}")
         req.add_header("Content-Type", "application/json")
         data = json.dumps(body).encode() if body is not None else None
