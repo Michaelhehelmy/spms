@@ -27,7 +27,8 @@ def tenant_env(tmp_path, monkeypatch):
         pass
 
 
-def test_request_creates_pending_without_data_file(tenant_env):
+def test_request_creates_pending_without_data_file_when_manual_approval(tenant_env, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_REGISTRATION_AUTO_APPROVE_ENV, "0")
     services.init_db()
     row = tenant.request_tenant_registration(
         "sunrise-camp", camp_name="Sunrise Camp", owner_email="Owner@Example.com"
@@ -39,7 +40,8 @@ def test_request_creates_pending_without_data_file(tenant_env):
     assert tenant.is_tenant_provisioned("sunrise-camp") is False
 
 
-def test_request_rejects_duplicates_and_invalid(tenant_env):
+def test_request_rejects_duplicates_and_invalid(tenant_env, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_REGISTRATION_AUTO_APPROVE_ENV, "0")
     services.init_db()
     tenant.request_tenant_registration("sunrise-camp", camp_name="Sunrise", owner_email="a@b.example")
     with pytest.raises(ValueError, match="already registered"):
@@ -54,7 +56,8 @@ def test_request_rejects_duplicates_and_invalid(tenant_env):
         tenant.request_tenant_registration("ok-camp", camp_name="", owner_email="a@b.example")
 
 
-def test_approve_provisions_and_activates(tenant_env):
+def test_approve_provisions_and_activates(tenant_env, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_REGISTRATION_AUTO_APPROVE_ENV, "0")
     services.init_db()
     tenant.request_tenant_registration("sunrise-camp", camp_name="Sunrise Camp", owner_email="o@b.example")
     row = tenant.approve_tenant_registration("sunrise-camp")
@@ -67,7 +70,8 @@ def test_approve_provisions_and_activates(tenant_env):
     assert again["status"] == "active"
 
 
-def test_reject_then_rerequest(tenant_env):
+def test_reject_then_rerequest(tenant_env, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_REGISTRATION_AUTO_APPROVE_ENV, "0")
     services.init_db()
     tenant.request_tenant_registration("sunrise-camp", camp_name="Sunrise", owner_email="o@b.example")
     rejected = tenant.reject_tenant_registration("sunrise-camp")
@@ -87,7 +91,8 @@ def test_approve_unknown_registration_raises(tenant_env):
 
 
 def test_auto_approve_provisions_immediately(tenant_env, monkeypatch):
-    monkeypatch.setenv(tenant.TENANT_REGISTRATION_AUTO_APPROVE_ENV, "1")
+    # Default is auto-approve (no env var needed).
+    monkeypatch.delenv(tenant.TENANT_REGISTRATION_AUTO_APPROVE_ENV, raising=False)
     services.init_db()
     row = tenant.request_tenant_registration("sunrise-camp", camp_name="Sunrise", owner_email="o@b.example")
     assert row["status"] == "active"

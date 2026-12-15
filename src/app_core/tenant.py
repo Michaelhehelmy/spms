@@ -633,7 +633,13 @@ def tenant_registration_enabled() -> bool:
 
 
 def tenant_registration_auto_approve() -> bool:
-    """When true, registrations provision immediately instead of pending review."""
+    """When true, registrations provision immediately instead of pending review.
+
+    Defaults to ON (set SPMS_TENANT_REGISTRATION_AUTO_APPROVE=0 to require manual approval).
+    """
+    raw = os.environ.get(TENANT_REGISTRATION_AUTO_APPROVE_ENV)
+    if raw is None or not raw.strip():
+        return True
     return _truthy_env(TENANT_REGISTRATION_AUTO_APPROVE_ENV)
 
 

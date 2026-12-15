@@ -55,7 +55,7 @@ Registration:
 
 ```ini
 SPMS_TENANT_REGISTRATION_ENABLED=1
-# SPMS_TENANT_REGISTRATION_AUTO_APPROVE=1   # optional: skip manual review (not recommended at first)
+# SPMS_TENANT_REGISTRATION_AUTO_APPROVE=0   # set to 0 to require manual review (auto-approve is ON by default)
 # SPMS_TENANT_REGISTER_RATE_LIMIT_PER_HOUR=5
 SPMS_TURNSTILE_SITE_KEY=...
 SPMS_TURNSTILE_SECRET_KEY=...

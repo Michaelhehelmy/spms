@@ -26,7 +26,7 @@ def test_register_disabled_returns_404(client, monkeypatch):
     assert client.get("/register").status_code == 404
 
 
-def test_register_valid_creates_pending_row(client, registration_on):
+def test_register_valid_auto_provisions_tenant(client, registration_on):
     page = client.get("/register")
     csrf = get_csrf(page.text)
     r = client.post(
@@ -42,8 +42,9 @@ def test_register_valid_creates_pending_row(client, registration_on):
     )
     assert r.status_code == 303
     row = tenant.get_tenant("sunrise-camp")
-    assert row is not None and row["status"] == "pending"
+    assert row is not None and row["status"] == "active"
     assert row["metadata"]["owner_email"] == "owner@example.com"
+    assert tenant.is_tenant_provisioned("sunrise-camp") is True
 
 
 def test_register_honeypot_filled_is_rejected(client, registration_on):

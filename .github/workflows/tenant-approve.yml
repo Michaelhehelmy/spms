@@ -1,0 +1,101 @@
+name: Approve tenant registration
+
+on:
+  workflow_dispatch:
+    inputs:
+      tenant_slug:
+        description: "Tenant slug to approve (canonical, e.g. sunrise-camp)"
+        required: true
+        type: string
+      sync_access:
+        description: "Also sync Cloudflare Access (requires CLOUDFLARE_* on host env)"
+        required: false
+        type: boolean
+        default: false
+      reject:
+        description: "Reject instead of approve"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Guard - skip when deploy secrets missing
+        id: guard
+        env:
+          PROD_DEPLOY_SSH_HOST: ${{ secrets.PROD_DEPLOY_SSH_HOST }}
+          PROD_DEPLOY_SSH_USER: ${{ secrets.PROD_DEPLOY_SSH_USER }}
+          PROD_DEPLOY_SSH_KEY: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
+          PROD_DEPLOY_PATH: ${{ secrets.PROD_DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in PROD_DEPLOY_SSH_HOST PROD_DEPLOY_SSH_USER PROD_DEPLOY_SSH_KEY PROD_DEPLOY_PATH; do
+            if [ -z "${!v:-}" ]; then
+              echo "::warning::Missing required secret ${v}; skipping tenant approval."
+              missing=1
+            fi
+          done
+          if [ "$missing" = "1" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Approve/reject tenant on host
+        if: ${{ steps.guard.outputs.configured == 'true' }}
+        env:
+          PROD_DEPLOY_SSH_HOST: ${{ secrets.PROD_DEPLOY_SSH_HOST }}
+          PROD_DEPLOY_SSH_USER: ${{ secrets.PROD_DEPLOY_SSH_USER }}
+          PROD_DEPLOY_SSH_KEY: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
+          PROD_DEPLOY_PATH: ${{ secrets.PROD_DEPLOY_PATH }}
+          PROD_DEPLOY_SSH_PORT: ${{ secrets.PROD_DEPLOY_SSH_PORT }}
+          TENANT_SLUG: ${{ inputs.tenant_slug }}
+          SYNC_ACCESS: ${{ inputs.sync_access }}
+          REJECT: ${{ inputs.reject }}
+        run: |
+          set -euo pipefail
+          # Validate inputs before interpolating into the remote shell.
+          if ! printf '%s' "$TENANT_SLUG" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$'; then
+            echo "::error::Invalid tenant_slug format" >&2
+            exit 1
+          fi
+          if [ "$SYNC_ACCESS" != "true" ] && [ "$SYNC_ACCESS" != "false" ]; then
+            echo "::error::Invalid sync_access value" >&2
+            exit 1
+          fi
+          if [ "$REJECT" != "true" ] && [ "$REJECT" != "false" ]; then
+            echo "::error::Invalid reject value" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$PROD_DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh_port="${PROD_DEPLOY_SSH_PORT:-22}"
+          ssh -i ~/.ssh/id_deploy -p "$ssh_port" -o StrictHostKeyChecking=accept-new \
+            "${PROD_DEPLOY_SSH_USER}@${PROD_DEPLOY_SSH_HOST}" \
+            bash -s -- "$PROD_DEPLOY_PATH" "$TENANT_SLUG" "$SYNC_ACCESS" "$REJECT" <<'REMOTE'
+          set -euo pipefail
+          repo="$1"
+          slug="$2"
+          sync_access="$3"
+          reject="$4"
+          cd "$repo"
+          action="--approve"
+          if [ "$reject" = "true" ]; then
+            action="--reject"
+          fi
+          extra=()
+          if [ "$sync_access" = "true" ] && [ "$reject" != "true" ]; then
+            extra+=(--sync-access)
+          fi
+          # Control DB lives at PM_DATA_DIR (default /var/lib/spms on the host).
+          PM_DATA_DIR="${PM_DATA_DIR:-/var/lib/spms}" PYTHONPATH=src .venv/bin/python scripts/approve_tenant.py "$slug" $action "${extra[@]+${extra[@]}}"
+          REMOTE

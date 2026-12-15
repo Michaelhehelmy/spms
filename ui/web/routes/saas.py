@@ -160,9 +160,10 @@ def register_page(request: Request):
 async def register_submit(request: Request):
     """Process a public tenant registration request.
 
-    Creates a *pending* control-DB registration (or provisions immediately
-    when SPMS_TENANT_REGISTRATION_AUTO_APPROVE=1). Honeypot + Turnstile (when
-    configured) + per-IP rate limiting guard the public endpoint.
+    Provisions the tenant immediately by default (auto-approve). Set
+    SPMS_TENANT_REGISTRATION_AUTO_APPROVE=0 to create a *pending* registration
+    that requires manual approval. Honeypot + Turnstile (when configured) +
+    per-IP rate limiting guard the public endpoint.
     """
     if not _registration_available():
         raise HTTPException(status_code=404, detail="Registration is not available")

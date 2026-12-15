@@ -234,8 +234,10 @@ def tenant_server(tmp_path, request):
     via the ``SPMS_TENANT_ID`` env var: ``get_current_tenant_id()`` lets that
     env var override a ``tenant_context(DEFAULT)`` contextvar, which would
     corrupt the control-DB writes inside ``provision_tenant_data``.
-    ``SPMS_TENANT_ID`` and ``SPMS_TENANT_REGISTRATION_AUTO_APPROVE`` are
-    therefore stripped from the env so registrations stay pending for review.
+    ``SPMS_TENANT_ID`` is stripped from the env so control-DB provisioning
+    is not corrupted by an ambient tenant id. Registration auto-approve is
+    explicitly disabled so the registration-flow tests exercise the pending
+    review path.
 
     A browser cannot navigate to ``sunny.spmsos.com`` against this loopback
     server (the name does not resolve here and ``fetch()`` forbids setting
@@ -256,11 +258,11 @@ def tenant_server(tmp_path, request):
         "SPMS_TENANT_HOST_ROUTING": "1",
         "SPMS_TENANT_BASE_DOMAIN": "spmsos.com",
         "SPMS_TENANT_REGISTRATION_ENABLED": "1",
+        "SPMS_TENANT_REGISTRATION_AUTO_APPROVE": "0",
         "SPMS_TENANT_HOST_ALIASES": "acacia.spmsos.com=local-default",
         "SPMS_REQUIRE_UNLOCK_FOR_APP": "0",
     }
     tenant_env.pop("SPMS_TENANT_ID", None)
-    tenant_env.pop("SPMS_TENANT_REGISTRATION_AUTO_APPROVE", None)
     tenant_env.pop("PYTEST_CURRENT_TEST", None)
     tenant_env.pop("SPMS_CF_ACCESS_ENABLED", None)
     seed_lines = [
