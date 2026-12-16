@@ -498,3 +498,67 @@ def test_public_booking_seasonal_pricing_total(e2e_server, page, setup_app, unlo
     stored = _booking_query(e2e_server.data_dir, ref)
     assert abs(float(stored["nightly_subtotal"]) - 450.0) < 0.01
     assert float(stored["total_amount"]) >= 450.0 - 0.01
+
+
+def test_public_room_card_links_to_room_type_page(e2e_server, page, setup_app, unlock):
+    base = e2e_server.base_url
+    _prepare(e2e_server, setup_app, unlock)
+    page.goto(base + "/public")
+    link = page.locator(f'a.room-link[href="/public/rooms/{_room_slug()}"]').first
+    expect(link).to_be_visible()
+    link.click()
+    page.wait_for_url(lambda u: "/public/rooms/" in u, timeout=15000)
+    expect(page.get_by_role("heading", name=_ROOM_TYPE)).to_be_visible()
+
+
+def test_public_sitemap_includes_room_type_urls(e2e_server, page, setup_app, unlock):
+    base = e2e_server.base_url
+    _prepare(e2e_server, setup_app, unlock)
+    resp = page.request.get(base + "/sitemap.xml")
+    assert resp.status == 200
+    body = resp.text()
+    assert f"/public/rooms/{_room_slug()}" in body
+
+
+def test_public_booking_room_type_select_and_extras(e2e_server, page, setup_app, unlock):
+    base = e2e_server.base_url
+    _prepare(e2e_server, setup_app, unlock)
+    code = "\n".join(
+        [
+            "from app_core import services",
+            "sid = services.create_service_catalog_item('E2E Breakfast Box', 'Food', 15.0, 'Breakfast box')",
+            f"services.update_service_public_fields(sid, {_PW!r}, is_public=True, description='Breakfast box')",
+            "print(sid)",
+        ]
+    )
+    _run_seed(e2e_server.data_dir, code)
+
+    page.goto(base + "/public")
+    page.fill("#bk-ci", _date(30))
+    page.fill("#bk-co", _date(32))
+    page.select_option("#bk-room-type", _ROOM_TYPE)
+    page.fill('input[name="guest_name"]', "Select Guest")
+    page.fill('input[name="guest_phone"]', _PHONE)
+    extra = page.locator('input[name="extras"][value^="E2E Breakfast Box"]')
+    expect(extra).to_be_visible()
+    extra.check()
+    page.locator('form[action="/public/book"] button[type="submit"]').click()
+    page.wait_for_url(lambda u: "/public/booking/" in u, timeout=15000)
+    ref = page.url.split("/public/booking/")[1].split("?")[0].split("/")[0]
+    row = _booking_query(e2e_server.data_dir, ref)
+    assert row["room_type"] == _ROOM_TYPE, row
+    assert "E2E Breakfast Box" in str(row.get("notes") or ""), row
+
+
+def test_public_room_card_cta_preselects_room_type(e2e_server, page, setup_app, unlock):
+    base = e2e_server.base_url
+    _prepare(e2e_server, setup_app, unlock)
+    page.goto(base + "/public")
+    page.locator(".book-room-btn").first.click()
+    expect(page.locator("#bk-room-type")).to_have_value(_ROOM_TYPE, timeout=10000)
+
+
+def _room_slug() -> str:
+    import re as _re
+
+    return _re.sub(r"[^a-z0-9]+", "-", _ROOM_TYPE.lower()).strip("-")

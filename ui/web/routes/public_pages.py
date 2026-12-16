@@ -141,10 +141,13 @@ def public_site(request: Request):
     _require_public()
     prop = _property_ctx()
     menu = services.list_public_menu()
+    room_types = services.public_room_types()
+    for _rt in room_types:
+        _rt["slug"] = _room_type_slug(str(_rt.get("room_type") or ""))
     ctx = {
         "title": services.get_app_display_name(),
         "property": prop,
-        "room_types": services.public_room_types(),
+        "room_types": room_types,
         "menu_meals": menu["meals"] if prop["show_menu"] else [],
         "menu_items": menu["items"] if prop["show_menu"] else [],
         "activities": services.list_public_activities() if prop["show_activities"] else [],
@@ -211,6 +214,13 @@ def sitemap_xml(request: Request):
     _require_public()
     base = _base_url(request)
     urls = [f"{base}/public"]
+    try:
+        for _rt in services.public_room_types():
+            _slug = _room_type_slug(str(_rt.get("room_type") or ""))
+            if _slug:
+                urls.append(f"{base}/public/rooms/{_slug}")
+    except Exception:
+        pass
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'

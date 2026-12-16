@@ -69,10 +69,12 @@
       {% for rt in room_types %}
       <article class="public-card reveal">
         <div class="media">
+          <a class="room-link" href="/public/rooms/{{ rt.slug }}" aria-label="{{ rt.room_type }} details">
           {% if rt.image_path %}<img src="/media/{{ rt.image_path }}" alt="{{ rt.room_type }}" loading="{{ 'eager' if loop.index0 == 0 else 'lazy' }}" decoding="async"/>{% else %}<span aria-hidden="true">{{ rt.room_type[:1] }}</span>{% endif %}
+          </a>
         </div>
         <div class="pad">
-          <h3>{{ rt.room_type }}</h3>
+          <h3><a class="room-link" href="/public/rooms/{{ rt.slug }}">{{ rt.room_type }}</a></h3>
           {% if rt.description %}<p>{{ rt.description }}</p>{% endif %}
           <p class="muted">Sleeps {{ rt.capacity_per_room }} · {{ rt.units }} unit(s) <span class="avail-count" data-room-type="{{ rt.room_type }}"></span></p>
           {% if rt.amenities %}
@@ -128,7 +130,7 @@
     <h2>Check availability &amp; request booking</h2>
     <form method="post" action="/public/book" class="booking-form" id="bk-form">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-      <input type="hidden" name="room_type" id="bk-room-type" value=""/>
+
 
       <fieldset class="bk-step">
         <legend><span class="step-num">1</span> When are you visiting?</legend>
@@ -153,6 +155,12 @@
           <label class="field">Rooms
             <span class="stepper"><button type="button" data-step="-1" data-for="bk-rooms" aria-label="Fewer rooms">−</button><input type="number" name="rooms" id="bk-rooms" min="1" value="1" required/><button type="button" data-step="1" data-for="bk-rooms" aria-label="More rooms">+</button></span>
           </label>
+          <label class="field">Room type
+            <select name="room_type" id="bk-room-type">
+              <option value="">Any room</option>
+              {% for rt in room_types %}<option value="{{ rt.room_type }}">{{ rt.room_type }} (sleeps {{ rt.capacity_per_room }})</option>{% endfor %}
+            </select>
+          </label>
         </div>
         <div style="margin-top:var(--s-3)"><button type="button" id="bk-check" class="btn-ghost">Check availability</button></div>
         <div class="estimate" id="bk-estimate" hidden></div>
@@ -176,6 +184,13 @@
         <input type="hidden" name="utm_json" id="bk-utm" value="{}"/>
         <input type="hidden" name="gclid" id="bk-gclid" value=""/>
         {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" style="margin:10px 0"></div>{% endif %}
+        {% if offers.services or offers.packages %}
+        <fieldset class="bk-extras" style="border:0;padding:0;margin:0 0 var(--s-4);min-width:0">
+          <legend class="field" style="margin-bottom:var(--s-2)">Add extras <span class="muted">(optional — confirmed with your booking)</span></legend>
+          {% for o in offers.services %}<label class="writes-toggle" style="display:block;margin:4px 0"><input type="checkbox" name="extras" value="{{ o.name }} ({{ '%.2f'|format(o.unit_price or 0) }} {{ property.currency }})"/> {{ o.name }} — {{ "%.2f"|format(o.unit_price or 0) }} {{ property.currency }}</label>{% endfor %}
+          {% for o in offers.packages %}<label class="writes-toggle" style="display:block;margin:4px 0"><input type="checkbox" name="extras" value="{{ o.name }} package ({{ '%.2f'|format(o.estimated_total or 0) }} {{ property.currency }})"/> {{ o.name }} package — {{ "%.2f"|format(o.estimated_total or 0) }} {{ property.currency }}</label>{% endfor %}
+        </fieldset>
+        {% endif %}
         <p class="muted">No payment is taken online. We confirm manually and reply with your reference number.</p>
         <button type="submit" class="btn-primary" id="bk-submit">Send booking request</button>
       </fieldset>
@@ -286,6 +301,9 @@
     btn.addEventListener('click', function(){
       var cap = parseInt(btn.getAttribute('data-capacity') || '1', 10);
       var g = document.getElementById('bk-guests'); if(g && cap > 0) g.value = cap;
+      var rts = document.getElementById('bk-room-type');
+      var rtn = btn.getAttribute('data-room-type');
+      if(rts && rtn){ for(var i=0;i<rts.options.length;i++){ if(rts.options[i].value === rtn){ rts.value = rtn; break; } } }
       var target = document.getElementById('book'); if(target) target.scrollIntoView({behavior:'smooth'});
       if(ci) ci.focus({preventScroll:true});
       var check = document.getElementById('bk-check'); if(check && ci && ci.value && co && co.value) check.click();
@@ -340,6 +358,8 @@
     finally{ checkBtn.disabled = false; checkBtn.textContent = _origCheckText; }
   }
   if(checkBtn) checkBtn.addEventListener('click', runCheck);
+  var rtSel = document.getElementById('bk-room-type');
+  if(rtSel) rtSel.addEventListener('change', function(){ if(ci.value && co.value) runCheck(); });
 
   // Reveal-on-scroll (disabled by reduced-motion via CSS).
   if('IntersectionObserver' in window){
@@ -396,6 +416,11 @@
   var bkForm = document.querySelector('#book form');
   if(bkForm) bkForm.addEventListener('submit', function(){
     pushEvent('booking_request_submitted');
+    var extras = Array.prototype.slice.call(document.querySelectorAll('input[name="extras"]:checked')).map(function(x){ return x.value; });
+    if(extras.length){
+      var notesEl = bkForm.querySelector('input[name="notes"]');
+      if(notesEl) notesEl.value = (notesEl.value ? notesEl.value + ' ' : '') + 'Extras: ' + extras.join(', ');
+    }
     var sb = document.getElementById('bk-submit');
     if(sb){ sb.disabled = true; sb.textContent = 'Sending…'; }
   });
