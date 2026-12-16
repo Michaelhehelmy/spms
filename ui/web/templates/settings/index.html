@@ -196,6 +196,10 @@
       </select></label>
       <button type="submit">Apply branding</button>
     </form>
+    <div style="margin-top:10px">
+      <label>Hero photo for public page<input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="property-hero-image"/></label>
+      <p class="muted">Upload fills the <code>property_hero_image</code> field in the settings catalog below — press <strong>Save settings</strong> there to apply. Hero appears above the fold on the public page.</p>
+    </div>
   </div>
   <div class="panel"><h3>Maintenance &amp; devices</h3>
     <p class="muted">Create backups and test label printing (configured label/default printer or saved export).</p>
@@ -630,7 +634,7 @@
     <td>{% if spec[1] == 'bool' %}<select name="{{k}}"><option value="true" {% if values.get(k)=='true' %}selected{% endif %}>true</option><option value="false" {% if values.get(k)!='true' %}selected{% endif %}>false</option></select>
     {% elif spec[1] == 'enum' %}<select name="{{k}}">{% for o in spec[5] %}<option value="{{o}}" {% if values.get(k)==o %}selected{% endif %}>{{o}}</option>{% endfor %}</select>
     {% elif spec[1] == 'text' %}<textarea name="{{k}}">{{values.get(k,'')}}</textarea>
-    {% else %}<input name="{{k}}" value="{{values.get(k,'')}}" {% if 'api_key' in k or 'password' in k or 'secret' in k %}type="password" autocomplete="off"{% endif %}/>{% endif %}</td></tr>
+    {% else %}<input name="{{k}}" value="{{values.get(k,'')}}" {% if k == 'property_hero_image' %}id="property-hero-image"{% endif %} {% if 'api_key' in k or 'password' in k or 'secret' in k %}type="password" autocomplete="off"{% endif %}/>{% endif %}</td></tr>
   {% endmacro %}
   <form method="post" action="/settings/save"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
   {% for sec_key, sec_label in [('property','Property & public page'),('reservations','Reservations'),('inventory','Inventory'),('financial','Financial & taxes'),('system','System & devices')] %}

@@ -562,3 +562,51 @@ def _room_slug() -> str:
     import re as _re
 
     return _re.sub(r"[^a-z0-9]+", "-", _ROOM_TYPE.lower()).strip("-")
+
+
+def test_public_hero_overlay_and_cta(e2e_server, page, setup_app, unlock):
+    base = e2e_server.base_url
+    _prepare(e2e_server, setup_app, unlock)
+    code = "\n".join(
+        [
+            "from app_core import services",
+            "services.set_setting('property_hero_image', 'rooms/e2e-hero.jpg')",
+            "print('ok')",
+        ]
+    )
+    _run_seed(e2e_server.data_dir, code)
+    page.goto(base + "/public")
+    hero_img = page.locator('.public-hero-bg img[src*="e2e-hero.jpg"]')
+    expect(hero_img).to_be_visible()
+    expect(hero_img).to_have_attribute("src", "/media/rooms/e2e-hero.jpg?size=hero")
+    expect(page.get_by_role("link", name="Check availability")).to_be_visible()
+
+
+def test_public_testimonial_and_amenities_strip(e2e_server, page, setup_app, unlock):
+    base = e2e_server.base_url
+    _prepare(e2e_server, setup_app, unlock)
+    code = "\n".join(
+        [
+            "from app_core import services",
+            "services.set_setting('public_testimonial_text', 'Quiet nights and the best sunrise coffee.')",
+            "services.set_setting('public_testimonial_author', 'Mariam, stayed March')",
+            "print('ok')",
+        ]
+    )
+    _run_seed(e2e_server.data_dir, code)
+    page.goto(base + "/public")
+    expect(page.locator("blockquote.testimonial")).to_contain_text("Quiet nights and the best sunrise coffee.")
+    expect(page.locator("blockquote.testimonial")).to_contain_text("Mariam, stayed March")
+    # Seeded room amenities WiFi/Breakfast appear in the included strip.
+    expect(page.locator("#included .amenity", has_text="WiFi")).to_be_visible()
+    expect(page.locator("#included .amenity", has_text="Breakfast")).to_be_visible()
+
+
+def test_public_empty_rooms_warm_copy(e2e_server, page, setup_app, unlock):
+    base = e2e_server.base_url
+    setup_app("E2E Property")
+    unlock()
+    code = "from app_core import services\nservices.set_setting('public_page_enabled', 'true')\nprint('ok')\n"
+    _run_seed(e2e_server.data_dir, code)
+    page.goto(base + "/public")
+    expect(page.get_by_text("putting the finishing touches on our rooms")).to_be_visible()

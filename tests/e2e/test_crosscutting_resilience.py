@@ -254,7 +254,7 @@ def test_double_click_public_booking_creates_single_request(e2e_server, page, br
         form = guest_page.locator('form[action="/public/book"]')
         form.locator('input[name="guest_name"]').fill("Double Click Guest")
         form.locator('input[name="guest_phone"]').fill("+20 555 0101")
-        form.get_by_role("button", name="Send booking request").dblclick()
+        form.get_by_role("button", name="Request booking").dblclick()
         expect(guest_page.get_by_role("heading", name=re.compile(r"BK-"))).to_be_visible(timeout=15000)
         ref = guest_page.url.split("/public/booking/")[-1].split("?")[0].split("#")[0]
         assert ref.startswith("BK-")

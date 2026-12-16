@@ -94,6 +94,9 @@ def _property_ctx() -> dict:
         "policies_lines": [ln.strip() for ln in _s("policies_text").splitlines() if ln.strip()],
         "getting_here": _s("getting_here_text"),
         "ga_id": _s("ga_measurement_id"),
+        "hero_image_setting": _s("property_hero_image"),
+        "testimonial_text": _s("public_testimonial_text"),
+        "testimonial_author": _s("public_testimonial_author"),
         "show_menu": _setting_bool("public_show_menu", default_true=True),
         "show_activities": _setting_bool("public_show_activities", default_true=True),
         "show_offers": _setting_bool("public_show_offers", default_true=True),
@@ -135,6 +138,20 @@ def _gallery_images() -> list[str]:
     return out[:24]
 
 
+def _amenities_strip(room_types, menu_meals) -> list[str]:
+    """What's-included chips derived from live data only (room amenities +
+    menu presence). Never invented amenities."""
+    out: list[str] = []
+    for rt in room_types or []:
+        for am in str(rt.get("amenities") or "").split(","):
+            a = am.strip()
+            if a and a not in out and len(out) < 8:
+                out.append(a)
+    if menu_meals and "Meals available" not in out:
+        out.append("Meals available")
+    return out
+
+
 def _room_gallery(room: dict) -> list[str]:
     import json as _json
 
@@ -164,7 +181,9 @@ def public_site(request: Request):
         "gallery_images": _gallery_images(),
         "canonical_base": _base_url(request),
         "canonical_url": _base_url(request) + "/public",
-        "hero_image": next((t.get("image_path") for t in services.public_room_types() if t.get("image_path")), ""),
+        "hero_image": prop.get("hero_image_setting")
+        or next((t.get("image_path") for t in room_types if t.get("image_path")), ""),
+        "amenities_strip": _amenities_strip(room_types, menu["meals"] if prop["show_menu"] else []),
     }
     return _no_store(render(request, "public/site.html", ctx))
 

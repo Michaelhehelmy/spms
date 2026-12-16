@@ -26,6 +26,27 @@ SETTINGS_CATALOG = {
     "whatsapp_number": ("WhatsApp Number", "str", "", "property", "International format, e.g. +201234567890 (public page)"),
     "checkin_time": ("Check-in Time", "str", "14:00", "property", "Shown on the public page"),
     "checkout_time": ("Check-out Time", "str", "12:00", "property", "Shown on the public page"),
+    "property_hero_image": (
+        "Hero Image",
+        "str",
+        "",
+        "property",
+        "Key of the hero photo shown at the top of the public page (upload in Settings -> Branding); blank uses the first room photo",
+    ),
+    "public_testimonial_text": (
+        "Guest Testimonial",
+        "text",
+        "",
+        "property",
+        "Optional short guest quote shown above the booking form",
+    ),
+    "public_testimonial_author": (
+        "Guest Testimonial Author",
+        "str",
+        "",
+        "property",
+        "Name shown with the guest testimonial",
+    ),
     "public_page_enabled": (
         "Public Page Enabled",
         "bool",

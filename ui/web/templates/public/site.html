@@ -44,24 +44,35 @@
 </header>
 
 <div class="public-wrap">
-  <header class="public-hero">
-    {% set hero_rt = room_types|selectattr('image_path')|first %}
-    {% if hero_rt %}
-    <div class="public-hero-bg"><img class="hero-img" src="/media/{{ hero_rt.image_path }}" alt="{{ property.name }}" fetchpriority="high"/></div>
+  <header class="public-hero{% if hero_image %} has-photo{% endif %}">
+    {% if hero_image %}
+    <div class="public-hero-bg"><img class="hero-img" src="/media/{{ hero_image }}?size=hero" alt="{{ property.name }}" fetchpriority="high"/></div>
     {% endif %}
-    <h1>{{ property.name }}</h1>
-    {% if property.tagline %}<p class="muted" style="font-size:1.05rem">{{ property.tagline }}</p>{% endif %}
-    <div class="chip-row">
-      {% if property.address %}<a class="chip" href="https://www.google.com/maps/search/?api=1&amp;query={{ property.address|urlencode }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-pin"/></svg> {{ property.address }}</a>{% endif %}
-      {% if property.phone %}<a class="chip" href="tel:{{ property.phone }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-phone"/></svg> {{ property.phone }}</a>{% endif %}
-      {% if property.email %}<a class="chip" href="mailto:{{ property.email }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-mail"/></svg> {{ property.email }}</a>{% endif %}
-      {% if property.whatsapp %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
-      {% if property.google_business_url %}<a class="chip" href="{{ property.google_business_url }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-star"/></svg> Reviews &amp; photos on Google</a>{% endif %}
-      <span class="chip">Check-in {{ property.checkin_time }}</span>
-      <span class="chip">Check-out {{ property.checkout_time }}</span>
-      <button type="button" class="chip" id="share-btn" hidden><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-share"/></svg> Share</button>
+    <div class="hero-overlay">
+      <h1>{{ property.name }}</h1>
+      {% if property.tagline %}<p class="muted" style="font-size:1.05rem">{{ property.tagline }}</p>{% endif %}
+      <div class="hero-ctas">
+        <a class="btn btn-primary" href="#book">Check availability</a>
+        {% if property.phone %}<a class="btn ghost" href="tel:{{ property.phone }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-phone"/></svg> {{ property.phone }}</a>{% endif %}
+      </div>
+      <div class="chip-row" style="margin-top:var(--s-4)">
+        {% if property.address %}<a class="chip" href="https://www.google.com/maps/search/?api=1&amp;query={{ property.address|urlencode }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-pin"/></svg> {{ property.address }}</a>{% endif %}
+        {% if property.whatsapp %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
+        {% if property.google_business_url %}<a class="chip" href="{{ property.google_business_url }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-star"/></svg> Reviews &amp; photos on Google</a>{% endif %}
+        <span class="chip">Check-in {{ property.checkin_time }}</span>
+        <span class="chip">Check-out {{ property.checkout_time }}</span>
+        <button type="button" class="chip" id="share-btn" hidden><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-share"/></svg> Share</button>
+      </div>
     </div>
   </header>
+
+  {% if amenities_strip %}
+  <section id="included" style="padding-bottom:0">
+    <div class="amenities" aria-label="What's included">
+      {% for a in amenities_strip %}<span class="amenity">{{ a }}</span>{% endfor %}
+    </div>
+  </section>
+  {% endif %}
 
   <section id="rooms">
     <h2>Rooms</h2>
@@ -88,7 +99,7 @@
         </div>
       </article>
       {% else %}
-      <p class="muted">No rooms are listed online yet — please contact us.</p>
+      <p class="muted">We are putting the finishing touches on our rooms. Call or WhatsApp us and we will help you plan your stay.</p>
       {% endfor %}
     </div>
   </section>
@@ -128,6 +139,13 @@
 
   <section id="book">
     <h2>Check availability &amp; request booking</h2>
+    {% if property.testimonial_text %}
+    <blockquote class="testimonial">
+      “{{ property.testimonial_text }}”
+      {% if property.testimonial_author %}<footer>— {{ property.testimonial_author }}</footer>{% endif %}
+    </blockquote>
+    {% endif %}
+    <p class="muted">Tell us when you'd like to come and who's joining. We'll reply with availability and a total — no payment is taken online.</p>
     <form method="post" action="/public/book" class="booking-form" id="bk-form">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
 
@@ -162,7 +180,7 @@
             </select>
           </label>
         </div>
-        <div style="margin-top:var(--s-3)"><button type="button" id="bk-check" class="btn-ghost">Check availability</button></div>
+        <div style="margin-top:var(--s-3)"><button type="button" id="bk-check" class="btn-ghost">Check dates</button></div>
         <div class="estimate" id="bk-estimate" hidden></div>
       </fieldset>
 
@@ -192,7 +210,7 @@
         </fieldset>
         {% endif %}
         <p class="muted">No payment is taken online. We confirm manually and reply with your reference number.</p>
-        <button type="submit" class="btn-primary" id="bk-submit">Send booking request</button>
+        <button type="submit" class="btn-primary" id="bk-submit">Request booking</button>
       </fieldset>
     </form>
   </section>
@@ -353,7 +371,7 @@
         + '<div><dt>VAT</dt><dd>' + e.vat_amount.toFixed(2) + '</dd></div>'
         + (e.city_tax_amount ? '<div><dt>City tax</dt><dd>' + e.city_tax_amount.toFixed(2) + '</dd></div>' : '')
         + '<div class="est-total"><dt>Estimated total</dt><dd>' + e.total_amount.toFixed(2) + ' ' + e.currency + '</dd></div>'
-        + '</dl><p class="muted est-note">No payment online — the camp confirms manually and replies with your reference.</p>';
+        + '</dl><p class="muted est-note">No payment online — we will confirm your dates personally and send a reference number.</p>';
     }catch(err){ out.textContent = 'Network error while checking. Please try again or contact us.'; }
     finally{ checkBtn.disabled = false; checkBtn.textContent = _origCheckText; }
   }
