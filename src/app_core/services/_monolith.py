@@ -9426,7 +9426,10 @@ def _collect_seed_config_data():
         except Exception:
             if basic_sql is None:
                 return []
-            return [dict(r) for r in conn.execute(basic_sql).fetchall()]
+            try:
+                return [dict(r) for r in conn.execute(basic_sql).fetchall()]
+            except Exception:
+                return []
 
     rooms = _q(
         """SELECT room_number, room_type, base_price, housekeeping_status,
