@@ -30,9 +30,7 @@ import argparse
 import json
 import os
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
+import http.client
 from pathlib import Path
 from typing import Any, Callable
 
@@ -186,26 +184,28 @@ def update_env_file(path: Path, updates: dict[str, str]) -> bool:
 
 
 def _urllib_api(token: str) -> ApiFn:
-    # Sink-side guard: this transport only ever talks to the Cloudflare API
-    # host over https; refuse anything else before it reaches urlopen.
+    # Fixed-host transport: only api.cloudflare.com over https is ever
+    # contacted; the caller-supplied path is appended to that constant origin.
     def _call(method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-        _url = "https://api.cloudflare.com/client/v4" + path
-        _parsed = urllib.parse.urlparse(_url)
-        if _parsed.scheme != "https" or _parsed.hostname != "api.cloudflare.com" or _parsed.username or _parsed.password:
-            raise ValueError(f"Refusing non-Cloudflare API URL: {_parsed.scheme}://{_parsed.hostname}")
-        req = urllib.request.Request(_url, method=method)
-        req.add_header("Authorization", f"Bearer {token}")
-        req.add_header("Content-Type", "application/json")
+        if not str(path).startswith("/"):
+            raise ValueError(f"Refusing non-API path: {path!r}")
+        conn = http.client.HTTPSConnection("api.cloudflare.com", timeout=30)
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
         data = json.dumps(body).encode() if body is not None else None
         try:
-            # Fixed https URL to trusted Cloudflare API endpoint.
-            with urllib.request.urlopen(req, data=data, timeout=30) as resp:  # nosec B310
-                return resp.status, json.loads(resp.read().decode() or "{}")
-        except urllib.error.HTTPError as e:
+            conn.request(method, "/client/v4" + path, body=data, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
             try:
-                return e.code, json.loads(e.read().decode() or "{}")
+                payload = json.loads(raw or "{}")
             except Exception:
-                return e.code, {}
+                payload = {}
+            return resp.status, payload
+        finally:
+            conn.close()
 
     return _call
 

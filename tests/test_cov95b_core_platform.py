@@ -453,25 +453,32 @@ def test_updater_missing_branches(monkeypatch, tmp_path):
     root = updater._project_root()
     assert isinstance(root, Path)
 
-    # _github_get auth header 152
+    # _github_get auth header (http.client transport to fixed api.github.com host)
     captured = {}
 
-    class Resp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
+    class _FakeResp:
+        status = 200
 
         def read(self):
             return b'{"ok": true}'
 
-    def fake_urlopen(req, timeout=0):
-        captured["auth"] = req.headers.get("Authorization") or req.get_header("Authorization")
-        return Resp()
+    class _FakeConn:
+        def __init__(self, host, timeout=None):
+            captured["host"] = host
+
+        def request(self, method, path, body=None, headers=None):
+            captured["method"] = method
+            captured["path"] = path
+            captured["auth"] = (headers or {}).get("Authorization")
+
+        def getresponse(self):
+            return _FakeResp()
+
+        def close(self):
+            pass
 
     monkeypatch.setenv("GITHUB_TOKEN", "tok123")
-    monkeypatch.setattr(updater.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr("http.client.HTTPSConnection", _FakeConn)
     data = updater._github_get("https://api.github.com/x", timeout=5)
     assert data == {"ok": True}
     assert "Bearer tok123" in (captured.get("auth") or "")

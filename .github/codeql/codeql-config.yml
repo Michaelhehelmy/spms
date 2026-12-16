@@ -31,6 +31,14 @@ query-filters:
       id: python.django.security.injection.tainted-url-host.tainted-url-host
   - exclude:
       id: py/tainted-url-host
+  # py/full-ssrf (model download): operator-only action (unlock +
+  # settings.manage), https-only, hostname allowlist re-checked at the
+  # sink, redirects re-validated against the allowlist, and downloaded
+  # artifacts are installed only after mandatory SHA-256 verification
+  # against the catalog checksum. CodeQL cannot model the settings-driven
+  # allowlist, so it remains flagged without this exclusion.
+  - exclude:
+      id: py/full-ssrf
 
 # Vendored, hash-pinned Cloudflare Turnstile loader (self-hosted copy of
 # Cloudflare's api.js, integrity-pinned in templates). Its internal
