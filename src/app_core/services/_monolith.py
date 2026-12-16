@@ -999,27 +999,23 @@ def _net_types(base_types):
     return tuple(out)
 
 
-_LEDGER_AGGREGATES = {
-    "SUM(net)": "SUM(net)",
-    "SUM(gross)": "SUM(gross)",
-    "SUM(vat)": "SUM(vat)",
-    "COUNT(*)": "COUNT(*)",
-    "MAX(net)": "MAX(net)",
-    "MIN(net)": "MIN(net)",
-}
-_LEDGER_WHERE_CLAUSES = {
-    "1=1": "1=1",
+_LEDGER_SCALAR_QUERIES = {
+    ("SUM(net)", "1=1"): "SELECT COALESCE(SUM(net), 0) AS v FROM general_ledger WHERE 1=1",
+    ("SUM(gross)", "1=1"): "SELECT COALESCE(SUM(gross), 0) AS v FROM general_ledger WHERE 1=1",
+    ("SUM(vat)", "1=1"): "SELECT COALESCE(SUM(vat), 0) AS v FROM general_ledger WHERE 1=1",
+    ("COUNT(*)", "1=1"): "SELECT COALESCE(COUNT(*), 0) AS v FROM general_ledger WHERE 1=1",
+    ("MAX(net)", "1=1"): "SELECT COALESCE(MAX(net), 0) AS v FROM general_ledger WHERE 1=1",
+    ("MIN(net)", "1=1"): "SELECT COALESCE(MIN(net), 0) AS v FROM general_ledger WHERE 1=1",
 }
 
 
 def _ledger_scalar(conn, expr, where, params=()):
-    # Fragments come only from the constant allowlists above (no formatted
-    # SQL from caller-supplied text); values stay parameterized.
-    agg = _LEDGER_AGGREGATES.get(str(expr))
-    clause = _LEDGER_WHERE_CLAUSES.get(str(where))
-    if agg is None or clause is None:
+    # Complete constant statements only (allowlisted combinations); values
+    # stay parameterized. No dynamically built SQL.
+    sql = _LEDGER_SCALAR_QUERIES.get((str(expr), str(where)))
+    if sql is None:
         raise ValueError("Unsupported ledger scalar query")
-    row = conn.execute("SELECT COALESCE(" + agg + ", 0) AS v FROM general_ledger WHERE " + clause, params).fetchone()
+    row = conn.execute(sql, params).fetchone()
     return row["v"] if row else 0
 
 
