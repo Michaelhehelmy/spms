@@ -167,7 +167,12 @@ def _github_get(url: str, timeout: int = 12) -> Any:
         resp = conn.getresponse()
         data = resp.read().decode("utf-8", errors="replace")
         if resp.status >= 400:
-            raise urllib.error.HTTPError(url, resp.status, f"GitHub API HTTP {resp.status}", {}, None)
+            import io as _io
+            from email.message import Message as _Message
+
+            raise urllib.error.HTTPError(
+                url, resp.status, f"GitHub API HTTP {resp.status}", _Message(), _io.BytesIO(data.encode())
+            )
     finally:
         conn.close()
     return json.loads(data)
