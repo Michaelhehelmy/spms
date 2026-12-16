@@ -1647,59 +1647,84 @@ def _current_tenant_id_safe() -> str:
         return "local-default"
 
 
-_ROOM_DETAIL_COLS = (
-    "id, room_number, room_type, base_price, housekeeping_status, "
-    "capacity_guests, included_guests, extra_guest_price"
-)
-_ROOM_BASIC_COLS = "id, room_number, room_type, base_price, housekeeping_status"
-
-
 def get_all_rooms():
     tid = _current_tenant_id_safe()
     conn = db.connect()
-    for cols in (_ROOM_DETAIL_COLS, _ROOM_BASIC_COLS):
-        for where, params in (("WHERE tenant_id=?", (tid,)), ("", ())):
-            try:
-                return conn.execute(
-                    f"SELECT {cols} FROM rooms {where} ORDER BY room_number", params
-                ).fetchall()
-            except Exception:
-                continue
+    # Literal queries only (detail columns first, basic-column fallback for
+    # older schemas), tenant-scoped with an unscoped fallback.
+    attempts = (
+        (
+            "SELECT id, room_number, room_type, base_price, housekeeping_status, "
+            "capacity_guests, included_guests, extra_guest_price "
+            "FROM rooms WHERE tenant_id=? ORDER BY room_number",
+            (tid,),
+        ),
+        (
+            "SELECT id, room_number, room_type, base_price, housekeeping_status, "
+            "capacity_guests, included_guests, extra_guest_price "
+            "FROM rooms ORDER BY room_number",
+            (),
+        ),
+        (
+            "SELECT id, room_number, room_type, base_price, housekeeping_status "
+            "FROM rooms WHERE tenant_id=? ORDER BY room_number",
+            (tid,),
+        ),
+        (
+            "SELECT id, room_number, room_type, base_price, housekeeping_status "
+            "FROM rooms ORDER BY room_number",
+            (),
+        ),
+    )
+    for sql, params in attempts:
+        try:
+            return conn.execute(sql, params).fetchall()
+        except Exception:
+            continue
     return []
 
 
 def get_room(room_id):
     tid = _current_tenant_id_safe()
     conn = db.connect()
+    attempts = (
+        (
+            "SELECT id, room_number, room_type, base_price, housekeeping_status, "
+            "capacity_guests, included_guests, extra_guest_price "
+            "FROM rooms WHERE id=? AND tenant_id=?",
+            (room_id, tid),
+        ),
+        (
+            "SELECT id, room_number, room_type, base_price, housekeeping_status, "
+            "capacity_guests, included_guests, extra_guest_price "
+            "FROM rooms WHERE id=?",
+            (room_id,),
+        ),
+        (
+            "SELECT id, room_number, room_type, base_price, housekeeping_status "
+            "FROM rooms WHERE id=? AND tenant_id=?",
+            (room_id, tid),
+        ),
+        (
+            "SELECT id, room_number, room_type, base_price, housekeeping_status "
+            "FROM rooms WHERE id=?",
+            (room_id,),
+        ),
+    )
     row = None
-    for cols in (_ROOM_DETAIL_COLS, _ROOM_BASIC_COLS):
-        for where, params in (("WHERE id=? AND tenant_id=?", (tid,)), ("WHERE id=?", ())):
-            try:
-                row = conn.execute(
-                    f"SELECT {cols} FROM rooms {where}", (room_id, *params) if where.count("?") == 2 else (room_id,)
-                ).fetchone()
-                break
-            except Exception:
-                row = None
-                continue
-        if row is not None:
-            break
-    if not row:
-        # Preserve the legacy not-found behaviour for missing/invalid ids.
+    for sql, params in attempts:
         try:
-            exists = conn.execute("SELECT id FROM rooms WHERE id=?", (room_id,)).fetchone()
+            row = conn.execute(sql, params).fetchone()
+            break
         except Exception:
-            exists = None
-        if exists is None:
-            return None
-        return {
-            "id": exists["id"],
-            "room_number": None,
-            "room_type": None,
-            "base_price": None,
-            "housekeeping_status": None,
-        }
-    out = {key: row[key] for key in _ROOM_BASIC_COLS.replace(" ", "").split(",")}
+            row = None
+            continue
+    if not row:
+        return None
+    out = {
+        key: row[key]
+        for key in ("id", "room_number", "room_type", "base_price", "housekeeping_status")
+    }
     for key in ("capacity_guests", "included_guests", "extra_guest_price"):
         try:
             out[key] = row[key]
