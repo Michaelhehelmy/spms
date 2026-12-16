@@ -669,7 +669,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             _path = str(request.url.path or "/")
             _ct = str(response.headers.get("content-type") or "")
             if "text/html" in _ct and not _path.startswith(
-                ("/public", "/api/public/", "/media/", "/static/", "/health", "/robots.txt", "/sitemap.xml", "/register")
+                ("/public", "/api/public/", "/media/", "/static/", "/health", "/robots.txt", "/sitemap.xml")
             ):
                 response.headers["Cache-Control"] = "no-store, max-age=0"
                 response.headers["Pragma"] = "no-cache"

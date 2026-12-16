@@ -116,6 +116,15 @@ def _cache(response: Response, max_age: int) -> Response:
     return response
 
 
+def _no_store(response: Response) -> Response:
+    # HTML pages embed a per-session CSRF token (and flashes); they must
+    # never be served from shared/browser caches, or guests submit stale
+    # tokens and every booking POST fails CSRF validation.
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Pragma"] = "no-cache"
+    return response
+
+
 def _gallery_images() -> list[str]:
     out: list[str] = []
     for room in services.list_public_rooms():
@@ -157,7 +166,7 @@ def public_site(request: Request):
         "canonical_url": _base_url(request) + "/public",
         "hero_image": next((t.get("image_path") for t in services.public_room_types() if t.get("image_path")), ""),
     }
-    return _cache(render(request, "public/site.html", ctx), 60)
+    return _no_store(render(request, "public/site.html", ctx))
 
 
 @router.get("/public/rooms/{slug}")
@@ -187,7 +196,7 @@ def public_room_type_page(request: Request, slug: str):
         "canonical_url": _base_url(request) + "/public/rooms/" + slug,
         "hero_image": match.get("image_path") or "",
     }
-    return _cache(render(request, "public/room_type.html", ctx), 60)
+    return _no_store(render(request, "public/room_type.html", ctx))
 
 
 def _base_url(request: Request) -> str:
@@ -382,7 +391,7 @@ def public_booking_status(request: Request, reference: str, phone: str = ""):
     if booking is None:
         raise HTTPException(status_code=404, detail="Booking not found")
     ctx = {"title": f"Booking {reference}", "booking": booking, "property": _property_ctx()}
-    return _cache(render(request, "public/booking.html", ctx), 30)
+    return _no_store(render(request, "public/booking.html", ctx))
 
 
 @router.post("/public/booking/{reference}/cancel")

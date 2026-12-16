@@ -267,3 +267,48 @@ def test_media_upload_generates_thumbs(client):
     card = client.get(f"{body['url']}?size=card")
     assert card.status_code == 200
     assert card.headers.get("content-type", "").startswith("image/webp")
+
+
+def test_public_html_pages_are_no_store(client):
+    # HTML pages embed a per-session CSRF token; shared caching served stale
+    # tokens and broke every booking POST with 400 Invalid CSRF token.
+    _enable_public_with_room()
+    r = client.get("/public")
+    assert r.status_code == 200
+    assert "no-store" in r.headers.get("cache-control", "")
+
+    r2 = client.get("/public/rooms/deluxe")
+    assert r2.status_code == 200
+    assert "no-store" in r2.headers.get("cache-control", "")
+
+
+def test_public_booking_page_is_no_store(client):
+    _enable_public_with_room()
+    page = client.get("/public")
+    csrf = get_csrf(page.text)
+    assert csrf
+    r = client.post(
+        "/public/book",
+        data={
+            "csrf": csrf,
+            "check_in": "2027-03-01",
+            "check_out": "2027-03-03",
+            "guests": "2",
+            "rooms": "1",
+            "guest_name": "Cache Probe",
+            "guest_phone": "01000000000",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text[:200]
+    ref = r.headers["location"].split("/public/booking/")[1].split("?")[0]
+    page2 = client.get(f"/public/booking/{ref}?phone=01000000000")
+    assert page2.status_code == 200
+    assert "no-store" in page2.headers.get("cache-control", "")
+
+
+def test_register_page_is_no_store(client, monkeypatch):
+    monkeypatch.setenv("SPMS_TENANT_REGISTRATION_ENABLED", "1")
+    r = client.get("/register")
+    assert r.status_code == 200
+    assert "no-store" in r.headers.get("cache-control", "")
