@@ -29,7 +29,7 @@ INSTALL_DEV="${INSTALL_DEV:-0}"
 RUN_TESTS="${RUN_TESTS:-0}"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
-PYTHON="${PYTHON:-python3}"
+if [ -z "${PYTHON:-}" ] && command -v python3.12 >/dev/null 2>&1; then PYTHON=python3.12; else PYTHON="${PYTHON:-python3}"; fi
 REPAIR="${REPAIR:-${FORCE_RESET:-0}}"
 
 log() { printf '%s\n' "==> $*"; }
@@ -213,6 +213,14 @@ import sys
 print(f"{sys.version_info.major}.{sys.version_info.minor}")
 PY
 )"
+  if [ "$_pyver" != "3.12" ]; then
+    warn "Python $_pyver selected ($PYTHON); SPMS hash-pinned lockfiles target 3.12."
+    if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
+      warn "macOS: install the matching interpreter with: brew install python@3.12  (then re-run; or set PYTHON=python3.12)"
+    else
+      warn "Install Python 3.12 (or set PYTHON=<path-to-python3.12>) and re-run for a reproducible install; continuing with loose requirements."
+    fi
+  fi
   _rt_lock=""
   _dev_lock=""
   case "$(uname -s 2>/dev/null || echo unknown):$(uname -m 2>/dev/null || echo unknown):${_pyver}" in

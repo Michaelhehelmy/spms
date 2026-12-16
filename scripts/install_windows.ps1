@@ -68,6 +68,17 @@ function Test-PythonCmd([string]$cand) {
   return $false
 }
 function Has-WorkingPython { return (Test-PythonCmd 'py -3') -or (Test-PythonCmd 'py') -or (Test-PythonCmd 'python') -or (Test-PythonCmd 'python3') }
+function Has-Python312 {
+  # SPMS lockfiles are cp312-pinned; a newer default Python (3.13+) is NOT a
+  # substitute, so winget must install 3.12 alongside it when missing.
+  foreach ($cand in @('py -3.12', 'python', 'python3')) {
+    try {
+      if ($cand -eq 'py -3.12') { & py -3.12 -c "import sys; sys.exit(0 if sys.version_info[:2]==(3,12) else 1)" *> $null; if ($LASTEXITCODE -eq 0) { return $true } }
+      elseif (Get-Command $cand -ErrorAction SilentlyContinue) { & $cand -c "import sys; sys.exit(0 if sys.version_info[:2]==(3,12) else 1)" *> $null; if ($LASTEXITCODE -eq 0) { return $true } }
+    } catch { $null = $_ }
+  }
+  return $false
+}
 
 function Checkout-RequestedRef {
   param([string]$Dir, [string]$Ref)
@@ -101,8 +112,8 @@ try {
   if (-not (Have winget)) {
     Warn "winget (App Installer) not found. Install Python 3.10+ and Git manually, then run setup_windows.ps1."
   } else {
-    if (-not (Has-WorkingPython)) {
-      Log "Installing Python 3.12 via winget (best-effort)..."
+    if (-not (Has-Python312)) {
+      Log "Installing Python 3.12 via winget (best-effort; coexists with any newer Python)..."
       try { winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements --silent } catch { winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements }
       Refresh-PathEnv
       if (-not (Has-WorkingPython)) {

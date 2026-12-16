@@ -140,6 +140,7 @@ else
     if [ -n "$EXE_PATH" ] && [ -f "$EXE_PATH" ]; then
       ARTIFACT_PATH="$DIST_DIR/${ARTIFACT_BASENAME}.exe"
       cp "$EXE_PATH" "$ARTIFACT_PATH"
+      log "Unsigned Windows build: SmartScreen may warn on first run (More info -> Run anyway). Verify the published SHA-256 checksum before running."
     else
       warn "Built output .exe not found in $NUITKA_OUT"
     fi
@@ -150,6 +151,18 @@ else
     done
     if [ -z "$APP_PATH" ]; then
       APP_PATH="$(find "$NUITKA_OUT" -maxdepth 3 -type d -name '*.app' 2>/dev/null | head -n1)"
+    fi
+    if [ -n "$APP_PATH" ] && [ -d "$APP_PATH" ] && have codesign; then
+      # Ad-hoc sign so the locally built bundle runs without Gatekeeper
+      # prompts on this machine. Copies downloaded elsewhere still carry
+      # the quarantine attribute: right-click -> Open, or
+      # `xattr -dr com.apple.quarantine SPMS.app`. (Notarization needs a
+      # paid Apple Developer ID and is out of scope for community builds.)
+      if codesign --force --deep -s - "$APP_PATH" >/dev/null 2>&1; then
+        log "Ad-hoc codesigned $APP_PATH"
+      else
+        warn "codesign (ad-hoc) failed; bundle left unsigned"
+      fi
     fi
     if [ -n "$APP_PATH" ] && [ -d "$APP_PATH" ] && have hdiutil; then
       ARTIFACT_PATH="$DIST_DIR/${ARTIFACT_BASENAME}.dmg"

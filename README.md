@@ -91,6 +91,35 @@ These commands are intended for **first-time install and later re-runs** on git-
 - **`pydantic-core` / Rust wheel issues:** on iSH/Termux/older CPU architectures or limited toolchains, some web deps may require Rust/cargo/build tools or a prebuilt wheel matching your Python version/architecture. If unavailable, upgrade Python/toolchain, install build deps, or run the Web UI on a supported host.
 - **SQLite web safety:** always run the web server with `--workers 1`. Use `PM_WEB_SECRET_KEY` and HTTPS reverse proxy/VPN for non-local/shared access. Runtime data (`PM_DATA_DIR`, DB, exports, invoices) is preserved across setup/update runs.
 
+### Fresh Mac / Windows: security prompts & Python 3.12
+
+New machines ship with newer Pythons (3.13+) and strict script/app policies. SPMS
+installers handle the common cases automatically (winget/brew Python 3.12
+selection), but two OS prompts are expected and safe to confirm:
+
+- **Python version:** installs are pinned to **CPython 3.12** (hash-pinned
+  lockfiles). On Windows the installer now explicitly selects `py -3.12` and
+  installs it via winget alongside any newer Python. On macOS prefer
+  `brew install python@3.12` (the stock system `python3` is often 3.9 or a
+  newer Homebrew release). If a Microsoft Store `python.exe` alias shadows the
+  real interpreter, disable it under *Settings → Apps → App execution aliases*.
+- **Windows PowerShell execution policy:** running a downloaded `.ps1` directly
+  is blocked by default policy. Use the `.cmd` wrapper
+  (`scripts\install_windows.cmd`, which applies a process-scoped bypass), the
+  one-line `irm ... | iex` bootstrap, or:
+  `powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1`.
+- **Windows SmartScreen / antivirus (native `.exe` builds):** community native
+  builds are unsigned (no paid code-signing certificate), so the first launch
+  may show "Windows protected your PC". Verify the published SHA-256 checksum,
+  then choose **More info → Run anyway**. Source installs (git + Python) are
+  unaffected.
+- **macOS Gatekeeper (native `.app`/`.dmg` builds):** community builds are
+  ad-hoc codesigned for the machine that built them but are not notarized
+  (notarization needs a paid Apple Developer ID). Copies downloaded elsewhere
+  may be quarantined: right-click the app → **Open**, or run
+  `xattr -dr com.apple.quarantine SPMS.app` once. Source installs via
+  `install.sh` are unaffected.
+
 ## Platform-specific setup
 
 ### Linux / macOS / WSL / Unix-like

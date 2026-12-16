@@ -77,7 +77,8 @@ function Have-Cmd([string]$name) { return [bool](Get-Command $name -ErrorAction 
 
 function Test-PythonCmd([string]$cand) {
   try {
-    if ($cand -eq 'py -3') { & py -3 -c "import sys; sys.exit(0)" *> $null; return ($LASTEXITCODE -eq 0) }
+    if ($cand -eq 'py -3.12') { & py -3.12 -c "import sys; sys.exit(0)" *> $null; return ($LASTEXITCODE -eq 0) }
+    elseif ($cand -eq 'py -3') { & py -3 -c "import sys; sys.exit(0)" *> $null; return ($LASTEXITCODE -eq 0) }
     elseif ($cand -eq 'py') { & py -c "import sys; sys.exit(0)" *> $null; return ($LASTEXITCODE -eq 0) }
     elseif (Get-Command $cand -ErrorAction SilentlyContinue) {
       & $cand -c "import sys; sys.exit(0)" *> $null
@@ -89,11 +90,28 @@ function Test-PythonCmd([string]$cand) {
   return $false
 }
 
+function Test-Python312Cmd([string]$cand) {
+  # True only when the candidate interpreter is exactly Python 3.12.x
+  # (hash-pinned lockfiles are cp312; `py -3` picks the NEWEST installed
+  # Python, which on new machines is often 3.13/3.14 and breaks installs).
+  try {
+    if ($cand -eq 'py -3.12') { & py -3.12 -c "import sys; sys.exit(0 if sys.version_info[:2]==(3,12) else 1)" *> $null; return ($LASTEXITCODE -eq 0) }
+    elseif (Get-Command $cand -ErrorAction SilentlyContinue) {
+      & $cand -c "import sys; sys.exit(0 if sys.version_info[:2]==(3,12) else 1)" *> $null
+      return ($LASTEXITCODE -eq 0)
+    }
+  } catch { $null = $_ }
+  return $false
+}
+
 function Resolve-Python {
   Refresh-PathEnv
   if ($PythonExe) {
     if (($PythonExe -eq 'py -3' -or $PythonExe -eq 'py') -and (Test-PythonCmd $PythonExe)) { return $PythonExe }
     if ((Get-Command $PythonExe -ErrorAction SilentlyContinue) -and (Test-PythonCmd $PythonExe)) { return $PythonExe }
+  }
+  foreach ($cand in @('py -3.12', 'python', 'python3')) {
+    if (Test-Python312Cmd $cand) { return $cand }
   }
   foreach ($cand in @('py -3', 'py', 'python', 'python3')) {
     if (Test-PythonCmd $cand) { return $cand }
@@ -113,7 +131,8 @@ function Resolve-Python {
 }
 
 function Invoke-Py([string]$py, [string[]]$pyArgs) {
-  if ($py -eq 'py -3') { & py -3 @pyArgs }
+  if ($py -eq 'py -3.12') { & py -3.12 @pyArgs }
+  elseif ($py -eq 'py -3') { & py -3 @pyArgs }
   elseif ($py -eq 'py') { & py @pyArgs }
   else { & $py @pyArgs }
   if ($LASTEXITCODE -ne 0) { throw "Python command failed: $py $($pyArgs -join ' ')" }
