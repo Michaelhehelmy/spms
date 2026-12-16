@@ -171,6 +171,7 @@ async def quote(request: Request):
         check_out = form_str(form, "check_out", "")
         rate_in = form_str(form, "rate", "")
         rate = float(rate_in) if rate_in != "" else None
+        _guests_raw = form_str(form, "guests", "")
         snap = services.quote_reservation_pricing(
             room_id,
             rate_plan_id,
@@ -179,6 +180,7 @@ async def quote(request: Request):
             rate=rate,
             source=form_str(form, "source", ""),
             market_segment=form_str(form, "market_segment", ""),
+            guests=int(_guests_raw) if _guests_raw else None,
         )
         params = {
             "tab": "create",
@@ -654,6 +656,7 @@ async def quote_modify(rid: int, request: Request):
                 rate_plan_id = res["rate_plan_id"]
         except Exception:
             rate_plan_id = None
+        _guests_raw = form_str(form, "guests", "")
         snap = services.quote_reservation_pricing(
             room_id,
             rate_plan_id,
@@ -662,6 +665,7 @@ async def quote_modify(rid: int, request: Request):
             rate=rate,
             source=form_str(form, "source", ""),
             market_segment=form_str(form, "market_segment", ""),
+            guests=int(_guests_raw) if _guests_raw else None,
         )
         from urllib.parse import urlencode
 

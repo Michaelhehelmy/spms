@@ -33,7 +33,7 @@
     <span class="chip">{{ room_type.units }} unit(s)</span>
     <span class="chip">From <strong>&nbsp;{{ "%.2f"|format(room_type.from_price or 0) }} {{ property.currency }}</strong>&nbsp;/ night</span>
     {% if property.phone %}<a class="chip" href="tel:{{ property.phone }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-phone"/></svg> {{ property.phone }}</a>{% endif %}
-    {% if property.whatsapp %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
+    {% if property.whatsapp %}{% set wa_text = "Hello " ~ property.name ~ ", I would like to book: " ~ room_type.room_type %}<a class="chip" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}?text={{ wa_text|urlencode }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
   </div>
   {% if room_type.amenities %}
   <div class="amenities" style="margin:10px 0">
@@ -59,7 +59,7 @@
 </div>
 <div class="bottom-bar" aria-label="Quick actions">
   {% if property.phone %}<a class="btn ghost" href="tel:{{ property.phone }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-phone"/></svg> Call</a>{% endif %}
-  {% if property.whatsapp %}<a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
+  {% if property.whatsapp %}{% set wa_text = "Hello " ~ property.name ~ ", I would like to book: " ~ room_type.room_type %}<a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}?text={{ wa_text|urlencode }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
   <a class="btn ok" href="/public?guests={{ room_type.capacity_per_room }}&room_type={{ room_type.room_type|urlencode }}#book">Book</a>
 </div>
 <script>

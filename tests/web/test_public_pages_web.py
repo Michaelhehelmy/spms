@@ -77,6 +77,8 @@ def test_public_page_mobile_markers(client):
     assert "bottom-bar" in r.text
     assert "data-step" in r.text  # guest/room steppers
     assert "wa.me/201002003000" in r.text
+    # WhatsApp message is built from the live booking form at click time.
+    assert "buildWaText" in r.text and "refreshWaLinks" in r.text
     assert "google.com/maps/search" in r.text
     assert "tel:" in r.text
     assert "IntersectionObserver" in r.text
@@ -106,6 +108,7 @@ def test_public_availability_api(client):
 
 def test_public_booking_flow_and_manager_inbox(client):
     _enable_public_with_room()
+    services.set_setting("whatsapp_number", "+20 100 200 3000")
     page = client.get("/public")
     csrf = get_csrf(page.text)
     assert csrf
@@ -134,6 +137,11 @@ def test_public_booking_flow_and_manager_inbox(client):
     assert status_page.status_code == 200
     assert ref in status_page.text
     assert "pending" in status_page.text.lower()
+    # Receipt WhatsApp link carries the full reservation in its message text.
+    assert "wa.me/201002003000?text=" in status_page.text
+    assert "2027-06-01" in status_page.text and "2027-06-03" in status_page.text
+    assert "Web" in status_page.text and "Guest" in status_page.text
+    assert "Late" in status_page.text and "arrival" in status_page.text
     # Wrong phone -> booking hidden.
     assert client.get(f"/public/booking/{ref}?phone=999").status_code == 404
 

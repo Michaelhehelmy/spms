@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 from app_core import db, services, paths
 
@@ -58,3 +61,95 @@ def test_import_seed_config_requires_no_operational_data(temp_db):
         )
     with pytest.raises(ValueError):
         services.import_seed_config(path, "secret123", "APPLY SEED CONFIG")
+
+
+def test_seed_config_roundtrip_preserves_business_fields(temp_db):
+    room = db.connect().execute("SELECT id, room_number FROM rooms ORDER BY id LIMIT 1").fetchone()
+    services.update_room_public_fields(
+        room["id"],
+        "secret123",
+        capacity_guests=3,
+        included_guests=1,
+        extra_guest_price=250.0,
+        description="Sea view",
+        amenities="AC, Wi-Fi",
+        is_public=True,
+    )
+    services.set_setting("whatsapp_number", "+20100111222")
+    services.set_setting("assistant_llm_api_key", "SHOULD-NOT-EXPORT")
+    plan = db.connect().execute("SELECT id, name FROM rate_plans ORDER BY id LIMIT 1").fetchone()
+    services.add_rate_rule(
+        "Summer boost", adjustment_type="percent", adjustment_value=10, rate_plan_id=plan["id"], room_type="Standard Room"
+    )
+    svc_id = services.create_service_catalog_item("Airport pickup", "Transport", 250.0, "Pickup", True, True)
+    pkg_id = services.create_package("Arrival Pack", "Pickup + water")
+    services.add_package_item(pkg_id, service_id=svc_id, quantity=1)
+
+    path = services.export_seed_config()
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert data["version"] == 3
+    assert "assistant_llm_api_key" not in data.get("settings", {})
+    assert data["settings"]["whatsapp_number"] == "+20100111222"
+    exported_room = next(r for r in data["rooms"] if r["room_number"] == room["room_number"])
+    assert exported_room["capacity_guests"] == 3
+    assert exported_room["included_guests"] == 1
+    assert exported_room["extra_guest_price"] == 250.0
+    assert exported_room["is_public"] == 1
+
+    # Wipe the configured business bits, then import the download back.
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM rate_rules")
+        conn.execute("DELETE FROM package_items")
+        conn.execute("DELETE FROM packages")
+        conn.execute("DELETE FROM service_catalog")
+        conn.execute("UPDATE rooms SET capacity_guests=2, included_guests=NULL, extra_guest_price=0, is_public=0")
+        conn.execute("DELETE FROM settings WHERE key='whatsapp_number'")
+    result = services.import_seed_config(path, "secret123", "APPLY SEED CONFIG")
+    assert result["summary"]["rate_rules"] >= 1
+    assert result["summary"]["service_catalog"] >= 1
+    assert result["summary"]["packages"] >= 1
+
+    restored = next(
+        dict(r) for r in db.connect().execute("SELECT * FROM rooms WHERE room_number=?", (room["room_number"],))
+    )
+    assert restored["capacity_guests"] == 3
+    assert restored["included_guests"] == 1
+    assert restored["extra_guest_price"] == 250.0
+    assert restored["is_public"] == 1
+    assert services.get_setting("whatsapp_number") == "+20100111222"
+    rules = services.list_rate_rules()
+    assert any(
+        r["name"] == "Summer boost" and r.get("rate_plan_name") == plan["name"] for r in rules
+    )
+    pkg = db.connect().execute("SELECT * FROM packages WHERE name='Arrival Pack'").fetchone()
+    assert pkg is not None
+    items = db.connect().execute(
+        "SELECT sc.name AS service_name FROM package_items pi LEFT JOIN service_catalog sc ON sc.id=pi.service_id WHERE pi.package_id=?",
+        (pkg["id"],),
+    ).fetchall()
+    assert [i["service_name"] for i in items] == ["Airport pickup"]
+
+
+def test_seed_config_v2_file_still_imports(temp_db):
+    path = services.export_seed_config()
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    # Simulate an old v2 download: only the original sections/room fields.
+    v2 = {
+        "format": data["format"],
+        "version": 2,
+        "rooms": [
+            {k: r[k] for k in ("room_number", "room_type", "base_price", "housekeeping_status")} for r in data["rooms"]
+        ],
+        "rate_plans": data["rate_plans"],
+        "inventory": data["inventory"],
+        "expense_categories": data["expense_categories"],
+        "meals": data["meals"],
+        "activities": data["activities"],
+    }
+    v2_path = Path(temp_db) / "seed_v2.json"
+    v2_path.write_text(json.dumps(v2), encoding="utf-8")
+    result = services.import_seed_config(str(v2_path), "secret123", "APPLY SEED CONFIG")
+    assert result["summary"]["rooms"] == len(v2["rooms"])
+    room = db.connect().execute("SELECT capacity_guests, extra_guest_price FROM rooms ORDER BY id LIMIT 1").fetchone()
+    assert room["capacity_guests"] == 2
+    assert room["extra_guest_price"] == 0

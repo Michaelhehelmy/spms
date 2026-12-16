@@ -20,7 +20,7 @@ from . import paths
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 
 _conn: sqlite3.Connection | None = None
 _lock = threading.RLock()
@@ -2080,6 +2080,31 @@ def _migrate_to_30(conn):
                     pass
 
 
+def _migrate_to_31(conn):
+    # Extra-guest pricing (additive): included_guests NULL means "up to room
+    # capacity is included" (the default); extra_guest_price is charged per
+    # guest per night beyond the included count. Defaults preserve the old
+    # flat per-room pricing exactly.
+    additions = {
+        "rooms": [
+            ("included_guests", "INTEGER"),
+            ("extra_guest_price", "REAL NOT NULL DEFAULT 0"),
+        ],
+    }
+    for table, columns in additions.items():
+        try:
+            quoted_table = _quote_sqlite_ident(table)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
+        except Exception:
+            continue
+        for col_name, col_type in columns:
+            if col_name not in cols:
+                try:
+                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
+                except Exception:
+                    pass
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -2113,6 +2138,7 @@ def migrate():
                     _migrate_to_28(conn)
                     _migrate_to_29(conn)
                     _migrate_to_30(conn)
+                    _migrate_to_31(conn)
                 except Exception:
                     pass
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
@@ -2180,6 +2206,8 @@ def migrate():
                     _migrate_to_29(conn)
                 if version < 30:
                     _migrate_to_30(conn)
+                if version < 31:
+                    _migrate_to_31(conn)
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)

@@ -49,6 +49,10 @@
     {% endif %}
 
     <div class="receipt-actions">
+      {% if property.whatsapp %}
+      {% set wa_text = "Hello " ~ property.name ~ ", my booking request " ~ booking.reference ~ ":\nCheck-in: " ~ booking.check_in_date ~ "\nCheck-out: " ~ booking.check_out_date ~ " (" ~ booking.nights ~ " night(s))\nGuests: " ~ booking.guests ~ ", Rooms: " ~ booking.rooms_count ~ (", Room type: " ~ booking.room_type if booking.room_type else "") ~ "\nName: " ~ booking.guest_name ~ (", Phone: " ~ booking.guest_phone if booking.guest_phone else "") ~ ("\nEmail: " ~ booking.guest_email if booking.guest_email else "") ~ ("\nNotes: " ~ booking.notes if booking.notes else "") ~ "\nEstimated total: " ~ ("%.2f"|format(booking.total_amount or 0)) ~ " " ~ booking.currency ~ "\nStatus: " ~ booking.status %}
+      <a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}?text={{ wa_text|urlencode }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>
+      {% endif %}
       <a class="btn ghost" href="/public/booking/{{ booking.reference }}.ics?phone={{ booking.guest_phone|urlencode }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-download"/></svg> Add to calendar</a>
       {% if booking.status == 'pending' %}
       <form method="post" action="/public/booking/{{ booking.reference }}/cancel" style="margin:0">

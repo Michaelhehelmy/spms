@@ -328,6 +328,37 @@
     });
   });
 
+  // WhatsApp booking message: built from the live form at click/check time so
+  // it always contains the guest's reservation (dates, guests, rooms, room
+  // type, name/phone/email, notes, extras, and the estimate when checked).
+  var lastEstimate = null;
+  function bkVal(name){ var el = document.querySelector('#book form [name="' + name + '"]'); return el ? (el.value || '').trim() : ''; }
+  function bkNights(){ if(!ci.value || !co.value) return 0; return Math.round((new Date(co.value + 'T12:00:00') - new Date(ci.value + 'T12:00:00')) / 86400000); }
+  function buildWaText(){
+    var propName = (document.querySelector('.public-hero h1') || {}).textContent || '';
+    var lines = ['Hello ' + propName + ', I would like to book:'];
+    var n = bkNights();
+    if(ci.value || co.value) lines.push('Check-in: ' + ci.value + '  Check-out: ' + co.value + (n > 0 ? ' (' + n + ' night' + (n > 1 ? 's' : '') + ')' : ''));
+    lines.push('Guests: ' + (bkVal('guests') || '1') + ', Rooms: ' + (bkVal('rooms') || '1'));
+    var rt = bkVal('room_type'); if(rt) lines.push('Room type: ' + rt);
+    var nm = bkVal('guest_name'); if(nm) lines.push('Name: ' + nm);
+    var ph = bkVal('guest_phone'); if(ph) lines.push('Phone: ' + ph);
+    var em = bkVal('guest_email'); if(em) lines.push('Email: ' + em);
+    var extras = Array.prototype.slice.call(document.querySelectorAll('input[name="extras"]:checked')).map(function(x){ return x.value; });
+    if(extras.length) lines.push('Extras: ' + extras.join(', '));
+    var nt = bkVal('notes'); if(nt) lines.push('Notes: ' + nt);
+    var key = [ci.value, co.value, bkVal('guests'), bkVal('rooms')].join('|');
+    if(lastEstimate && lastEstimate.key === key) lines.push('Estimated total: ' + lastEstimate.total.toFixed(2) + ' ' + lastEstimate.currency);
+    return lines.join('\n');
+  }
+  function refreshWaLinks(){
+    var txt = buildWaText();
+    document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){
+      var base = a.href.split('?')[0];
+      a.href = base + '?text=' + encodeURIComponent(txt);
+    });
+  }
+
   // Availability estimate.
   var checkBtn = document.getElementById('bk-check');
   var out = document.getElementById('bk-estimate');
@@ -355,18 +386,13 @@
       if(!data.available){ out.innerHTML = '<div class="est-head"><span class="est-badge err">Not available</span></div><p class="muted" style="margin:0">' + (data.reason || 'Not available for these dates.') + '</p>'; return; }
       var e = data.estimate;
       pushEvent('availability_check', {value: e.total_amount, currency: e.currency});
-      try{
-        var propName = (document.querySelector('.public-hero h1') || {}).textContent || '';
-        var waText = 'Hello ' + propName + ', I would like to book: ' + ci.value + ' to ' + co.value + ', ' + g + ' guest(s), ' + r + ' room(s). Estimated total ' + e.total_amount.toFixed(2) + ' ' + e.currency + '.';
-        document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){
-          var base = a.href.split('?')[0];
-          a.href = base + '?text=' + encodeURIComponent(waText);
-        });
-      }catch(err){}
+      lastEstimate = {key: [ci.value, co.value, g, r].join('|'), total: e.total_amount, currency: e.currency};
+      try{ refreshWaLinks(); }catch(err){}
       out.innerHTML =
         '<div class="est-head"><span class="est-badge">✓ Available</span><span class="muted">' + data.nights + ' night' + (data.nights > 1 ? 's' : '') + ' · ' + data.rooms.length + ' room' + (data.rooms.length > 1 ? 's' : '') + '</span></div>'
         + '<dl class="est-lines">'
-        + '<div><dt>Rooms</dt><dd>' + e.nightly_subtotal.toFixed(2) + ' ' + e.currency + '</dd></div>'
+        + '<div><dt>Rooms</dt><dd>' + (e.nightly_subtotal - (e.extra_guest_amount || 0)).toFixed(2) + ' ' + e.currency + '</dd></div>'
+        + (e.extra_guest_amount ? '<div><dt>Extra guests</dt><dd>' + e.extra_guest_amount.toFixed(2) + ' ' + e.currency + '</dd></div>' : '')
         + '<div><dt>Service</dt><dd>' + e.service_amount.toFixed(2) + '</dd></div>'
         + '<div><dt>VAT</dt><dd>' + e.vat_amount.toFixed(2) + '</dd></div>'
         + (e.city_tax_amount ? '<div><dt>City tax</dt><dd>' + e.city_tax_amount.toFixed(2) + '</dd></div>' : '')
@@ -426,7 +452,7 @@
     try{ if(window.dataLayer) dataLayer.push(Object.assign({event: name}, params || {})); }catch(e){}
   }
   document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){
-    a.addEventListener('click', function(){ pushEvent('whatsapp_click'); });
+    a.addEventListener('click', function(){ try{ refreshWaLinks(); }catch(err){} pushEvent('whatsapp_click'); });
   });
   document.querySelectorAll('a[href^="tel:"]').forEach(function(a){
     a.addEventListener('click', function(){ pushEvent('call_click'); });

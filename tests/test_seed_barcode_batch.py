@@ -39,7 +39,7 @@ def temp_db(tmp_path, monkeypatch):
 def test_export_seed_config_has_v2_fields(temp_db):
     path = services.export_seed_config()
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    assert data.get("version") == 2
+    assert data.get("version") == services.SEED_CONFIG_VERSION
     assert "activities" in data
     assert "inventory" in data
     assert "rooms" in data

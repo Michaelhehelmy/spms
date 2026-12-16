@@ -16,6 +16,8 @@ def _make_public_room(number="PUB1", room_type="Deluxe", price=100.0, capacity=2
         capacity_guests=capacity,
         amenities=kw.get("amenities", "AC, Wi-Fi"),
         is_public=True,
+        included_guests=kw.get("included_guests"),
+        extra_guest_price=kw.get("extra_guest_price"),
     )
     return rid
 
@@ -165,3 +167,77 @@ def test_cancel_booking_request(clean_db):
         services.cancel_booking_request(booking["reference"], "000")
     cancelled = services.cancel_booking_request(booking["reference"], "+20 999")
     assert cancelled["status"] == "cancelled"
+
+
+def test_extra_guest_charge_beyond_included(clean_db):
+    # Included (2) < capacity (4): guests 3-4 add extra_guest_price/night.
+    rid = _make_public_room("E1", "Deluxe", 100.0, capacity=4, included_guests=2, extra_guest_price=150.0)
+    res = services.public_availability("2027-01-10", "2027-01-12", guests=4, rooms_needed=1)
+    assert res["available"] is True
+    room = res["rooms"][0]
+    assert room["room_id"] == rid
+    assert room["guests_assigned"] == 4
+    assert room["included_guests"] == 2
+    assert room["extra_guests"] == 2
+    assert room["extra_guest_nightly"] == 300.0
+    assert room["nightly_rate"] == 100.0
+    assert room["effective_nightly_rate"] == 400.0
+    assert res["estimate"]["extra_guest_amount"] == 600.0  # 2 extra x 150 x 2 nights
+    assert res["estimate"]["nightly_subtotal"] == 800.0
+    # Booking request inherits the same estimate.
+    booking = services.create_booking_request("Extra Guest", "1", "", "2027-01-10", "2027-01-12", 4, 1)
+    assert booking["nightly_subtotal"] == 800.0
+
+
+def test_extra_guest_default_included_is_capacity(clean_db):
+    # No explicit included count: up to capacity is included, so no charge.
+    _make_public_room("E2", "Triple", 200.0, capacity=3, extra_guest_price=100.0)
+    res = services.public_availability("2027-01-10", "2027-01-11", guests=3, rooms_needed=1)
+    assert res["available"] is True
+    assert res["rooms"][0]["included_guests"] == 3
+    assert res["rooms"][0]["extra_guests"] == 0
+    assert res["estimate"]["extra_guest_amount"] == 0.0
+    assert res["estimate"]["nightly_subtotal"] == 200.0
+
+
+def test_extra_guest_allocation_prefers_cheaper_distribution(clean_db):
+    pricey = _make_public_room("E3", "Double", 100.0, capacity=2, included_guests=1, extra_guest_price=1000.0)
+    plain = _make_public_room("E4", "Double", 120.0, capacity=2, extra_guest_price=0.0)
+    # 3 guests / 2 rooms: put 1 in the pricey-extra room, 2 in the plain room.
+    res = services.public_availability("2027-01-10", "2027-01-11", guests=3, rooms_needed=2)
+    assert res["available"] is True
+    assigned = {r["room_id"]: r["guests_assigned"] for r in res["rooms"]}
+    assert assigned == {pricey: 1, plain: 2}
+    assert res["estimate"]["extra_guest_amount"] == 0.0
+    # 4 guests / 2 rooms forces the extra guest into the pricey room.
+    res2 = services.public_availability("2027-01-10", "2027-01-11", guests=4, rooms_needed=2)
+    assert res2["estimate"]["extra_guest_amount"] == 1000.0
+
+
+def test_add_room_extra_guest_fields_and_reset(clean_db):
+    rid = services.add_room(
+        "E5", "Single", 80.0, capacity_guests=1, included_guests=1, extra_guest_price=50.0
+    )
+    room = services.get_room(rid)
+    assert room["capacity_guests"] == 1
+    assert room["included_guests"] == 1
+    assert room["extra_guest_price"] == 50.0
+    assert services.effective_included_guests(room) == 1
+    # Resetting included to 0 restores the capacity default (NULL).
+    services.update_room_public_fields(rid, "testpass", capacity_guests=3, included_guests=0)
+    room = services.get_room(rid)
+    assert room["included_guests"] is None
+    assert services.effective_included_guests(room) == 3
+
+
+def test_quote_pricing_includes_extra_guests(clean_db):
+    rid = _make_public_room("E6", "Double", 100.0, capacity=2, included_guests=1, extra_guest_price=200.0)
+    quote = services.quote_reservation_pricing(rid, None, "2027-01-10", "2027-01-12", guests=2)
+    assert quote["pricing"]["extra_guests"] == 1
+    assert quote["pricing"]["extra_guest_nightly"] == 200.0
+    assert quote["pricing"]["quoted_nightly_rate"] == 300.0
+    assert quote["totals"]["extra_guest_amount"] == 400.0
+    # Without a guest count, pricing is unchanged (flat base price).
+    plain = services.quote_reservation_pricing(rid, None, "2027-01-10", "2027-01-12")
+    assert plain["pricing"]["quoted_nightly_rate"] == 100.0
+    assert plain["pricing"]["extra_guest_nightly"] == 0.0

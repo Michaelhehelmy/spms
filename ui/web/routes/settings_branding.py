@@ -938,6 +938,9 @@ async def room_add(request: Request):
             form.get("room_type", ""),
             form.get("base_price", 0),
             form_str(form, "housekeeping_status", "Clean"),
+            capacity_guests=form_optional_int(form, "capacity_guests"),
+            included_guests=form_optional_int(form, "included_guests"),
+            extra_guest_price=form_optional_float(form, "extra_guest_price"),
         )
         deps.add_flash(request, f"Room added (#{rid}).", "success")
         r = deps.redirect("/settings?tab=rooms")
@@ -968,11 +971,17 @@ async def room_public_update(request: Request, room_id: int):
     """Update public-page fields for a room (description/capacity/image/listed)."""
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
+        # Extra-guest fields: only touch them when the form sends them.
+        # Empty included_guests resets to the default (included = capacity).
+        _inc = form_int(form, "included_guests", 0) if form.get("included_guests") is not None else None
+        _extra = form_float(form, "extra_guest_price", 0.0) if form.get("extra_guest_price") is not None else None
         services.update_room_public_fields(
             room_id,
             deps.service_password(request, form, allow_session_sentinel=True),
             description=form_str(form, "description", ""),
             capacity_guests=form_int(form, "capacity_guests", 2),
+            included_guests=_inc,
+            extra_guest_price=_extra,
             amenities=form_str(form, "amenities", ""),
             size_sqm=form_float(form, "size_sqm", 0),
             image_path=form_str(form, "image_path", ""),

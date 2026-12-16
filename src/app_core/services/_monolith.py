@@ -1647,42 +1647,67 @@ def _current_tenant_id_safe() -> str:
         return "local-default"
 
 
+_ROOM_DETAIL_COLS = (
+    "id, room_number, room_type, base_price, housekeeping_status, "
+    "capacity_guests, included_guests, extra_guest_price"
+)
+_ROOM_BASIC_COLS = "id, room_number, room_type, base_price, housekeeping_status"
+
+
 def get_all_rooms():
     tid = _current_tenant_id_safe()
     conn = db.connect()
-    try:
-        return conn.execute(
-            "SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms WHERE tenant_id=? ORDER BY room_number",
-            (tid,),
-        ).fetchall()
-    except Exception:
-        return conn.execute(
-            "SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms ORDER BY room_number"
-        ).fetchall()
+    for cols in (_ROOM_DETAIL_COLS, _ROOM_BASIC_COLS):
+        for where, params in (("WHERE tenant_id=?", (tid,)), ("", ())):
+            try:
+                return conn.execute(
+                    f"SELECT {cols} FROM rooms {where} ORDER BY room_number", params
+                ).fetchall()
+            except Exception:
+                continue
+    return []
 
 
 def get_room(room_id):
     tid = _current_tenant_id_safe()
     conn = db.connect()
-    try:
-        row = conn.execute(
-            "SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms WHERE id=? AND tenant_id=?",
-            (room_id, tid),
-        ).fetchone()
-    except Exception:
-        row = conn.execute(
-            "SELECT id, room_number, room_type, base_price, housekeeping_status FROM rooms WHERE id=?",
-            (room_id,),
-        ).fetchone()
+    row = None
+    for cols in (_ROOM_DETAIL_COLS, _ROOM_BASIC_COLS):
+        for where, params in (("WHERE id=? AND tenant_id=?", (tid,)), ("WHERE id=?", ())):
+            try:
+                row = conn.execute(
+                    f"SELECT {cols} FROM rooms {where}", (room_id, *params) if where.count("?") == 2 else (room_id,)
+                ).fetchone()
+                break
+            except Exception:
+                row = None
+                continue
+        if row is not None:
+            break
     if not row:
-        return None
-    return {
-        "id": row["id"],
-        "room_number": row["room_number"],
-        "room_type": row["room_type"],
-        "base_price": row["base_price"],
-        "housekeeping_status": row["housekeeping_status"],
-    }
+        # Preserve the legacy not-found behaviour for missing/invalid ids.
+        try:
+            exists = conn.execute("SELECT id FROM rooms WHERE id=?", (room_id,)).fetchone()
+        except Exception:
+            exists = None
+        if exists is None:
+            return None
+        return {
+            "id": exists["id"],
+            "room_number": None,
+            "room_type": None,
+            "base_price": None,
+            "housekeeping_status": None,
+        }
+    out = {key: row[key] for key in _ROOM_BASIC_COLS.replace(" ", "").split(",")}
+    for key in ("capacity_guests", "included_guests", "extra_guest_price"):
+        try:
+            out[key] = row[key]
+        except Exception:
+            out[key] = None
+    if out.get("extra_guest_price") is None:
+        out["extra_guest_price"] = 0
+    return out
 
 
 def update_housekeeping_status(room_id, status):
@@ -1729,8 +1754,78 @@ def update_room_type(room_id, new_type, password):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+def _room_get(room, key, default=None):
+    try:
+        return room.get(key, default)
+    except Exception:
+        try:
+            value = room[key]
+        except Exception:
+            return default
+        return default if value is None else value
+
+
+def effective_included_guests(room) -> int:
+    """Guests included in the room's base price.
+
+    Default (``included_guests`` NULL/unset) follows the room's capacity:
+    up to ``capacity_guests`` guests are included. An explicit included
+    count below capacity enables the extra-guest charge.
+    """
+    raw_cap = _room_get(room, "capacity_guests", None)
+    try:
+        cap = int(raw_cap) if raw_cap not in (None, "") else 2
+    except Exception:
+        cap = 2
+    if cap < 0:
+        cap = 0
+    raw_inc = _room_get(room, "included_guests", None)
+    if raw_inc in (None, ""):
+        return cap
+    try:
+        inc = int(raw_inc)
+    except Exception:
+        return cap
+    if inc < 1:
+        return cap
+    return min(inc, cap) if cap > 0 else inc
+
+
+def extra_guest_breakdown(room, guests_in_room) -> dict:
+    """Per-night extra-guest charge breakdown for ``guests_in_room`` in ``room``."""
+    try:
+        price = float(_room_get(room, "extra_guest_price", 0) or 0)
+    except Exception:
+        price = 0.0
+    if price < 0:
+        price = 0.0
+    try:
+        assigned = max(0, int(guests_in_room or 0))
+    except Exception:
+        assigned = 0
+    included = effective_included_guests(room)
+    extra_guests = max(0, assigned - included)
+    raw_cap = _room_get(room, "capacity_guests", None)
+    try:
+        cap = int(raw_cap) if raw_cap not in (None, "") else 2
+    except Exception:
+        cap = 2
+    return {
+        "capacity_guests": cap,
+        "included_guests": included,
+        "extra_guest_price": round(price, 2),
+        "extra_guests": extra_guests,
+        "extra_guest_nightly": round(extra_guests * price, 2),
+    }
+
+
+def extra_guest_nightly(room, guests_in_room) -> float:
+    """Per-night amount charged for guests beyond the included count."""
+    return extra_guest_breakdown(room, guests_in_room)["extra_guest_nightly"]
+
+
 def update_room_public_fields(
-    room_id, password, *, description=None, capacity_guests=None, amenities=None, size_sqm=None, image_path=None, sort_order=None, is_public=None, gallery_keys=None
+    room_id, password, *, description=None, capacity_guests=None, amenities=None, size_sqm=None, image_path=None, sort_order=None, is_public=None, gallery_keys=None, included_guests=None, extra_guest_price=None
 ):
     _require_super_password(password)
     updates = []
@@ -1741,6 +1836,20 @@ def update_room_public_fields(
         if cap < 1:
             raise ValueError("Capacity must be at least 1 guest.")
         updates.append(("UPDATE rooms SET capacity_guests=? WHERE id=?", (cap, int(room_id))))
+    if included_guests is not None:
+        # 0 resets to the default (included = capacity); otherwise 1..capacity.
+        inc = int(included_guests)
+        if inc < 0:
+            raise ValueError("Included guests cannot be negative.")
+        if inc == 0:
+            updates.append(("UPDATE rooms SET included_guests=NULL WHERE id=?", (int(room_id),)))
+        else:
+            updates.append(("UPDATE rooms SET included_guests=? WHERE id=?", (inc, int(room_id))))
+    if extra_guest_price is not None:
+        extra = float(extra_guest_price)
+        if extra < 0:
+            raise ValueError("Extra guest price cannot be negative.")
+        updates.append(("UPDATE rooms SET extra_guest_price=? WHERE id=?", (round(extra, 2), int(room_id))))
     if amenities is not None:
         updates.append(("UPDATE rooms SET amenities=? WHERE id=?", (str(amenities).strip()[:500], int(room_id))))
     if size_sqm is not None:
@@ -1849,6 +1958,10 @@ def public_room_types(check_in=None, check_out=None):
         g = grouped[rtype]
         g["rooms"].append(room)
         g["units"] += 1
+        _inc = effective_included_guests(room)
+        _extra = float(_room_get(room, "extra_guest_price", 0) or 0)
+        g["included_guests"] = _inc if g.get("included_guests") is None else min(g["included_guests"], _inc)
+        g["extra_guest_price"] = _extra if g.get("extra_guest_price") is None else min(g["extra_guest_price"], _extra)
         if not g["description"] and str(room.get("description") or "").strip():
             g["description"] = room["description"]
         if not g["image_path"] and str(room.get("image_path") or "").strip():
@@ -1931,10 +2044,11 @@ def public_availability(check_in, check_out, guests=1, rooms_needed=1):
     candidates.sort(
         key=lambda r: (float(r.get("base_price") or 0), -int(r.get("capacity_guests") or 0), int(r.get("sort_order") or 0))
     )
-    # Exact allocation: choose rooms_i rooms minimizing gross price subject to
-    # total capacity >= guests (DP over count x capped capacity).
+    # Exact allocation: choose rooms_i rooms and distribute guests across
+    # them minimizing gross price (DP over count x assigned guests).
     # Nightly rates honor rate plans/rules via resolve_reservation_pricing
-    # (seasonal pricing), falling back to base_price.
+    # (seasonal pricing), falling back to base_price; guests beyond a room's
+    # included count (default: its capacity) add extra_guest_price/night.
     _rates: dict[int, float] = {}
 
     def _nightly(room) -> float:
@@ -1950,24 +2064,32 @@ def public_availability(check_in, check_out, guests=1, rooms_needed=1):
                 _rates[rid] = base
         return _rates[rid]
 
-    def _gross(room):
-        net = round(_nightly(room) * nights, 2)
+    def _gross(room, assigned):
+        net = round((_nightly(room) + extra_guest_nightly(room, assigned)) * nights, 2)
         return float(calculate_charge_tax("accommodation", net, nights).get("gross") or 0)
 
     dp: dict[tuple[int, int], tuple[float, tuple]] = {(0, 0): (0.0, ())}
     for room in candidates:
         cap = max(0, int(room.get("capacity_guests") or 0))
-        cost = _gross(room)
-        for (count, cap_sum), (total_cost, ids) in list(dp.items()):
+        for (count, assigned_sum), (total_cost, pairs) in list(dp.items()):
             if count >= rooms_i:
                 continue
-            new_key = (count + 1, min(guests_i, cap_sum + cap))
-            new_cost = total_cost + cost
-            current = dp.get(new_key)
-            if current is None or new_cost < current[0]:
-                dp[new_key] = (new_cost, (*ids, room))
+            remaining = guests_i - assigned_sum
+            if remaining <= 0:
+                options = (0,)
+            else:
+                lo = 1 if guests_i >= rooms_i else 0
+                hi = min(cap, remaining)
+                options = range(lo, hi + 1) if hi >= lo else ()
+            for assigned in options:
+                new_key = (count + 1, min(guests_i, assigned_sum + assigned))
+                new_cost = total_cost + _gross(room, assigned)
+                current = dp.get(new_key)
+                if current is None or new_cost < current[0]:
+                    dp[new_key] = (new_cost, (*pairs, (room, assigned)))
     best = dp.get((rooms_i, guests_i))
-    chosen = list(best[1]) if best else []
+    chosen_pairs = list(best[1]) if best else []
+    chosen = [room for room, _assigned in chosen_pairs]
     capacity_sum = sum(int(r.get("capacity_guests") or 0) for r in chosen)
     per_type = public_room_types(check_in, check_out)
     base_result = {
@@ -1987,11 +2109,15 @@ def public_availability(check_in, check_out, guests=1, rooms_needed=1):
             "rooms": [],
         }
     subtotal = service_amt = vat_amt = city_amt = total = 0.0
+    extra_total = 0.0
     chosen_out = []
-    for room in chosen:
-        net = round(_nightly(room) * nights, 2)
+    for room, assigned in chosen_pairs:
+        breakdown = extra_guest_breakdown(room, assigned)
+        effective_nightly = round(_nightly(room) + breakdown["extra_guest_nightly"], 2)
+        net = round(effective_nightly * nights, 2)
         tax = calculate_charge_tax("accommodation", net, nights)
         subtotal += net
+        extra_total += breakdown["extra_guest_nightly"] * nights
         service_amt += float(tax.get("service") or 0)
         vat_amt += float(tax.get("vat") or 0)
         city_amt += float(tax.get("city_tax") or 0)
@@ -2003,7 +2129,13 @@ def public_availability(check_in, check_out, guests=1, rooms_needed=1):
                 "room_type": room.get("room_type"),
                 "base_price": float(room.get("base_price") or 0),
                 "nightly_rate": round(_nightly(room), 2),
+                "effective_nightly_rate": effective_nightly,
                 "capacity_guests": int(room.get("capacity_guests") or 0),
+                "guests_assigned": assigned,
+                "included_guests": breakdown["included_guests"],
+                "extra_guest_price": breakdown["extra_guest_price"],
+                "extra_guests": breakdown["extra_guests"],
+                "extra_guest_nightly": breakdown["extra_guest_nightly"],
             }
         )
     return {
@@ -2013,6 +2145,7 @@ def public_availability(check_in, check_out, guests=1, rooms_needed=1):
         "capacity_total": capacity_sum,
         "estimate": {
             "nightly_subtotal": round(subtotal, 2),
+            "extra_guest_amount": round(extra_total, 2),
             "service_amount": round(service_amt, 2),
             "vat_amount": round(vat_amt, 2),
             "city_tax_amount": round(city_amt, 2),
@@ -2475,18 +2608,34 @@ def _rate_rule_applies(
 
 
 def resolve_reservation_pricing(
-    room_id, rate_plan_id, check_in, check_out, agreed_nightly_rate, source="", market_segment="", apply_rules=True
+    room_id, rate_plan_id, check_in, check_out, agreed_nightly_rate, source="", market_segment="", apply_rules=True, guests=None
 ):
-    """Deterministic pricing resolution/snapshot. agreed_nightly_rate remains authoritative input; rules produce suggested/resolved context."""
+    """Deterministic pricing resolution/snapshot. agreed_nightly_rate remains authoritative input; rules produce suggested/resolved context.
+
+    ``guests`` (optional) adds the extra-guest breakdown for that occupancy;
+    the agreed-rate totals are unchanged (quote_reservation_pricing folds the
+    extra-guest amount into its suggested-rate totals).
+    """
     try:
         room_id = int(room_id)
     except Exception:
         room_id = 0
-    room = (
-        db.connect()
-        .execute("SELECT id, room_number, room_type, base_price FROM rooms WHERE id=?", (room_id,))
-        .fetchone()
-    )
+    try:
+        room = (
+            db.connect()
+            .execute(
+                "SELECT id, room_number, room_type, base_price, capacity_guests, "
+                "included_guests, extra_guest_price FROM rooms WHERE id=?",
+                (room_id,),
+            )
+            .fetchone()
+        )
+    except Exception:
+        room = (
+            db.connect()
+            .execute("SELECT id, room_number, room_type, base_price FROM rooms WHERE id=?", (room_id,))
+            .fetchone()
+        )
     room_type = room["room_type"] if room else ""
     base_price = float(room["base_price"] or 0) if room else 0.0
     plan = None
@@ -2541,12 +2690,16 @@ def resolve_reservation_pricing(
                 {"id": r.get("id"), "name": r.get("name"), "type": at, "value": av, "before": before, "after": resolved}
             )
     tax = calculate_charge_tax("accommodation", agreed * nights, nights)
+    extra_breakdown = extra_guest_breakdown(room, guests) if room is not None else extra_guest_breakdown({}, guests)
+    if guests is None:
+        extra_breakdown = {**extra_breakdown, "extra_guests": 0, "extra_guest_nightly": 0.0}
     snapshot = {
         "version": 1,
         "inputs": {
             "room_id": room_id,
             "room_type": room_type,
             "base_price": base_price,
+            "guests": guests,
             "rate_plan_id": int(rate_plan_id) if rate_plan_id not in (None, "", 0, "0") else None,
             "rate_plan_name": (plan["name"] if plan else None),
             "rate_plan_modifier": modifier,
@@ -2561,6 +2714,8 @@ def resolve_reservation_pricing(
             "rule_resolved_nightly": resolved,
             "agreed_nightly_rate": agreed,
             "applied_rules": applied_rules,
+            **extra_breakdown,
+            "resolved_with_extra_guest_nightly": round(resolved + extra_breakdown["extra_guest_nightly"], 2),
         },
         "totals": {
             "accommodation_net": round(agreed * nights, 2),
@@ -2571,7 +2726,7 @@ def resolve_reservation_pricing(
     return snapshot
 
 
-def quote_reservation_pricing(room_id, rate_plan_id, check_in, check_out, rate=None, source="", market_segment=""):
+def quote_reservation_pricing(room_id, rate_plan_id, check_in, check_out, rate=None, source="", market_segment="", guests=None):
     """Return pricing quote/suggestion for UI booking/edit flows (additive, read-only)."""
     try:
         room_id = int(room_id)
@@ -2597,21 +2752,25 @@ def quote_reservation_pricing(room_id, rate_plan_id, check_in, check_out, rate=N
         source=source or "",
         market_segment=market_segment or "",
         apply_rules=True,
+        guests=guests,
     )
     suggested = (
         (snap.get("pricing") or {}).get("rule_resolved_nightly")
         or (snap.get("pricing") or {}).get("plan_suggested_nightly")
         or 0.0
     )
+    extra_nightly = float((snap.get("pricing") or {}).get("extra_guest_nightly") or 0)
     if rate_val is None:
-        # recompute totals with suggested as prospective agreed rate
-        tax = calculate_charge_tax("accommodation", float(suggested or 0) * nights, nights)
-        snap["pricing"]["quoted_nightly_rate"] = round(float(suggested or 0), 2)
+        # recompute totals with suggested (+ extra guests) as prospective agreed rate
+        effective = float(suggested or 0) + extra_nightly
+        tax = calculate_charge_tax("accommodation", effective * nights, nights)
+        snap["pricing"]["quoted_nightly_rate"] = round(effective, 2)
         snap["totals"] = {
-            "accommodation_net": round(float(suggested or 0) * nights, 2),
+            "accommodation_net": round(effective * nights, 2),
+            "extra_guest_amount": round(extra_nightly * nights, 2),
             "tax": tax,
             "accommodation_gross": round(
-                (float(suggested or 0) * nights) + tax["service"] + tax["vat"] + tax["city_tax"], 2
+                (effective * nights) + tax["service"] + tax["vat"] + tax["city_tax"], 2
             ),
         }
     else:
@@ -2619,6 +2778,7 @@ def quote_reservation_pricing(room_id, rate_plan_id, check_in, check_out, rate=N
     snap["quote"] = {
         "nights": nights,
         "suggested_nightly": round(float(suggested or 0), 2),
+        "extra_guest_nightly": round(extra_nightly, 2),
         "quoted_nightly": snap["pricing"]["quoted_nightly_rate"],
         "can_apply_suggested": True,
     }
@@ -9176,7 +9336,41 @@ def apply_demo_data_preset(name, password, confirm_text, allow_existing=False):
 # ═══════════════════════════════════════════════════════════════════════════
 
 SEED_CONFIG_FORMAT = "pm_seed_config"
-SEED_CONFIG_VERSION = 2  # v2 adds inventory barcode/batch fields and activities
+SEED_CONFIG_VERSION = 3  # v3 adds room public/pricing fields, rate rules, service catalog/packages, business settings
+
+# Settings exported in the seed config: business/property configuration only.
+# Instance-specific and secret settings (assistant API keys, printers, sync
+# URLs, schema version, ...) are intentionally excluded.
+_SEED_SETTINGS_SECTIONS = {"property", "financial", "reservations", "inventory"}
+_SEED_SETTINGS_EXTRA_KEYS = {
+    "loading_animation",
+    "branding_configured",
+    "language",
+    "barcode_enabled",
+    "barcode_scanner_mode",
+    "barcode_scanner_port",
+    "barcode_suffix_enter",
+    "label_format",
+    "label_include_qr_payload",
+}
+
+
+def _seed_settings_allowlist() -> set:
+    return {
+        key
+        for key, spec in SETTINGS_CATALOG.items()
+        if (len(spec) > 3 and spec[3] in _SEED_SETTINGS_SECTIONS) or key in _SEED_SETTINGS_EXTRA_KEYS
+    }
+
+
+def _seed_truthy(value, default=0) -> int:
+    if value is None:
+        return int(default)
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if isinstance(value, (int, float)):
+        return 1 if value else 0
+    return 1 if str(value).strip().lower() in ("1", "true", "yes", "on") else 0
 
 INVENTORY_SEED_CSV_FIELDS = [
     "item_name",
@@ -9200,30 +9394,56 @@ INVENTORY_SEED_CSV_FIELDS = [
 def _collect_seed_config_data():
     """Collect current master/seed data as a dict (same shape as JSON seed config)."""
     conn = db.connect()
-    rooms = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT room_number, room_type, base_price, housekeeping_status FROM rooms ORDER BY room_number"
-        ).fetchall()
-    ]
+
+    def _q(detail_sql, basic_sql=None):
+        try:
+            return [dict(r) for r in conn.execute(detail_sql).fetchall()]
+        except Exception:
+            if basic_sql is None:
+                return []
+            return [dict(r) for r in conn.execute(basic_sql).fetchall()]
+
+    rooms = _q(
+        """SELECT room_number, room_type, base_price, housekeeping_status,
+                  description, capacity_guests, amenities, size_sqm, image_path,
+                  gallery_json, sort_order, is_public, included_guests, extra_guest_price
+           FROM rooms ORDER BY room_number""",
+        "SELECT room_number, room_type, base_price, housekeeping_status FROM rooms ORDER BY room_number",
+    )
+    for room in rooms:
+        raw_gallery = room.pop("gallery_json", None)
+        try:
+            gallery = json.loads(raw_gallery or "[]")
+        except Exception:
+            gallery = []
+        room["gallery_keys"] = [str(g) for g in gallery if str(g).strip()] if isinstance(gallery, list) else []
     plans = [dict(r) for r in conn.execute("SELECT name, price_modifier FROM rate_plans ORDER BY name").fetchall()]
-    inv = [
-        dict(r)
-        for r in conn.execute(
-            """SELECT item_name, category, stock_qty, unit, unit_cost, selling_price,
+    inv = _q(
+        """SELECT item_name, category, stock_qty, unit, unit_cost, selling_price,
+                  low_stock_threshold, overstock_threshold, active,
+                  sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier,
+                  description, image_path, is_public
+           FROM inventory ORDER BY category, item_name""",
+        """SELECT item_name, category, stock_qty, unit, unit_cost, selling_price,
                   low_stock_threshold, overstock_threshold, active,
                   sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier
-           FROM inventory ORDER BY category, item_name"""
-        ).fetchall()
-    ]
+           FROM inventory ORDER BY category, item_name""",
+    )
     cats = [
         r[0] for r in conn.execute("SELECT category_name FROM expense_categories ORDER BY category_name").fetchall()
     ]
     meals = []
-    for m in conn.execute(
-        """SELECT id, name, description, preparation, selling_price, category, active
-           FROM meals ORDER BY name"""
-    ).fetchall():
+    try:
+        meal_rows = conn.execute(
+            """SELECT id, name, description, preparation, selling_price, category, active, image_path, is_public
+               FROM meals ORDER BY name"""
+        ).fetchall()
+    except Exception:
+        meal_rows = conn.execute(
+            """SELECT id, name, description, preparation, selling_price, category, active
+               FROM meals ORDER BY name"""
+        ).fetchall()
+    for m in meal_rows:
         ings = [
             dict(r)
             for r in conn.execute(
@@ -9241,19 +9461,77 @@ def _collect_seed_config_data():
                 "selling_price": float(m["selling_price"] or 0),
                 "category": m["category"] or "Meals",
                 "active": int(m["active"] or 0),
+                "image_path": _room_get(m, "image_path", "") or "",
+                "is_public": _seed_truthy(_room_get(m, "is_public", 1), 1),
                 "ingredients": ings,
             }
         )
-    activities = []
+    activities = _q(
+        "SELECT name, description, category, unit_price, active, image_path, is_public FROM activities ORDER BY name",
+        "SELECT name, description, category, unit_price, active FROM activities ORDER BY name",
+    )
+    rate_rules = _q(
+        """SELECT rr.name, rp.name AS rate_plan_name, rr.room_type, rr.source, rr.market_segment,
+                  rr.start_date, rr.end_date, rr.min_nights, rr.max_nights,
+                  rr.adjustment_type, rr.adjustment_value, rr.priority, rr.active
+           FROM rate_rules rr LEFT JOIN rate_plans rp ON rp.id = rr.rate_plan_id
+           ORDER BY rr.priority ASC, rr.id ASC""",
+        """SELECT name, NULL AS rate_plan_name, room_type, source, market_segment,
+                  start_date, end_date, min_nights, max_nights,
+                  adjustment_type, adjustment_value, priority, active
+           FROM rate_rules ORDER BY priority ASC, id ASC""",
+    )
+    service_catalog = _q(
+        """SELECT name, description, category, unit_price, taxable, active, image_path, is_public
+           FROM service_catalog ORDER BY name""",
+        """SELECT name, description, category, unit_price, taxable, active
+           FROM service_catalog ORDER BY name""",
+    )
+    packages = []
+    for pkg in _q(
+        "SELECT id, name, description, active, image_path, is_public FROM packages ORDER BY name",
+        "SELECT id, name, description, active FROM packages ORDER BY name",
+    ):
+        items = []
+        try:
+            for it in conn.execute(
+                """SELECT pi.description, pi.quantity, pi.unit_price, pi.taxable, pi.sort_order,
+                          sc.name AS service_name
+                   FROM package_items pi LEFT JOIN service_catalog sc ON sc.id = pi.service_id
+                   WHERE pi.package_id=? ORDER BY pi.sort_order ASC, pi.id ASC""",
+                (pkg["id"],),
+            ).fetchall():
+                items.append(
+                    {
+                        "service_name": it["service_name"] or "",
+                        "description": it["description"] or "",
+                        "quantity": float(it["quantity"] or 0),
+                        "unit_price": it["unit_price"],
+                        "taxable": it["taxable"],
+                        "sort_order": int(it["sort_order"] or 0),
+                    }
+                )
+        except Exception:
+            items = []
+        packages.append(
+            {
+                "name": pkg.get("name") or "",
+                "description": pkg.get("description") or "",
+                "active": int(pkg.get("active") or 0),
+                "image_path": pkg.get("image_path") or "",
+                "is_public": _seed_truthy(pkg.get("is_public"), 0),
+                "items": items,
+            }
+        )
     try:
-        activities = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT name, description, category, unit_price, active FROM activities ORDER BY name"
-            ).fetchall()
-        ]
+        _allow = _seed_settings_allowlist()
+        seed_settings = {
+            r["key"]: r["value"]
+            for r in conn.execute("SELECT key, value FROM settings").fetchall()
+            if r["key"] in _allow
+        }
     except Exception:
-        activities = []
+        seed_settings = {}
     return {
         "format": SEED_CONFIG_FORMAT,
         "version": SEED_CONFIG_VERSION,
@@ -9264,11 +9542,15 @@ def _collect_seed_config_data():
         "expense_categories": cats,
         "meals": meals,
         "activities": activities,
+        "rate_rules": rate_rules,
+        "service_catalog": service_catalog,
+        "packages": packages,
+        "settings": seed_settings,
     }
 
 
 def export_seed_config():
-    """Export editable master/seed data (rooms, rate plans, inventory, expense categories, meals, activities) to JSON."""
+    """Export editable master/seed data (rooms incl. public/pricing fields, rate plans/rules, inventory, expense categories, meals, activities, service catalog, packages, business settings) to JSON."""
     paths.ensure_data_dirs()
     exp_dir = _exports_dir()
     exp_dir.mkdir(parents=True, exist_ok=True)
@@ -9450,8 +9732,10 @@ def import_seed_config(filepath, password, confirm_text):
 
     Guarded: requires super password + confirmation text 'APPLY SEED CONFIG'.
     Refused when operational data exists (reservations/payments/POS/expenses), to avoid
-    breaking references. Replaces master data (rooms/rate plans/inventory/categories/meals/activities).
-    For inventory CSV uploads, current non-inventory master data (rooms/rate plans/categories/meals/activities)
+    breaking references. Replaces master data (rooms incl. public/pricing fields, rate plans/rules,
+    inventory/categories/meals/activities, service catalog, packages, business settings).
+    Sections absent from the file are left empty/defaulted, so v2 files still import.
+    For inventory CSV uploads, current non-inventory master data
     is preserved and only inventory is replaced from the CSV (pre-operational DBs only).
     """
     _require_super_password(password)
@@ -9502,6 +9786,10 @@ def import_seed_config(filepath, password, confirm_text):
     cats = data.get("expense_categories") or []
     meals = data.get("meals") or []
     activities = data.get("activities") or []
+    rate_rules = data.get("rate_rules") or []
+    service_catalog = data.get("service_catalog") or []
+    packages = data.get("packages") or []
+    seed_settings = data.get("settings") or {}
     if (
         not isinstance(rooms, list)
         or not isinstance(plans, list)
@@ -9509,8 +9797,26 @@ def import_seed_config(filepath, password, confirm_text):
         or not isinstance(cats, list)
         or not isinstance(meals, list)
         or not isinstance(activities, list)
+        or not isinstance(rate_rules, list)
+        or not isinstance(service_catalog, list)
+        or not isinstance(packages, list)
+        or not isinstance(seed_settings, dict)
     ):
-        raise ValueError("rooms/rate_plans/inventory/expense_categories/meals/activities must be lists.")
+        raise ValueError(
+            "rooms/rate_plans/inventory/expense_categories/meals/activities/rate_rules/service_catalog/packages must be lists; settings must be an object."
+        )
+
+    def _seed_float(value, field):
+        try:
+            return float(value or 0)
+        except Exception:
+            raise ValueError(f"{field} must be a number.")
+
+    def _seed_int(value, field):
+        try:
+            return int(value)
+        except Exception:
+            raise ValueError(f"{field} must be an integer.")
 
     seen_rooms = set()
     norm_rooms = []
@@ -9521,12 +9827,45 @@ def import_seed_config(filepath, password, confirm_text):
         if rn in seen_rooms:
             raise ValueError(f"Duplicate room_number: {rn}")
         seen_rooms.add(rn)
+        _r = r or {}
+        _cap_raw = _r.get("capacity_guests", 2)
+        cap_val = _seed_int(_cap_raw if _cap_raw not in (None, "") else 2, "capacity_guests")
+        if cap_val < 1:
+            raise ValueError("capacity_guests must be at least 1.")
+        _inc_raw = _r.get("included_guests", None)
+        inc_val = None
+        if _inc_raw not in (None, ""):
+            inc_val = _seed_int(_inc_raw, "included_guests")
+            if inc_val < 0:
+                raise ValueError("included_guests cannot be negative.")
+            if inc_val == 0:
+                inc_val = None  # 0/absent = default (included = capacity)
+        extra_val = _seed_float(_r.get("extra_guest_price", 0), "extra_guest_price")
+        if extra_val < 0:
+            raise ValueError("extra_guest_price cannot be negative.")
+        _gallery = _r.get("gallery_keys")
+        if _gallery is None and _r.get("gallery_json") is not None:
+            try:
+                _gallery = json.loads(_r.get("gallery_json") or "[]")
+            except Exception:
+                _gallery = []
+        gallery_keys = [str(g).strip()[:300] for g in (_gallery or []) if str(g).strip()][:12] if isinstance(_gallery, list) else []
         norm_rooms.append(
             {
                 "room_number": rn,
-                "room_type": str((r or {}).get("room_type", "Standard") or "Standard").strip(),
-                "base_price": float((r or {}).get("base_price", 0) or 0),
-                "housekeeping_status": str((r or {}).get("housekeeping_status", "Clean") or "Clean").strip() or "Clean",
+                "room_type": str(_r.get("room_type", "Standard") or "Standard").strip(),
+                "base_price": _seed_float(_r.get("base_price", 0), "base_price"),
+                "housekeeping_status": str(_r.get("housekeeping_status", "Clean") or "Clean").strip() or "Clean",
+                "description": str(_r.get("description", "") or ""),
+                "capacity_guests": cap_val,
+                "amenities": str(_r.get("amenities", "") or ""),
+                "size_sqm": _seed_float(_r.get("size_sqm", 0), "size_sqm"),
+                "image_path": str(_r.get("image_path", "") or ""),
+                "gallery_keys": gallery_keys,
+                "sort_order": _seed_int(_r.get("sort_order", 0) or 0, "sort_order"),
+                "is_public": _seed_truthy(_r.get("is_public"), 0),
+                "included_guests": inc_val,
+                "extra_guest_price": round(extra_val, 2),
             }
         )
 
@@ -9573,6 +9912,9 @@ def import_seed_config(filepath, password, confirm_text):
                 "track_batches": 1 if int((it or {}).get("track_batches", 0) or 0) else 0,
                 "shelf_life_days": sld,
                 "default_supplier": str((it or {}).get("default_supplier") or "").strip(),
+                "description": str((it or {}).get("description", "") or ""),
+                "image_path": str((it or {}).get("image_path", "") or ""),
+                "is_public": _seed_truthy((it or {}).get("is_public"), 0),
             }
         )
 
@@ -9616,6 +9958,8 @@ def import_seed_config(filepath, password, confirm_text):
                 "selling_price": float((m or {}).get("selling_price", 0) or 0),
                 "category": str((m or {}).get("category", "Meals") or "Meals"),
                 "active": 1 if int((m or {}).get("active", 1) or 0) else 0,
+                "image_path": str((m or {}).get("image_path", "") or ""),
+                "is_public": _seed_truthy((m or {}).get("is_public", 1), 1),
                 "ingredients": ings,
             }
         )
@@ -9636,8 +9980,116 @@ def import_seed_config(filepath, password, confirm_text):
                 "category": str((a or {}).get("category", "Trip") or "Trip"),
                 "unit_price": float((a or {}).get("unit_price", 0) or 0),
                 "active": 1 if int((a or {}).get("active", 1) or 0) else 0,
+                "image_path": str((a or {}).get("image_path", "") or ""),
+                "is_public": _seed_truthy((a or {}).get("is_public"), 0),
             }
         )
+
+    _plan_names = {p["name"] for p in norm_plans}
+    norm_rules = []
+    for rr in rate_rules:
+        _rr = rr or {}
+        plan_name = str(_rr.get("rate_plan_name", "") or "").strip()
+        if plan_name and plan_name not in _plan_names:
+            raise ValueError(f"Rate rule references unknown rate plan: {plan_name}")
+        _adj = str(_rr.get("adjustment_type", "amount") or "amount").strip().lower()
+        if _adj not in ("amount", "percent", "fixed_night"):
+            _adj = "amount"
+
+        def _opt_int(v, field):
+            return None if v in (None, "") else _seed_int(v, field)
+
+        norm_rules.append(
+            {
+                "name": str(_rr.get("name", "") or "").strip() or "Rate rule",
+                "rate_plan_name": plan_name,
+                "room_type": str(_rr.get("room_type", "") or "").strip(),
+                "source": str(_rr.get("source", "") or "").strip(),
+                "market_segment": str(_rr.get("market_segment", "") or "").strip(),
+                "start_date": str(_rr.get("start_date", "") or "").strip(),
+                "end_date": str(_rr.get("end_date", "") or "").strip(),
+                "min_nights": _opt_int(_rr.get("min_nights"), "min_nights"),
+                "max_nights": _opt_int(_rr.get("max_nights"), "max_nights"),
+                "adjustment_type": _adj,
+                "adjustment_value": _seed_float(_rr.get("adjustment_value", 0), "adjustment_value"),
+                "priority": _seed_int(_rr.get("priority", 100) if _rr.get("priority") not in (None, "") else 100, "priority"),
+                "active": _seed_truthy(_rr.get("active", 1), 1),
+            }
+        )
+
+    norm_services = []
+    seen_svc = set()
+    for s in service_catalog:
+        _s = s or {}
+        nm = str(_s.get("name", "") or "").strip()
+        if not nm:
+            continue
+        if nm.lower() in seen_svc:
+            raise ValueError(f"Duplicate service name: {nm}")
+        seen_svc.add(nm.lower())
+        norm_services.append(
+            {
+                "name": nm,
+                "description": str(_s.get("description", "") or ""),
+                "category": str(_s.get("category", "Service") or "Service"),
+                "unit_price": _seed_float(_s.get("unit_price", 0), "unit_price"),
+                "taxable": _seed_truthy(_s.get("taxable", 1), 1),
+                "active": _seed_truthy(_s.get("active", 1), 1),
+                "image_path": str(_s.get("image_path", "") or ""),
+                "is_public": _seed_truthy(_s.get("is_public"), 0),
+            }
+        )
+
+    norm_packages = []
+    seen_pkgs = set()
+    for pk in packages:
+        _pk = pk or {}
+        nm = str(_pk.get("name", "") or "").strip()
+        if not nm:
+            continue
+        if nm.lower() in seen_pkgs:
+            raise ValueError(f"Duplicate package name: {nm}")
+        seen_pkgs.add(nm.lower())
+        _items = []
+        for _it in _pk.get("items") or []:
+            _itd = _it or {}
+            _svc_name = str(_itd.get("service_name", "") or "").strip()
+            if _svc_name and _svc_name.lower() not in seen_svc:
+                raise ValueError(f"Package '{nm}' references unknown service: {_svc_name}")
+            _up = _itd.get("unit_price")
+            _items.append(
+                {
+                    "service_name": _svc_name,
+                    "description": str(_itd.get("description", "") or ""),
+                    "quantity": _seed_float(_itd.get("quantity", 1) if _itd.get("quantity") not in (None, "") else 1, "quantity"),
+                    "unit_price": None if _up in (None, "") else _seed_float(_up, "unit_price"),
+                    "taxable": None if _itd.get("taxable") is None else _seed_truthy(_itd.get("taxable"), 1),
+                    "sort_order": _seed_int(_itd.get("sort_order", 0) or 0, "sort_order"),
+                }
+            )
+        norm_packages.append(
+            {
+                "name": nm,
+                "description": str(_pk.get("description", "") or ""),
+                "active": _seed_truthy(_pk.get("active", 1), 1),
+                "image_path": str(_pk.get("image_path", "") or ""),
+                "is_public": _seed_truthy(_pk.get("is_public"), 0),
+                "items": _items,
+            }
+        )
+
+    _allow_settings = _seed_settings_allowlist()
+    norm_settings = {}
+    for _k, _v in (seed_settings or {}).items():
+        if _k not in _allow_settings:
+            continue
+        if isinstance(_v, bool):
+            norm_settings[str(_k)] = "true" if _v else "false"
+        elif _v is None:
+            norm_settings[str(_k)] = ""
+        else:
+            norm_settings[str(_k)] = str(_v)[:4000]
+
     try:
         with db.transaction() as conn:
             conn.execute("DELETE FROM meal_ingredients")
@@ -9647,45 +10099,119 @@ def import_seed_config(filepath, password, confirm_text):
             conn.execute("DELETE FROM inventory_batches")
             conn.execute("DELETE FROM inventory")
             conn.execute("DELETE FROM expense_categories")
+            try:
+                conn.execute("DELETE FROM rate_rules")
+            except Exception:
+                pass
             conn.execute("DELETE FROM rate_plans")
             conn.execute("DELETE FROM rooms")
             try:
                 conn.execute("DELETE FROM activities")
             except Exception:
                 pass
+            try:
+                conn.execute("DELETE FROM package_items")
+                conn.execute("DELETE FROM packages")
+            except Exception:
+                pass
+            try:
+                conn.execute("DELETE FROM service_catalog")
+            except Exception:
+                pass
 
             for r in norm_rooms:
-                conn.execute(
-                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
-                    (r["room_number"], r["room_type"], r["base_price"], r["housekeeping_status"]),
-                )
+                try:
+                    conn.execute(
+                        """INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status,
+                                              description, capacity_guests, amenities, size_sqm, image_path,
+                                              gallery_json, sort_order, is_public, included_guests, extra_guest_price)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            r["room_number"],
+                            r["room_type"],
+                            r["base_price"],
+                            r["housekeeping_status"],
+                            r["description"],
+                            r["capacity_guests"],
+                            r["amenities"],
+                            r["size_sqm"],
+                            r["image_path"],
+                            json.dumps(r["gallery_keys"], ensure_ascii=False),
+                            r["sort_order"],
+                            r["is_public"],
+                            r["included_guests"],
+                            r["extra_guest_price"],
+                        ),
+                    )
+                except Exception:
+                    conn.execute(
+                        "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
+                        (r["room_number"], r["room_type"], r["base_price"], r["housekeeping_status"]),
+                    )
+            plan_id_by_name = {}
             for pl in norm_plans:
-                conn.execute(
+                _cur = conn.execute(
                     "INSERT INTO rate_plans (name, price_modifier) VALUES (?, ?)", (pl["name"], pl["price_modifier"])
                 )
+                plan_id_by_name[pl["name"]] = _cur.lastrowid
+            for rr in norm_rules:
+                try:
+                    conn.execute(
+                        """INSERT INTO rate_rules (name, rate_plan_id, room_type, source, market_segment,
+                                                   start_date, end_date, min_nights, max_nights,
+                                                   adjustment_type, adjustment_value, priority, active)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            rr["name"],
+                            plan_id_by_name.get(rr["rate_plan_name"]),
+                            rr["room_type"],
+                            rr["source"],
+                            rr["market_segment"],
+                            rr["start_date"],
+                            rr["end_date"],
+                            rr["min_nights"],
+                            rr["max_nights"],
+                            rr["adjustment_type"],
+                            rr["adjustment_value"],
+                            rr["priority"],
+                            rr["active"],
+                        ),
+                    )
+                except Exception:
+                    pass
             for it in norm_inv:
-                conn.execute(
-                    """INSERT INTO inventory (item_name, category, stock_qty, unit, unit_cost, selling_price, low_stock_threshold, overstock_threshold, active,
-                                             sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        it["item_name"],
-                        it["category"],
-                        it["stock_qty"],
-                        it["unit"],
-                        it["unit_cost"],
-                        it["selling_price"],
-                        it["low_stock_threshold"],
-                        it["overstock_threshold"],
-                        it["active"],
-                        it.get("sku"),
-                        it.get("barcode"),
-                        it.get("barcode_type", "code128"),
-                        int(it.get("track_batches", 0) or 0),
-                        it.get("shelf_life_days"),
-                        it.get("default_supplier", ""),
-                    ),
+                _inv_params = (
+                    it["item_name"],
+                    it["category"],
+                    it["stock_qty"],
+                    it["unit"],
+                    it["unit_cost"],
+                    it["selling_price"],
+                    it["low_stock_threshold"],
+                    it["overstock_threshold"],
+                    it["active"],
+                    it.get("sku"),
+                    it.get("barcode"),
+                    it.get("barcode_type", "code128"),
+                    int(it.get("track_batches", 0) or 0),
+                    it.get("shelf_life_days"),
+                    it.get("default_supplier", ""),
                 )
+                try:
+                    conn.execute(
+                        """INSERT INTO inventory (item_name, category, stock_qty, unit, unit_cost, selling_price, low_stock_threshold, overstock_threshold, active,
+                                                 sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier,
+                                                 description, image_path, is_public)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (*_inv_params, it.get("description", ""), it.get("image_path", ""), it.get("is_public", 0)),
+                    )
+                except Exception:
+                    conn.execute(
+                        """INSERT INTO inventory (item_name, category, stock_qty, unit, unit_cost, selling_price, low_stock_threshold, overstock_threshold, active,
+                                                 sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        _inv_params,
+                    )
                 item_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
                 qty = float(it.get("stock_qty") or 0)
                 _create_opening_stock_batch(
@@ -9708,29 +10234,129 @@ def import_seed_config(filepath, password, confirm_text):
             for a in norm_activities:
                 try:
                     conn.execute(
-                        """INSERT OR IGNORE INTO activities (name, description, category, unit_price, active, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                        """INSERT OR IGNORE INTO activities (name, description, category, unit_price, active, image_path, is_public, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
                         (
                             a["name"],
                             a["description"],
                             a["category"],
                             float(a["unit_price"] or 0),
                             int(a["active"] or 0),
+                            a.get("image_path", ""),
+                            a.get("is_public", 0),
                         ),
                     )
                 except Exception:
-                    pass
+                    try:
+                        conn.execute(
+                            """INSERT OR IGNORE INTO activities (name, description, category, unit_price, active, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                            (
+                                a["name"],
+                                a["description"],
+                                a["category"],
+                                float(a["unit_price"] or 0),
+                                int(a["active"] or 0),
+                            ),
+                        )
+                    except Exception:
+                        pass
 
             inv_name_to_id = {
                 r["item_name"].strip().lower(): r["id"]
                 for r in conn.execute("SELECT id, item_name FROM inventory").fetchall()
             }
-            for m in norm_meals:
-                cur = conn.execute(
-                    """INSERT INTO meals (name, description, preparation, selling_price, category, active, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
-                    (m["name"], m["description"], m["preparation"], m["selling_price"], m["category"], m["active"]),
+            svc_id_by_name = {}
+            for sv in norm_services:
+                _svc_cur = None
+                try:
+                    _svc_cur = conn.execute(
+                        """INSERT INTO service_catalog (name, description, category, unit_price, taxable, active, image_path, is_public, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                        (
+                            sv["name"],
+                            sv["description"],
+                            sv["category"],
+                            sv["unit_price"],
+                            sv["taxable"],
+                            sv["active"],
+                            sv.get("image_path", ""),
+                            sv.get("is_public", 0),
+                        ),
+                    )
+                except Exception:
+                    _svc_cur = conn.execute(
+                        """INSERT INTO service_catalog (name, description, category, unit_price, taxable, active, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                        (
+                            sv["name"],
+                            sv["description"],
+                            sv["category"],
+                            sv["unit_price"],
+                            sv["taxable"],
+                            sv["active"],
+                        ),
+                    )
+                svc_id_by_name[sv["name"].lower()] = _svc_cur.lastrowid
+            for pk in norm_packages:
+                _pkg_cur = None
+                try:
+                    _pkg_cur = conn.execute(
+                        """INSERT INTO packages (name, description, active, image_path, is_public, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                        (pk["name"], pk["description"], pk["active"], pk.get("image_path", ""), pk.get("is_public", 0)),
+                    )
+                except Exception:
+                    _pkg_cur = conn.execute(
+                        """INSERT INTO packages (name, description, active, created_at, updated_at)
+                           VALUES (?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                        (pk["name"], pk["description"], pk["active"]),
+                    )
+                _pkg_id = _pkg_cur.lastrowid
+                for _it in pk["items"]:
+                    try:
+                        conn.execute(
+                            """INSERT INTO package_items (package_id, service_id, description, quantity, unit_price, taxable, sort_order)
+                               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                            (
+                                _pkg_id,
+                                svc_id_by_name.get(_it["service_name"].lower()) if _it["service_name"] else None,
+                                _it["description"],
+                                _it["quantity"],
+                                _it["unit_price"],
+                                _it["taxable"],
+                                _it["sort_order"],
+                            ),
+                        )
+                    except Exception:
+                        pass
+            for _sk, _sv in norm_settings.items():
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (_sk, _sv)
                 )
+
+            for m in norm_meals:
+                try:
+                    cur = conn.execute(
+                        """INSERT INTO meals (name, description, preparation, selling_price, category, active, image_path, is_public, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                        (
+                            m["name"],
+                            m["description"],
+                            m["preparation"],
+                            m["selling_price"],
+                            m["category"],
+                            m["active"],
+                            m.get("image_path", ""),
+                            m.get("is_public", 1),
+                        ),
+                    )
+                except Exception:
+                    cur = conn.execute(
+                        """INSERT INTO meals (name, description, preparation, selling_price, category, active, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                        (m["name"], m["description"], m["preparation"], m["selling_price"], m["category"], m["active"]),
+                    )
                 meal_id = cur.lastrowid
                 for ing in m["ingredients"]:
                     iid = inv_name_to_id.get(ing["inventory_item_name"].strip().lower())
@@ -9768,6 +10394,10 @@ def import_seed_config(filepath, password, confirm_text):
         "expense_categories": len(norm_cats),
         "meals": len(norm_meals),
         "activities": len(norm_activities),
+        "rate_rules": len(norm_rules),
+        "service_catalog": len(norm_services),
+        "packages": len(norm_packages),
+        "settings": len(norm_settings),
     }
     _audit("seed_config_import", "db", "", json.dumps(summary, ensure_ascii=False))
     return {"ok": True, "summary": summary}
@@ -9778,7 +10408,7 @@ def import_seed_config(filepath, password, confirm_text):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def add_room(room_number, room_type, base_price, housekeeping_status="Clean"):
+def add_room(room_number, room_type, base_price, housekeeping_status="Clean", *, capacity_guests=None, included_guests=None, extra_guest_price=None):
     rn = str(room_number or "").strip()
     rt = str(room_type or "").strip()
     if not rn:
@@ -9791,6 +10421,35 @@ def add_room(room_number, room_type, base_price, housekeeping_status="Clean"):
         raise ValueError("Base price must be a number.")
     if price < 0:
         raise ValueError("Base price cannot be negative.")
+    cap_val = None
+    if capacity_guests not in (None, ""):
+        try:
+            cap_val = int(capacity_guests)
+        except Exception:
+            raise ValueError("Capacity must be a number.")
+        if cap_val < 1:
+            raise ValueError("Capacity must be at least 1 guest.")
+    # Included guests default to the room capacity (NULL sentinel); 0 also
+    # means "use capacity".
+    inc_val = None
+    if included_guests not in (None, ""):
+        try:
+            inc_val = int(included_guests)
+        except Exception:
+            raise ValueError("Included guests must be a number.")
+        if inc_val < 0:
+            raise ValueError("Included guests cannot be negative.")
+        if inc_val == 0:
+            inc_val = None
+    extra_val = 0.0
+    if extra_guest_price not in (None, ""):
+        try:
+            extra_val = float(extra_guest_price)
+        except Exception:
+            raise ValueError("Extra guest price must be a number.")
+        if extra_val < 0:
+            raise ValueError("Extra guest price cannot be negative.")
+        extra_val = round(extra_val, 2)
     # Entitlement check (additive; local mode allows)
     try:
         from app_core.entitlements import check_limit
@@ -9815,16 +10474,45 @@ def add_room(room_number, room_type, base_price, housekeeping_status="Clean"):
         pass
     try:
         with db.transaction() as conn:
-            try:
-                cur = conn.execute(
+            cur = None
+            attempts = (
+                (
+                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id, capacity_guests, included_guests, extra_guest_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (rn, rt, price, status, tenant_id, cap_val if cap_val is not None else 2, inc_val, extra_val),
+                ),
+                (
                     "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id) VALUES (?, ?, ?, ?, ?)",
                     (rn, rt, price, status, tenant_id),
-                )
-            except Exception:
-                cur = conn.execute(
+                ),
+                (
                     "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
                     (rn, rt, price, status),
-                )
+                ),
+            )
+            last_exc = None
+            for sql, params in attempts:
+                try:
+                    cur = conn.execute(sql, params)
+                    last_exc = None
+                    break
+                except sqlite3.IntegrityError:
+                    raise
+                except Exception as exc:  # older schema without the new columns
+                    last_exc = exc
+                    continue
+            if cur is None:
+                raise last_exc if last_exc is not None else ValueError("Could not add room.")
+            # Apply capacity/included/extra on the legacy-schema fallback path
+            # only when those columns exist (best effort, never fails creation
+            # after the row exists on a fully migrated schema).
+            if cap_val is not None or inc_val is not None or extra_val:
+                try:
+                    conn.execute(
+                        "UPDATE rooms SET capacity_guests=?, included_guests=?, extra_guest_price=? WHERE id=?",
+                        (cap_val if cap_val is not None else 2, inc_val, extra_val, cur.lastrowid),
+                    )
+                except Exception:
+                    pass
             rid = cur.lastrowid
     except sqlite3.IntegrityError:
         raise ValueError(f"Room number already exists: {rn}")

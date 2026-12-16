@@ -518,7 +518,7 @@ def test_seed_export_import_roundtrip_v2_fields(fresh_db):
     path = services.export_seed_config()
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     assert data.get("format") == services.SEED_CONFIG_FORMAT
-    assert data.get("version") == 2
+    assert data.get("version") == services.SEED_CONFIG_VERSION
     assert isinstance(data.get("activities"), list)
     inv_names = [i["item_name"] for i in data.get("inventory", [])]
     assert "SeededWater" in inv_names

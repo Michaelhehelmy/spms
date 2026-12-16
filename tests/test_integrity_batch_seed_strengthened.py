@@ -239,7 +239,7 @@ def test_fefo_void_stock_batch_consistency_edge_cases(temp_db):
 def test_seed_export_import_roundtrip_fields(temp_db):
     exported = services.export_seed_config()
     data = json.loads(Path(exported).read_text(encoding="utf-8"))
-    assert data.get("version") == 2
+    assert data.get("version") == services.SEED_CONFIG_VERSION
     assert {"rooms", "rate_plans", "inventory", "expense_categories", "meals", "activities"}.issubset(data.keys())
     if data["inventory"]:
         inv0 = data["inventory"][0]
