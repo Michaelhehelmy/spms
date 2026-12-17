@@ -10,6 +10,7 @@ Safety notes:
 - Runtime data (DB/exports/invoices under paths.DATA_DIR) is never deleted by this module.
 """
 
+import logging
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -17,10 +18,12 @@ from typing import Any
 
 from . import paths
 
+logger = logging.getLogger(__name__)
+
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 
 _conn: sqlite3.Connection | None = None
 _lock = threading.RLock()
@@ -2105,6 +2108,21 @@ def _migrate_to_31(conn):
                     pass
 
 
+def _migrate_to_32(conn):
+    """v32: unified products catalog (additive) + backfill from legacy tables."""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='products'"
+    ).fetchone():
+        return
+    try:
+        from app_core.services.products import apply_products_schema, sync_catalog_from_legacy
+
+        apply_products_schema(conn)
+        sync_catalog_from_legacy(conn)
+    except Exception:
+        logger.debug("products catalog migration failed", exc_info=True)
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -2139,6 +2157,7 @@ def migrate():
                     _migrate_to_29(conn)
                     _migrate_to_30(conn)
                     _migrate_to_31(conn)
+                    _migrate_to_32(conn)
                 except Exception:
                     pass
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
@@ -2149,6 +2168,16 @@ def migrate():
             return "created"
         if version < SCHEMA_VERSION:
             from_version = version
+            # Best-effort verified snapshot before upgrading (Phase 0.6):
+            # warn-only, never blocks startup on failure.
+            try:
+                from app_core import doctor as _doctor
+
+                _snap = _doctor.pre_migration_snapshot()
+                if not _snap.get("ok"):
+                    logger.warning("pre-migration snapshot skipped/failed: %s", _snap.get("error"))
+            except Exception:
+                logger.debug("pre-migration snapshot hook failed", exc_info=True)
             try:
                 conn.execute("BEGIN IMMEDIATE")
             except Exception:
@@ -2208,6 +2237,8 @@ def migrate():
                     _migrate_to_30(conn)
                 if version < 31:
                     _migrate_to_31(conn)
+                if version < 32:
+                    _migrate_to_32(conn)
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)

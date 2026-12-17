@@ -8,12 +8,12 @@ Safe to run as: `python -m app_core.doctor`
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -183,10 +183,171 @@ def _ensure_parent_dir(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _backup_sha256_path(backup_path: str | Path) -> Path:
+    return Path(str(backup_path) + ".sha256")
+
+
+def _backup_meta_path(backup_path: str | Path) -> Path:
+    return Path(str(backup_path) + ".meta.json")
+
+
+def _read_backup_meta(backup_path: str | Path) -> tuple[dict[str, Any] | None, str | None]:
+    meta_path = _backup_meta_path(backup_path)
+    if not meta_path.is_file():
+        return None, None
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        return None, paths.redact_sensitive(f"unreadable backup meta sidecar: {e}", 300)
+    if not isinstance(data, dict):
+        return None, "backup meta sidecar is not a JSON object"
+    return data, None
+
+
+def _expected_backup_sha256(backup_path: str | Path, meta: dict[str, Any] | None) -> tuple[str | None, bool]:
+    """Return (expected digest, sidecar_present) for a backup file."""
+    sha_path = _backup_sha256_path(backup_path)
+    if sha_path.is_file():
+        try:
+            tokens = sha_path.read_text(encoding="utf-8").strip().split()
+            if tokens:
+                return tokens[0].strip().lower(), True
+        except Exception:
+            return None, True
+        return None, True
+    if meta and meta.get("sha256"):
+        return str(meta["sha256"]).strip().lower(), True
+    return None, False
+
+
+def _apply_backup_sidecar_check(p: Path, out: dict[str, Any]) -> None:
+    try:
+        actual = _sha256_file(p)
+        out["sha256"] = actual
+    except Exception:
+        actual = None
+    meta, meta_error = _read_backup_meta(p)
+    if meta is not None:
+        out["meta"] = meta
+        schema_version = meta.get("schema_version")
+        if isinstance(schema_version, int) and not isinstance(schema_version, bool):
+            out["meta_schema_version"] = schema_version
+    if meta_error:
+        out["meta_error"] = meta_error
+    expected, sidecar_present = _expected_backup_sha256(p, meta)
+    if not sidecar_present:
+        out["sha256_match"] = None
+        return
+    if expected:
+        out["sidecar_sha256"] = expected
+    match = bool(actual and expected and actual.lower() == expected.lower())
+    out["sha256_match"] = match
+    if not match:
+        out["ok"] = False
+        out["sha256_mismatch"] = True
+        msg = "backup sha256 mismatch: sidecar digest does not match file content"
+        out["sha256_error"] = msg
+        out.setdefault("error", msg)
+
+
+def _read_user_version(path: Path) -> int | None:
+    for uri in (True, False):
+        conn: sqlite3.Connection | None = None
+        try:
+            if uri:
+                conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+            else:
+                conn = sqlite3.connect(str(path), timeout=5.0)
+            row = conn.execute("PRAGMA user_version").fetchone()
+            return int(row[0]) if row else None
+        except Exception:
+            continue
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return None
+
+
+def _write_backup_sidecars(dst: Path, src: Path) -> dict[str, Any]:
+    """Write <backup>.sha256 and <backup>.meta.json sidecars for a verified backup."""
+    digest = _sha256_file(dst)
+    schema_version = _read_user_version(src)
+    if schema_version is None:
+        schema_version = _read_user_version(dst)
+    meta: dict[str, Any] = {
+        "schema_version": schema_version,
+        "source_path": src.name,
+        "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "sha256": digest,
+        "size_bytes": dst.stat().st_size,
+        "app": "spms",
+    }
+    _backup_sha256_path(dst).write_text(f"{digest}  {dst.name}\n", encoding="utf-8")
+    _backup_meta_path(dst).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return meta
+
+
+def _backup_via_api(src: Path, dst: Path) -> None:
+    src_conn = sqlite3.connect(str(src), timeout=10.0)
+    try:
+        dst_conn = sqlite3.connect(str(dst), timeout=10.0)
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+    finally:
+        src_conn.close()
+
+
+def _vacuum_into_backup(src: Path, dst: Path) -> None:
+    """Fallback backup via VACUUM INTO a temp file, then atomically replace dst.
+
+    VACUUM INTO produces a compact single-file copy that includes committed
+    WAL content, unlike shutil.copy2 of the live .db which can silently drop
+    uncheckpointed WAL rows. Raises if the copy cannot be made.
+    """
+    tmp_dst = Path(str(dst) + ".tmp-vacuum")
+
+    def _cleanup_tmp() -> None:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            stale = Path(str(tmp_dst) + suffix)
+            try:
+                if stale.is_file():
+                    stale.unlink()
+            except Exception:
+                pass
+
+    _cleanup_tmp()
+    try:
+        conn = sqlite3.connect(str(src), timeout=10.0)
+        try:
+            conn.execute("VACUUM INTO ?", (str(tmp_dst),))
+        finally:
+            conn.close()
+        if not tmp_dst.is_file():
+            raise RuntimeError("VACUUM INTO did not create backup file")
+        tmp_dst.replace(dst)
+    except Exception:
+        _cleanup_tmp()
+        raise
+    _cleanup_tmp()
+
+
 def verify_backup_file(backup_path: str | Path) -> dict[str, Any]:
     """Read-only verification of a SQLite backup/candidate DB file."""
     p = Path(backup_path).expanduser()
-    out: dict[str, Any] = {"ok": False, "path": str(p), "exists": p.exists()}
+    out: dict[str, Any] = {"ok": False, "path": str(p), "exists": p.exists(), "sha256_match": None}
     if not p.exists() or not p.is_file():
         out["error"] = "backup file not found"
         return out
@@ -202,16 +363,17 @@ def verify_backup_file(backup_path: str | Path) -> dict[str, Any]:
         out["ok"] = bool(((out.get("integrity") or {}).get("sqlite") or {}).get("ok")) and bool(
             (((out.get("schema") or {}).get("tables") or {}).get("ok", True))
         )
-        return out
     except Exception as e:
         out["error"] = paths.redact_sensitive(e, 300)
-        return out
+        out["ok"] = False
     finally:
         try:
             if conn is not None:
                 conn.close()
         except Exception:
             pass
+    _apply_backup_sidecar_check(p, out)
+    return out
 
 
 def restore_precheck(backup_path: str | Path) -> dict[str, Any]:
@@ -228,11 +390,46 @@ def restore_precheck(backup_path: str | Path) -> dict[str, Any]:
     db_parent_writable = os.access(str(target_db.parent), os.W_OK) if target_db.parent.exists() else False
     target_writable = bool((perm.get("db_path") or {}).get("writable", db_parent_writable))
     guidance = _backup_restore_guidance()
-    ok = bool(verify.get("ok")) and (data_writable or db_parent_writable)
-    return {
+    meta, meta_error = _read_backup_meta(backup_path)
+    if meta is None and isinstance(verify, dict) and isinstance(verify.get("meta"), dict):
+        meta = verify["meta"]
+    meta_schema_version: int | None = None
+    if meta is not None:
+        raw_schema_version = meta.get("schema_version")
+        if isinstance(raw_schema_version, int) and not isinstance(raw_schema_version, bool):
+            meta_schema_version = raw_schema_version
+        elif isinstance(raw_schema_version, str) and raw_schema_version.strip().isdigit():
+            meta_schema_version = int(raw_schema_version.strip())
+    supported_schema_version = getattr(db, "SCHEMA_VERSION", None)
+    schema_rejected = (
+        meta_schema_version is not None
+        and isinstance(supported_schema_version, int)
+        and meta_schema_version > supported_schema_version
+    )
+    schema_error = None
+    if schema_rejected:
+        schema_error = (
+            f"backup schema_version {meta_schema_version} is newer than supported "
+            f"SCHEMA_VERSION {supported_schema_version}; refusing restore precheck "
+            "(backup was created by a newer app version)"
+        )
+    ok = bool(verify.get("ok")) and (data_writable or db_parent_writable) and not schema_rejected
+    notes = [
+        "Restore is manual/offline only; this check does not modify files.",
+        "Create a safety backup of current runtime data before replacing the DB.",
+        "Preserve exports/ and invoices/ alongside DB restore.",
+    ]
+    if schema_rejected:
+        notes.append(
+            "Backup meta sidecar reports a newer schema_version than this app supports; do not restore it here."
+        )
+    result: dict[str, Any] = {
         "ok": ok,
-        "safe_to_restore": bool(verify.get("ok")),
+        "safe_to_restore": bool(verify.get("ok")) and not schema_rejected,
         "backup": verify,
+        "backup_schema_version": meta_schema_version,
+        "supported_schema_version": supported_schema_version,
+        "schema_version_rejected": schema_rejected,
         "target": {
             "db_path": str(target_db),
             "db_exists": target_db.exists(),
@@ -242,13 +439,14 @@ def restore_precheck(backup_path: str | Path) -> dict[str, Any]:
             "stop_app_required": True,
         },
         "permissions": perm,
-        "notes": [
-            "Restore is manual/offline only; this check does not modify files.",
-            "Create a safety backup of current runtime data before replacing the DB.",
-            "Preserve exports/ and invoices/ alongside DB restore.",
-        ],
+        "notes": notes,
         "restore_steps": ((guidance.get("restore") or {}).get("steps") or []),
     }
+    if schema_error:
+        result["error"] = schema_error
+    if meta_error:
+        result["meta_error"] = meta_error
+    return result
 
 
 def create_backup(backup_to: str | Path | None = None) -> dict[str, Any]:
@@ -263,45 +461,93 @@ def create_backup(backup_to: str | Path | None = None) -> dict[str, Any]:
         dst = Path(paths.DATA_DIR) / f"property_manager.backup.{ts}.db"
     try:
         dst = dst if dst.is_absolute() else (Path.cwd() / dst)
-        _ensure_parent_dir(dst)
         if dst.exists() and dst.is_dir():
             return {"ok": False, "error": f"backup destination is a directory: {dst}", "source": str(src)}
-        # Prefer SQLite online backup API for consistency when possible.
-        src_conn = sqlite3.connect(str(src), timeout=10.0)
+        _ensure_parent_dir(dst)
+        # Prefer SQLite online backup API for consistency when possible. On
+        # failure, fall back to VACUUM INTO (a compact single-file copy that
+        # includes committed WAL content) -- never a raw copy of the live .db,
+        # which would silently drop uncheckpointed WAL rows.
+        fallback: str | None = None
+        primary_error: Exception | None = None
         try:
-            dst_conn = sqlite3.connect(str(dst), timeout=10.0)
-            try:
-                src_conn.backup(dst_conn)
-            finally:
-                dst_conn.close()
-        finally:
-            src_conn.close()
+            _backup_via_api(src, dst)
+        except Exception as e:
+            primary_error = e
+            _vacuum_into_backup(src, dst)
+            fallback = "vacuum_into"
         verify = verify_backup_file(dst)
-        return {
-            "ok": bool(verify.get("ok", False)),
+        sidecar_meta: dict[str, Any] | None = None
+        sidecar_error: str | None = None
+        if verify.get("ok"):
+            try:
+                sidecar_meta = _write_backup_sidecars(dst, src)
+                verify = verify_backup_file(dst)
+            except Exception as se:
+                sidecar_error = paths.redact_sensitive(se, 300)
+        result: dict[str, Any] = {
+            "ok": bool(verify.get("ok", False)) and sidecar_error is None,
             "source": str(src),
             "backup_path": str(dst),
             "verified": verify,
             "retention_guidance": "Retain multiple verified backups off-host and prune per policy (e.g. PM_BACKUP_RETENTION_DAYS).",
             "note": "Backup created without deleting runtime data. Keep exports/ and invoices/ alongside DB backups.",
         }
+        if sidecar_meta is not None:
+            result["sha256"] = sidecar_meta.get("sha256")
+            result["sha256_path"] = str(_backup_sha256_path(dst))
+            result["meta_path"] = str(_backup_meta_path(dst))
+            result["meta"] = sidecar_meta
+        if sidecar_error:
+            result["sidecar_error"] = sidecar_error
+            result["warning"] = paths.redact_sensitive(f"backup sidecar writing failed: {sidecar_error}", 300)
+        if fallback:
+            result["fallback"] = fallback
+            result["warning"] = paths.redact_sensitive(
+                f"sqlite backup API failed, used VACUUM INTO fallback: {primary_error}", 300
+            )
+        return result
     except Exception as e:
-        # Fallback to file copy
-        try:
-            _ensure_parent_dir(dst)
-            shutil.copy2(src, dst)
-            verify = verify_backup_file(dst)
-            return {
-                "ok": bool(verify.get("ok", False)),
-                "source": str(src),
-                "backup_path": str(dst),
-                "verified": verify,
-                "fallback": "file_copy",
-                "warning": paths.redact_sensitive(f"sqlite backup API failed, used file copy: {e}", 300),
-                "retention_guidance": "Retain multiple verified backups off-host and prune per policy (e.g. PM_BACKUP_RETENTION_DAYS).",
-            }
-        except Exception as e2:
-            return {"ok": False, "error": f"backup failed: {e2}", "source": str(src), "backup_path": str(dst)}
+        return {
+            "ok": False,
+            "error": f"backup failed: {paths.redact_sensitive(e, 300)}",
+            "source": str(src),
+            "backup_path": str(dst),
+        }
+
+
+def pre_migration_snapshot(dest_dir: str | Path | None = None) -> dict[str, Any]:
+    """Create a timestamped pre-migration backup snapshot. NEVER raises.
+
+    Intended for central wiring in db.migrate(): callers get
+    {"ok": bool, "path": ..., "error": ...} plus the full create_backup result
+    under "backup". Default destination is <data>/pre-migration/.
+    """
+    dst: Path | None = None
+    try:
+        base = Path(dest_dir).expanduser() if dest_dir else Path(paths.DATA_DIR) / "pre-migration"
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+        dst = base / f"property_manager.pre-migration.{ts}.db"
+        result = create_backup(dst)
+        if result.get("ok"):
+            return {"ok": True, "path": result.get("backup_path") or str(dst), "error": None, "backup": result}
+        error = result.get("error")
+        if not error and isinstance(result.get("verified"), dict):
+            error = result["verified"].get("error")
+        if not error:
+            error = "pre-migration backup verification failed"
+        return {
+            "ok": False,
+            "path": result.get("backup_path") or str(dst),
+            "error": str(error),
+            "backup": result,
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "path": str(dst) if dst is not None else None,
+            "error": paths.redact_sensitive(e, 300),
+        }
 
 
 def _detect_backup_files() -> dict[str, Any]:
@@ -866,6 +1112,10 @@ def main(argv: list[str] | None = None) -> int:
             sch = result.get("schema") or {}
             if sch:
                 print(f"  - user_version: {sch.get('user_version')}")
+            if "sha256_match" in result:
+                print(f"  - sha256_match: {result.get('sha256_match')}")
+            if result.get("sha256_mismatch"):
+                print("  - sha256 mismatch: backup file content does not match sidecar digest.")
         return 0 if result.get("ok") else 1
 
     if args.backup or args.backup_to:

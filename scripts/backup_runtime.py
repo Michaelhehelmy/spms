@@ -130,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
                 v = res.get("verified") or {}
                 if isinstance(v, dict) and v:
                     print(f"  - verified_ok: {v.get('ok')}")
+                    if "sha256_match" in v:
+                        print(f"  - sha256_match: {v.get('sha256_match')}")
                 _print_restore_guidance()
             elif args.restore_precheck_path:
                 print(f"Restore precheck: {'OK' if res.get('ok') else 'NOT READY'}")
@@ -144,6 +146,11 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 if res.get("error"):
                     print(f"  - error: {res.get('error')}")
+                if res.get("schema_version_rejected"):
+                    print(
+                        f"  - schema_version_rejected: backup schema_version={res.get('backup_schema_version')} "
+                        f"> supported SCHEMA_VERSION={res.get('supported_schema_version')}"
+                    )
                 _print_restore_guidance()
             elif verify_path:
                 print(f"Verify backup: {'OK' if res.get('ok') else 'ISSUES/ERROR'}")
@@ -158,6 +165,12 @@ def main(argv: list[str] | None = None) -> int:
                 sch = res.get("schema") or {}
                 if sch:
                     print(f"  - user_version: {sch.get('user_version')}")
+                if "sha256_match" in res:
+                    print(f"  - sha256_match: {res.get('sha256_match')}")
+                if res.get("sha256"):
+                    print(f"  - sha256: {res.get('sha256')}")
+                if res.get("sha256_mismatch"):
+                    print("  - sha256 mismatch: backup file content does not match sidecar digest.")
                 if res.get("ok"):
                     print("  - Backup appears readable/integrity-checked; safe to use for manual restore if needed.")
                 _print_restore_guidance()
