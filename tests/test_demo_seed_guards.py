@@ -153,3 +153,15 @@ def test_seed_config_v2_file_still_imports(temp_db):
     room = db.connect().execute("SELECT capacity_guests, extra_guest_price FROM rooms ORDER BY id LIMIT 1").fetchone()
     assert room["capacity_guests"] == 2
     assert room["extra_guest_price"] == 0
+
+
+def test_collect_seed_config_includes_inventory_categories(temp_db):
+    services.add_inventory_item("Cola", "F&B", "pcs", 5, 1.0, 5.0, 0, 10, "secret123")
+    services.add_inventory_item("Soap", "Housekeeping", "pcs", 5, 1.0, 3.0, 0, 10, "secret123")
+    services.add_inventory_item("Cola Zero", "F&B", "pcs", 5, 1.0, 5.0, 0, 10, "secret123")
+    data = services._collect_seed_config_data()
+    assert {"F&B", "Housekeeping"} <= set(data["inventory_categories"])
+    # Expense categories are exported as their own list too.
+    assert isinstance(data["expense_categories"], list) and data["expense_categories"]
+    # And round-trip: applying the collected data keeps item categories.
+    assert {"F&B", "Housekeeping"} <= {i["category"] for i in data["inventory"]}

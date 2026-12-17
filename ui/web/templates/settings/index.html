@@ -110,12 +110,27 @@
         <button type="submit">Export seed config JSON (download)</button>
       </form>
     </div>
-    <form method="post" action="/settings/seed/import" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-      <label>Seed file (.csv inventory or .json full config)<input type="file" name="seed_file" accept=".json,.csv,application/json,text/csv" required/></label>
-      <input name="confirm" placeholder="APPLY SEED CONFIG"/>
-      <input type="password" name="password" placeholder="Super password"/>
+    <form method="post" action="/settings/seed/import" enctype="multipart/form-data" id="seed-import-form"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <p class="muted" style="margin:4px 0">1) Choose file &nbsp; 2) Type <code>APPLY SEED CONFIG</code> &nbsp; 3) Super password &nbsp; 4) Upload &amp; apply. Nothing is uploaded until step 4.</p>
+      <label>Seed file (.csv inventory or .json full config)<input type="file" name="seed_file" id="seed-file-input" accept=".json,.csv,application/json,text/csv" required/></label>
+      <span class="muted" id="seed-file-name" role="status"></span>
+      <input name="confirm" id="seed-confirm" placeholder="APPLY SEED CONFIG" required/>
+      <input type="password" name="password" placeholder="Super password" required/>
       <button class="warn" type="submit">Upload &amp; apply seed (CSV/JSON)</button>
     </form>
+    <script>
+    (function(){
+      var inp = document.getElementById('seed-file-input');
+      var nameEl = document.getElementById('seed-file-name');
+      var confirmEl = document.getElementById('seed-confirm');
+      if(!inp) return;
+      inp.addEventListener('change', function(){
+        var f = inp.files && inp.files[0];
+        if(nameEl) nameEl.textContent = f ? ('Selected: ' + f.name + ' — now type APPLY SEED CONFIG + password and click Upload & apply.') : '';
+        if(f && confirmEl) confirmEl.focus();
+      });
+    })();
+    </script>
   </div>
   <div class="panel"><h3>Guarded demo data preset</h3>
     <p class="muted">Loads synthetic but realistic operational data to explore workflows/reports quickly. Refused when operational data already exists.</p>

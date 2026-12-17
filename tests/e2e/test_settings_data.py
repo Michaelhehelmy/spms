@@ -60,3 +60,17 @@ def test_settings_export_seed_config_json(e2e_server, page, setup_app, unlock):
     page.wait_for_load_state("networkidle", timeout=15000)
     redirects = [r for r in responses if r.status == 303]
     assert redirects and redirects[0].headers.get("location", "").startswith("/files/export/")
+
+
+def test_seed_import_file_choice_shows_name_and_focuses_confirm(e2e_server, page, setup_app, unlock, tmp_path):
+    base = e2e_server.base_url
+    setup_app("E2E Property")
+    unlock()
+    seed_file = tmp_path / "my-seed.json"
+    seed_file.write_text('{"format": "spms_seed_config", "version": 3}', encoding="utf-8")
+    page.goto(base + "/settings?tab=data")
+    page.locator("#seed-file-input").set_input_files(str(seed_file))
+    expect(page.locator("#seed-file-name")).to_contain_text("my-seed.json")
+    expect(page.locator("#seed-file-name")).to_contain_text("APPLY SEED CONFIG")
+    focused_id = page.evaluate("document.activeElement && document.activeElement.id")
+    assert focused_id == "seed-confirm", focused_id

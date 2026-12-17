@@ -9568,6 +9568,7 @@ def _collect_seed_config_data():
         "rate_plans": plans,
         "inventory": inv,
         "expense_categories": cats,
+        "inventory_categories": sorted({str(i.get("category") or "").strip() for i in inv if str(i.get("category") or "").strip()}),
         "meals": meals,
         "activities": activities,
         "rate_rules": rate_rules,
