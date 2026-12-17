@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app_core import barcodes, services
 from app_core.commands import read_service
 from app_core.db import connect
+from app_core.services.pos_enrich import batch_trace, enrich_pos_rows, expiry_warn_days
 from ui.web import deps
 from ui.web.form_utils import form_float, form_int, form_optional_int, form_optional_str, form_str
 from ui.web.rendering import render
@@ -18,46 +19,13 @@ router = APIRouter()
 
 
 def _warn_days() -> int:
-    try:
-        return int(read_service("get_setting", "expiry_warn_days", "7") or 7)
-    except Exception:
-        return 7
+    return expiry_warn_days()
 
 
-def _enrich_pos_rows(rows):
-    out = []
-    warn = _warn_days()
-    batch_ids = {r["batch_id"] for r in rows if r["batch_id"]}
-    batch_map = {}
-    if batch_ids:
-        ph = ",".join("?" * len(batch_ids))
-        b_rows = (
-            connect()
-            .execute(
-                f"SELECT id, lot_code, received_at, expiry_date, quantity_received, quantity_remaining, supplier FROM inventory_batches WHERE id IN ({ph})",
-                tuple(batch_ids),
-            )
-            .fetchall()
-        )
-        for b in b_rows:
-            bd = dict(b)
-            st, days = barcodes.expiry_status(bd.get("expiry_date"), warn)
-            bd["expiry_state"] = st
-            bd["days_to_expiry"] = days
-            batch_map[bd["id"]] = bd
-    for r in rows:
-        d = dict(r)
-        b = batch_map.get(d.get("batch_id"))
-        if b:
-            d.setdefault("lot_code", b.get("lot_code"))
-            d["batch_lot_code"] = b.get("lot_code")
-            d["batch_received_at"] = b.get("received_at")
-            d["batch_expiry_date"] = b.get("expiry_date")
-            d["batch_expiry_state"] = b.get("expiry_state")
-            d["batch_days_to_expiry"] = b.get("days_to_expiry")
-            d["batch_supplier"] = b.get("supplier")
-        out.append(d)
-    return out
+# Shared implementation lives in app_core.services.pos_enrich (#150 2.3);
+# aliases keep the route-local names/signatures existing callers use.
+_enrich_pos_rows = enrich_pos_rows
+_batch_trace = batch_trace
 
 
 def _get_cart(request: Request):

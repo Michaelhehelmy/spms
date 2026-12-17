@@ -34,45 +34,10 @@ def _form_float(form: Mapping[str, object], key: str, default: float = 0.0, *, r
 
 
 def _enrich_pos_rows(rows):
-    """Attach batch trace fields (received/expiry/state) to POS rows when missing."""
-    out = []
-    warn = 7
-    try:
-        warn = int(read_service("get_setting", "expiry_warn_days", "7") or 7)
-    except Exception:
-        logger.debug("web.reservations: failed to read expiry_warn_days, using default", exc_info=True)
-    batch_ids = {r["batch_id"] for r in rows if r["batch_id"]}
-    batch_map = {}
-    if batch_ids:
-        ph = ",".join("?" * len(batch_ids))
-        b_rows = (
-            connect()
-            .execute(
-                f"SELECT id, lot_code, received_at, expiry_date, quantity_received, quantity_remaining, supplier FROM inventory_batches WHERE id IN ({ph})",
-                tuple(batch_ids),
-            )
-            .fetchall()
-        )
-        for b in b_rows:
-            bd = dict(b)
-            st, days = barcodes.expiry_status(bd.get("expiry_date"), warn)
-            bd["expiry_state"] = st
-            bd["days_to_expiry"] = days
-            batch_map[bd["id"]] = bd
-    for r in rows:
-        d = dict(r)
-        b = batch_map.get(d.get("batch_id"))
-        if b:
-            d.setdefault("lot_code", b.get("lot_code"))
-            d["batch_lot_code"] = b.get("lot_code")
-            d["batch_received_at"] = b.get("received_at")
-            d["batch_expiry_date"] = b.get("expiry_date")
-            d["batch_expiry_state"] = b.get("expiry_state")
-            d["batch_days_to_expiry"] = b.get("days_to_expiry")
-            d["batch_supplier"] = b.get("supplier")
-        out.append(d)
-    return out
+    """Shared implementation (services.pos_enrich) — kept name for callers."""
+    from app_core.services.pos_enrich import enrich_pos_rows
 
+    return enrich_pos_rows(rows)
 
 def _rooms():
     from app_core.commands import read_service
