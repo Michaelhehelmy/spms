@@ -45,8 +45,19 @@ class StorageBackend(Protocol):
         """Return a local filesystem path for key (or a backend-specific path string)."""
         ...
 
-    def url(self, key: str) -> str:
-        """Return a URL/path reference for key."""
+    def url(self, key: str, expires_in: int = 3600) -> str:
+        """Return a URL/path reference for key.
+
+        expires_in (seconds) applies to presigned URLs where the backend
+        supports them; it is ignored by local backends.
+        """
+        ...
+
+    def presigned_url(self, key: str, expires_in: int = 3600) -> str:
+        """Return a time-limited presigned GET URL for key.
+
+        Local backends return their plain url() (expiry does not apply).
+        """
         ...
 
     def list(self, prefix: str = "") -> list[str]:
@@ -67,6 +78,16 @@ def _normalize_key(key: str) -> str:
             continue
         parts.append(part)
     return "/".join(parts)
+
+
+def _validate_expires_in(expires_in: int = 3600) -> int:
+    try:
+        value = int(expires_in)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"expires_in must be an integer number of seconds: {expires_in!r}") from e
+    if value < 1:
+        raise ValueError(f"expires_in must be >= 1 second: {expires_in!r}")
+    return value
 
 
 class LocalFSStorage:
@@ -122,9 +143,14 @@ class LocalFSStorage:
     def path(self, key: str) -> str:
         return str(self._resolve(key))
 
-    def url(self, key: str) -> str:
-        # Local default: URL is the local path.
+    def url(self, key: str, expires_in: int = 3600) -> str:
+        # Local default: URL is the local path (expires_in does not apply).
+        _validate_expires_in(expires_in)
         return self.path(key)
+
+    def presigned_url(self, key: str, expires_in: int = 3600) -> str:
+        """Local files need no signing: identical to url() (existing behavior)."""
+        return self.url(key, expires_in=expires_in)
 
     def list(self, prefix: str = "") -> list[str]:
         norm = _normalize_key(prefix)
@@ -270,9 +296,43 @@ class R2StorageBackend:
         k = self._key(key)
         return f"s3://{self.bucket}/{k}"
 
-    def url(self, key: str) -> str:
-        # Return an S3-style URI; callers needing presigned URLs should add a higher-level helper.
-        return self.path(key)
+    def url(self, key: str, expires_in: int = 3600) -> str:
+        """Return a presigned GET URL when a boto3 client is available.
+
+        Falls back to the raw s3:// URI only when boto3/the client is
+        unavailable, the client lacks generate_presigned_url, or signing
+        fails. The key is resolved through _key() (normalized; tenant
+        prefixes from storage_key_for_artifact are preserved verbatim).
+        """
+        return self.presigned_url(key, expires_in=expires_in)
+
+    def presigned_url(self, key: str, expires_in: int = 3600) -> str:
+        """Generate a presigned GET URL via boto3, else the raw s3:// URI.
+
+        boto3 is an optional dependency (not in base requirements); when it
+        cannot be imported or no client can be built, callers still get the
+        previous raw-URI behavior instead of an exception. expires_in is
+        validated first, so an invalid expiry raises ValueError even on the
+        fallback path.
+        """
+        k = self._key(key)
+        expiry = _validate_expires_in(expires_in)
+        try:
+            client = self._s3()
+        except Exception:
+            return self.path(k)
+        generate = getattr(client, "generate_presigned_url", None)
+        if not callable(generate):
+            return self.path(k)
+        try:
+            signed = generate(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": k},
+                ExpiresIn=expiry,
+            )
+        except Exception:
+            return self.path(k)
+        return str(signed) if signed else self.path(k)
 
     def list(self, prefix: str = "") -> list[str]:
         norm = _normalize_key(prefix)

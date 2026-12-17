@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, Protocol, runtime_checkable
 
 
@@ -79,6 +81,26 @@ def _json_loads(value: Any, default: Any) -> Any:
     return parsed
 
 
+def _iso_after(seconds: float) -> str:
+    """ISO timestamp ``seconds`` from now (same Z-format as _utc_now_iso)."""
+    future = datetime.now(timezone.utc) + timedelta(seconds=max(float(seconds or 0), 0.0))
+    return future.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _is_due(value: Any, now_iso: str) -> bool:
+    """True when an ISO Z timestamp is unset or <= now (lexicographic == chronological here)."""
+    if value in (None, ""):
+        return True
+    return str(value) <= now_iso
+
+
+def _is_expired(value: Any, now_iso: str) -> bool:
+    """True when a lease timestamp is set and <= now."""
+    if value in (None, ""):
+        return False
+    return str(value) <= now_iso
+
+
 @dataclass
 class Job:
     """Job envelope. Serializable and provider-neutral."""
@@ -97,6 +119,11 @@ class Job:
     result: dict[str, Any] = field(default_factory=dict)
     started_at: str | None = None
     finished_at: str | None = None
+    # Worker-runtime fields (Phase 3.4). Persisted by SQLiteJobQueue only when
+    # the saas_jobs table actually has these columns (current schema does not;
+    # see SQLiteJobQueue.claim_next). InMemoryJobQueue always honors them.
+    available_at: str | None = None
+    lease_expires_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -124,6 +151,10 @@ class Job:
             result=dict(result),
             started_at=(str(data["started_at"]) if data.get("started_at") not in (None, "") else None),
             finished_at=(str(data["finished_at"]) if data.get("finished_at") not in (None, "") else None),
+            available_at=(str(data["available_at"]) if data.get("available_at") not in (None, "") else None),
+            lease_expires_at=(
+                str(data["lease_expires_at"]) if data.get("lease_expires_at") not in (None, "") else None
+            ),
         )
 
 
@@ -146,9 +177,19 @@ class JobQueue(Protocol):
 
     def mark_done(self, job_id: str, result: dict[str, Any] | None = None) -> Job | None: ...
 
-    def mark_failed(self, job_id: str, error: str = "", *, retry: bool = True) -> Job | None: ...
+    def mark_failed(
+        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+    ) -> Job | None: ...
 
     def get_status(self, job_id: str) -> Job | None: ...
+
+    # Optional worker-runtime extension (not required by this protocol):
+    #   claim_next(*, tenant_id=None, lease_seconds=300) -> Job | None
+    # Leased claim: pending -> running with attempts increment, lease expiry,
+    # and reclaim of running jobs whose lease has expired. run_job_worker()
+    # uses claim_next when the queue provides it, else falls back to dequeue().
+    # Kept out of the protocol so minimal custom queues (dequeue-only) remain
+    # valid JobQueue implementations.
 
 
 class InMemoryJobQueue:
@@ -211,17 +252,51 @@ class InMemoryJobQueue:
     def dequeue(self, *, tenant_id: str | None = None) -> Job | None:
         with self._lock:
             tenant_filter = str(tenant_id) if tenant_id is not None else None
+            now = _utc_now_iso()
             for jid in self._order:
                 job = self._jobs.get(jid)
                 if job is None or job.status != JobStatus.PENDING:
                     continue
+                if not _is_due(job.available_at, now):
+                    continue  # delayed retry: not yet available
                 if tenant_filter is not None and job.tenant_id != tenant_filter:
                     continue
                 job.status = JobStatus.RUNNING
                 job.attempts = int(job.attempts) + 1
-                now = _utc_now_iso()
                 job.updated_at = now
                 job.started_at = now
+                return self._clone(job)
+            return None
+
+    def claim_next(
+        self, *, tenant_id: str | None = None, lease_seconds: float = 300
+    ) -> Job | None:
+        """Leased claim: pending (due) -> running, or reclaim an expired lease.
+
+        Sets attempts += 1, started_at, and lease_expires_at on the claimed job.
+        A running job whose lease has not expired (or was claimed via plain
+        dequeue() without a lease) is never stolen.
+        """
+        with self._lock:
+            tenant_filter = str(tenant_id) if tenant_id is not None else None
+            now = _utc_now_iso()
+            for jid in self._order:
+                job = self._jobs.get(jid)
+                if job is None:
+                    continue
+                if tenant_filter is not None and job.tenant_id != tenant_filter:
+                    continue
+                if job.status == JobStatus.PENDING and _is_due(job.available_at, now):
+                    pass  # eligible: fresh/due pending job
+                elif job.status == JobStatus.RUNNING and _is_expired(job.lease_expires_at, now):
+                    pass  # eligible: reclaim expired lease (new attempt)
+                else:
+                    continue
+                job.status = JobStatus.RUNNING
+                job.attempts = int(job.attempts) + 1
+                job.updated_at = now
+                job.started_at = now
+                job.lease_expires_at = _iso_after(lease_seconds)
                 return self._clone(job)
             return None
 
@@ -234,24 +309,32 @@ class InMemoryJobQueue:
             job.status = JobStatus.DONE
             job.result = dict(result or {})
             job.last_error = ""
+            job.available_at = None
+            job.lease_expires_at = None
             job.updated_at = now
             job.finished_at = now
             return self._clone(job)
 
-    def mark_failed(self, job_id: str, error: str = "", *, retry: bool = True) -> Job | None:
+    def mark_failed(
+        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+    ) -> Job | None:
         with self._lock:
             job = self._jobs.get(str(job_id))
             if job is None:
                 return None
             now = _utc_now_iso()
             job.last_error = str(error or "")
+            job.lease_expires_at = None
             job.updated_at = now
             can_retry = bool(retry) and int(job.attempts) < int(job.max_attempts)
             if can_retry:
                 job.status = JobStatus.PENDING  # requeue
                 job.finished_at = None
+                # Backoff: hide the job from dequeue/claim_next until due.
+                job.available_at = _iso_after(delay_seconds) if float(delay_seconds or 0) > 0 else None
             else:
                 job.status = JobStatus.DEAD
+                job.available_at = None
                 job.finished_at = now
             return self._clone(job)
 
@@ -325,7 +408,23 @@ class SQLiteJobQueue:
             result=result,
             started_at=(str(d["started_at"]) if d.get("started_at") not in (None, "") else None),
             finished_at=(str(d["finished_at"]) if d.get("finished_at") not in (None, "") else None),
+            available_at=(str(d["available_at"]) if d.get("available_at") not in (None, "") else None),
+            lease_expires_at=(
+                str(d["lease_expires_at"]) if d.get("lease_expires_at") not in (None, "") else None
+            ),
         )
+
+    def _cols(self, conn) -> set[str]:
+        """Column names of saas_jobs (empty set if the table/query is unavailable).
+
+        The current schema (db migration 28) has no available_at /
+        lease_expires_at columns. Lease and backoff-delay persistence is
+        therefore conditional: used only when a future schema adds them.
+        """
+        try:
+            return {str(r[1]) for r in conn.execute("PRAGMA table_info(saas_jobs)").fetchall()}
+        except Exception:
+            return set()
 
     def _get(self, conn, job_id: str) -> Job | None:
         row = conn.execute("SELECT * FROM saas_jobs WHERE id=?", (str(job_id),)).fetchone()
@@ -409,20 +508,28 @@ class SQLiteJobQueue:
         conn = self._connect()
         lock = self._lock()
         with lock:
+            cols = self._cols(conn)
+            now = _utc_now_iso()
+            # available_at only exists on newer schemas; without it retries are immediate.
+            due_sql = ""
+            due_params: tuple[Any, ...] = ()
+            if "available_at" in cols:
+                due_sql = " AND (available_at IS NULL OR available_at='' OR available_at<=?)"
+                due_params = (now,)
             if tenant_id is None:
                 row = conn.execute(
-                    "SELECT * FROM saas_jobs WHERE status=? ORDER BY created_at ASC, rowid ASC LIMIT 1",
-                    (JobStatus.PENDING,),
+                    f"SELECT * FROM saas_jobs WHERE status=?{due_sql} ORDER BY created_at ASC, rowid ASC LIMIT 1",
+                    (JobStatus.PENDING, *due_params),
                 ).fetchone()
             else:
                 row = conn.execute(
-                    "SELECT * FROM saas_jobs WHERE status=? AND tenant_id=? ORDER BY created_at ASC, rowid ASC LIMIT 1",
-                    (JobStatus.PENDING, str(tenant_id)),
+                    f"SELECT * FROM saas_jobs WHERE status=? AND tenant_id=?{due_sql}"
+                    " ORDER BY created_at ASC, rowid ASC LIMIT 1",
+                    (JobStatus.PENDING, str(tenant_id), *due_params),
                 ).fetchone()
             if not row:
                 return None
             job = self._row_to_job(row)
-            now = _utc_now_iso()
             attempts = int(job.attempts) + 1
             conn.execute(
                 "UPDATE saas_jobs SET status=?, attempts=?, started_at=?, updated_at=? WHERE id=? AND status=?",
@@ -433,6 +540,68 @@ class SQLiteJobQueue:
             updated = self._get(conn, job.id)
             return updated
 
+    def claim_next(
+        self, *, tenant_id: str | None = None, lease_seconds: float = 300
+    ) -> Job | None:
+        """Leased claim over saas_jobs: pending (due) -> running, attempts += 1.
+
+        Lease expiry (stored in lease_expires_at when that column exists) also
+        makes a stuck running job reclaimable. SCHEMA CONSTRAINT: the current
+        saas_jobs schema (db.py migration 28) has neither lease_expires_at nor
+        available_at, so on current DBs this degrades to dequeue() semantics:
+        status/attempts/started_at are updated, leases are not persisted, and
+        a job abandoned mid-run stays 'running' until manually reconciled.
+        No schema change is made here.
+        """
+        conn = self._connect()
+        lock = self._lock()
+        with lock:
+            cols = self._cols(conn)
+            now = _utc_now_iso()
+            conditions: list[str] = []
+            params: list[Any] = []
+            pending_sql = "status=?"
+            pending_params: list[Any] = [JobStatus.PENDING]
+            if "available_at" in cols:
+                pending_sql += " AND (available_at IS NULL OR available_at='' OR available_at<=?)"
+                pending_params.append(now)
+            conditions.append(pending_sql)
+            params.extend(pending_params)
+            if "lease_expires_at" in cols:
+                conditions.append("(status=? AND lease_expires_at IS NOT NULL AND lease_expires_at<>'' AND lease_expires_at<=?)")
+                params.extend([JobStatus.RUNNING, now])
+            where_sql = "(" + ") OR (".join(conditions) + ")"
+            tenant_sql = ""
+            tenant_params: tuple[Any, ...] = ()
+            if tenant_id is not None:
+                tenant_sql = " AND tenant_id=?"
+                tenant_params = (str(tenant_id),)
+            row = conn.execute(
+                f"SELECT * FROM saas_jobs WHERE {where_sql}{tenant_sql} ORDER BY created_at ASC, rowid ASC LIMIT 1",
+                (*params, *tenant_params),
+            ).fetchone()
+            if not row:
+                return None
+            job = self._row_to_job(row)
+            attempts = int(job.attempts) + 1
+            set_sql = "status=?, attempts=?, started_at=?, updated_at=?"
+            set_params: list[Any] = [JobStatus.RUNNING, attempts, now, now]
+            if "lease_expires_at" in cols:
+                set_sql += ", lease_expires_at=?"
+                set_params.append(_iso_after(lease_seconds))
+            conn.execute(
+                f"UPDATE saas_jobs SET {set_sql} WHERE id=? AND status=?",
+                (*set_params, job.id, job.status),
+            )
+            if not getattr(conn, "in_transaction", False):
+                conn.commit()
+            updated = self._get(conn, job.id)
+            # Guard-respecting check: if the guarded UPDATE did not claim it
+            # (status changed under us), do not hand out a stale running job.
+            if updated is None or updated.status != JobStatus.RUNNING or int(updated.attempts) != attempts:
+                return None
+            return updated
+
     def mark_done(self, job_id: str, result: dict[str, Any] | None = None) -> Job | None:
         conn = self._connect()
         lock = self._lock()
@@ -441,15 +610,18 @@ class SQLiteJobQueue:
             if job is None:
                 return None
             now = _utc_now_iso()
+            clear_sql = ", lease_expires_at=NULL" if "lease_expires_at" in self._cols(conn) else ""
             conn.execute(
-                "UPDATE saas_jobs SET status=?, result_json=?, last_error='', updated_at=?, finished_at=? WHERE id=?",
+                f"UPDATE saas_jobs SET status=?, result_json=?, last_error='', updated_at=?, finished_at=?{clear_sql} WHERE id=?",
                 (JobStatus.DONE, _json_dumps(dict(result or {})), now, now, job.id),
             )
             if not getattr(conn, "in_transaction", False):
                 conn.commit()
             return self._get(conn, job.id)
 
-    def mark_failed(self, job_id: str, error: str = "", *, retry: bool = True) -> Job | None:
+    def mark_failed(
+        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+    ) -> Job | None:
         conn = self._connect()
         lock = self._lock()
         with lock:
@@ -457,15 +629,24 @@ class SQLiteJobQueue:
             if job is None:
                 return None
             now = _utc_now_iso()
+            cols = self._cols(conn)
+            clear_sql = ", lease_expires_at=NULL" if "lease_expires_at" in cols else ""
             can_retry = bool(retry) and int(job.attempts) < int(job.max_attempts)
             if can_retry:
+                # Backoff delay persists only if available_at column exists;
+                # on the current schema retries are immediately claimable.
+                delay_sql = ""
+                delay_params: tuple[Any, ...] = ()
+                if float(delay_seconds or 0) > 0 and "available_at" in cols:
+                    delay_sql = ", available_at=?"
+                    delay_params = (_iso_after(delay_seconds),)
                 conn.execute(
-                    "UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, finished_at=NULL WHERE id=?",
-                    (JobStatus.PENDING, str(error or ""), now, job.id),
+                    f"UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, finished_at=NULL{clear_sql}{delay_sql} WHERE id=?",
+                    (JobStatus.PENDING, str(error or ""), now, *delay_params, job.id),
                 )
             else:
                 conn.execute(
-                    "UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, finished_at=? WHERE id=?",
+                    f"UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, finished_at=?{clear_sql} WHERE id=?",
                     (JobStatus.DEAD, str(error or ""), now, now, job.id),
                 )
             if not getattr(conn, "in_transaction", False):
@@ -575,6 +756,327 @@ def reset_default_job_queue_for_tests() -> None:
     set_default_job_queue(None)
 
 
+# ── Worker runtime (Phase 3.4) ────────────────────────────────────────────
+# app_core.jobs queues only. This is deliberately separate from assistant
+# model_ops jobs (model_jobs), which have their own execution path.
+
+
+def _normalize_result(result: Any) -> dict[str, Any]:
+    if result is None:
+        return {}
+    if isinstance(result, dict):
+        return dict(result)
+    return {"value": result}
+
+
+def _claim_next(queue: Any, *, tenant_id: str | None, lease_seconds: float) -> Job | None:
+    """Claim via queue.claim_next when available, else plain dequeue()."""
+    claim = getattr(queue, "claim_next", None)
+    if callable(claim):
+        try:
+            return claim(tenant_id=tenant_id, lease_seconds=lease_seconds)
+        except TypeError:
+            pass  # minimal custom claim_next signatures: retry with fewer args
+        try:
+            return claim(tenant_id=tenant_id)
+        except TypeError:
+            return claim()
+    return queue.dequeue(tenant_id=tenant_id)
+
+
+def _queue_mark_failed(
+    queue: Any, job_id: str, error: str, *, retry: bool, delay_seconds: float = 0.0
+) -> Job | None:
+    try:
+        return queue.mark_failed(job_id, error, retry=retry, delay_seconds=delay_seconds)
+    except TypeError:
+        # Queue predates the delay_seconds kwarg: retry immediately.
+        return queue.mark_failed(job_id, error, retry=retry)
+
+
+def run_job_worker(
+    queue: Any,
+    handlers: dict[str, Callable[[Job], Any]],
+    *,
+    once: bool = False,
+    poll_interval: float = 0.2,
+    max_attempts: int | None = 3,
+    backoff_base: float = 1.0,
+    lease_seconds: float = 300,
+    tenant_id: str | None = None,
+    stop_event: threading.Event | None = None,
+) -> dict[str, int]:
+    """Process jobs from ``queue`` by dispatching to ``handlers`` by job type.
+
+    Handler contract: ``handler(job) -> dict | Any | None``. The return value
+    is persisted as the job result (dicts as-is, None as {}, anything else as
+    ``{"value": ...}``) and the job is marked done. Handlers run under the
+    job's tenant context (see job_tenant_context).
+
+    Failure handling:
+    - Handler exception: job is requeued with exponential backoff
+      (``available_at = now + backoff_base * 2 ** (attempts - 1)``; honored by
+      InMemoryJobQueue and by SQLiteJobQueue when its schema has the column,
+      immediate otherwise) while ``attempts < effective_max_attempts``, else
+      the job is terminally ``dead`` with ``last_error`` recorded.
+    - Unknown job type: terminally ``dead`` (no retry), ``last_error`` set.
+    - ``max_attempts`` is a worker-level cap: the effective limit is
+      ``min(job.max_attempts, max_attempts)`` (pass None to use each job's own
+      limit only).
+
+    ``once=True`` claims and processes at most one job, then returns (for
+    tests/cron). Otherwise loops until ``stop_event`` is set; if no event is
+    given it loops forever, sleeping ``poll_interval`` when the queue is empty.
+
+    Returns stats: {"processed", "succeeded", "failed", "retried"} where
+    failed counts terminal (dead) jobs and retried counts requeued failures.
+    """
+    stats: dict[str, int] = {"processed": 0, "succeeded": 0, "failed": 0, "retried": 0}
+    handler_map = dict(handlers or {})
+    while True:
+        if stop_event is not None and stop_event.is_set():
+            break
+        job = _claim_next(queue, tenant_id=tenant_id, lease_seconds=lease_seconds)
+        if job is None:
+            if once:
+                break
+            wait = max(float(poll_interval or 0), 0.0)
+            if stop_event is not None:
+                stop_event.wait(wait)
+            elif wait > 0:
+                time.sleep(wait)
+            continue
+
+        stats["processed"] += 1
+        handler = handler_map.get(job.type)
+        with job_tenant_context(job):
+            if handler is None:
+                _queue_mark_failed(queue, job.id, f"unknown job type: {job.type!r}", retry=False)
+                stats["failed"] += 1
+            else:
+                try:
+                    result = handler(job)
+                except Exception as exc:
+                    error = f"{type(exc).__name__}: {exc}"
+                    try:
+                        job_max = int(job.max_attempts)
+                    except Exception:
+                        job_max = 3
+                    effective_max = job_max if max_attempts is None else min(job_max, int(max_attempts))
+                    retry = int(job.attempts) < effective_max
+                    delay = float(backoff_base or 0) * (2 ** max(int(job.attempts) - 1, 0)) if retry else 0.0
+                    updated = _queue_mark_failed(queue, job.id, error, retry=retry, delay_seconds=delay)
+                    if updated is not None:
+                        if updated.status == JobStatus.PENDING:
+                            stats["retried"] += 1
+                        else:
+                            stats["failed"] += 1
+                    elif retry:
+                        stats["retried"] += 1
+                    else:
+                        stats["failed"] += 1
+                else:
+                    queue.mark_done(job.id, _normalize_result(result))
+                    stats["succeeded"] += 1
+        if once:
+            break
+    return stats
+
+
+class _JobWorkerThread(threading.Thread):
+    """Daemon worker thread with an exposed stop event and last-run stats."""
+
+    def __init__(self, queue: Any, handlers: dict[str, Callable[[Job], Any]], **kwargs: Any):
+        super().__init__(daemon=True, name="spms-job-worker")
+        external_stop = kwargs.pop("stop_event", None)
+        self._queue = queue
+        self._handlers = handlers
+        self._kwargs = kwargs
+        self.stop_event = external_stop if external_stop is not None else threading.Event()
+        self.stats: dict[str, int] | None = None
+        self.error: BaseException | None = None
+
+    def run(self) -> None:  # noqa: D102 - threading entry point
+        try:
+            self.stats = run_job_worker(
+                self._queue, self._handlers, stop_event=self.stop_event, **self._kwargs
+            )
+        except BaseException as exc:  # surfaced via .error for callers/tests
+            self.error = exc
+
+    def stop(self) -> None:
+        self.stop_event.set()
+
+
+def start_job_worker_thread(
+    queue: Any, handlers: dict[str, Callable[[Job], Any]], **kwargs: Any
+) -> threading.Thread:
+    """Start run_job_worker() on a daemon thread and return the thread.
+
+    Extra kwargs are forwarded to run_job_worker (once is not meaningful here
+    and is ignored by the loop semantics if passed). Stop the worker via
+    ``thread.stop()`` or by setting ``thread.stop_event``. This only creates
+    the thread; it is NOT wired into server/app startup.
+    """
+    thread = _JobWorkerThread(queue, handlers, **kwargs)
+    thread.start()
+    return thread
+
+
+# ── Usage-counter reconciliation (Phase 3.6) ──────────────────────────────
+# Row-count resources below are exactly the ones entitlements.check_limit()
+# resolves via entitlements.usage_snapshot() live COUNTs. Reconciliation
+# materializes those true counts into saas_usage_counters (period_key='')
+# grouped by tenant, repairing counters that drifted/corrupted.
+#
+# NOT recomputed (authoritative/event-sourced, left untouched):
+# - assistant_requests: incremented event-by-event in
+#   assistant/runtime.py; the counter itself is the record (no per-request
+#   source table to recount from). usage_snapshot() SUMs it.
+# - storage_mb / uploads: plan limits with no countable source table here.
+# - payments: no corresponding plan-limit resource in entitlements.
+
+_ROW_COUNT_RESOURCES: tuple[tuple[str, str, str], ...] = (
+    # (resource, source table, extra WHERE clause or "")
+    ("rooms", "rooms", ""),
+    ("users", "users", ""),
+    ("guests", "guests", ""),
+    ("reservations", "reservations", ""),
+    ("inventory_items", "inventory", ""),
+    ("pos_items", "inventory", "active = 1"),  # mirrors usage_snapshot()
+)
+
+_EVENT_SOURCED_RESOURCES: tuple[str, ...] = ("assistant_requests", "storage_mb", "uploads", "payments")
+
+
+def reconcile_usage_counters(
+    conn_provider: Callable[[], Any] | None = None, *, tenant_key: str | None = None
+) -> dict[str, Any]:
+    """Recompute row-count usage counters in saas_usage_counters from source tables.
+
+    For each row-count resource (see _ROW_COUNT_RESOURCES), counts source rows
+    per tenant (source ``tenant_id`` column when present, else the literal
+    'local-default'; note counters written by the assistant runtime use
+    tenant_key 'local' for the event-sourced assistant_requests resource,
+    which is never touched here). Tenants present only in existing counters
+    are reconciled to 0 when their source count is 0. Rows are upserted at
+    period_key='' (the period the assistant counter writer uses).
+
+    ``tenant_key`` optionally restricts reconciliation to a single tenant.
+
+    Returns a summary dict: {"resources": {resource: {"source_table": ...,
+    "tenants": {tenant_key: {"previous": int|None, "current": int}}}},
+    "recomputed": [...], "authoritative_event": [...], "skipped": {resource:
+    reason}, "tenant_key": ..., "updated_rows": int, "corrected_rows": int}.
+    Resources whose source table is missing are skipped (counters preserved),
+    never zeroed.
+    """
+    if conn_provider is not None:
+        conn = conn_provider()
+    else:
+        from . import db as _db  # lazy, mirrors SQLiteJobQueue
+
+        conn = _db.connect()
+    try:
+        from . import db as _db
+
+        lock = _db._lock
+    except Exception:
+        lock = threading.RLock()
+
+    summary: dict[str, Any] = {
+        "resources": {},
+        "recomputed": [],
+        "authoritative_event": list(_EVENT_SOURCED_RESOURCES),
+        "skipped": {},
+        "tenant_key": tenant_key,
+        "updated_rows": 0,
+        "corrected_rows": 0,
+    }
+
+    def _table_exists(name: str) -> bool:
+        try:
+            return bool(
+                conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+                ).fetchone()
+            )
+        except Exception:
+            return False
+
+    def _columns(name: str) -> set[str]:
+        try:
+            return {str(r[1]) for r in conn.execute(f"PRAGMA table_info({name})").fetchall()}
+        except Exception:
+            return set()
+
+    with lock:
+        if not _table_exists("saas_usage_counters"):
+            summary["skipped"]["saas_usage_counters"] = "table missing"
+            return summary
+        for resource, table, extra_where in _ROW_COUNT_RESOURCES:
+            try:
+                if not _table_exists(table):
+                    summary["skipped"][resource] = f"source table missing: {table}"
+                    continue
+                has_tenant = "tenant_id" in _columns(table)
+                tenant_expr = "COALESCE(tenant_id, 'local-default')" if has_tenant else "'local-default'"
+                conds: list[str] = []
+                params: list[Any] = []
+                if extra_where:
+                    conds.append(f"({extra_where})")  # internal constant, never user input
+                if tenant_key is not None:
+                    if has_tenant:
+                        conds.append("COALESCE(tenant_id, 'local-default')=?")
+                    else:
+                        conds.append("'local-default'=?")
+                    params.append(str(tenant_key))
+                where_sql = (" WHERE " + " AND ".join(conds)) if conds else ""
+                # table name is an internal constant from _ROW_COUNT_RESOURCES.
+                count_sql = f'SELECT {tenant_expr} AS tk, COUNT(*) FROM "{table}"{where_sql} GROUP BY tk'
+                true_counts = {str(row[0]): int(row[1]) for row in conn.execute(count_sql, params).fetchall()}
+
+                if tenant_key is not None:
+                    counter_tenants = [str(tenant_key)]
+                else:
+                    counter_tenants = [
+                        str(row[0])
+                        for row in conn.execute(
+                            "SELECT DISTINCT tenant_key FROM saas_usage_counters WHERE resource=?",
+                            (resource,),
+                        ).fetchall()
+                    ]
+                tenant_results: dict[str, dict[str, Any]] = {}
+                for tk in sorted(set(true_counts) | set(counter_tenants)):
+                    current = int(true_counts.get(tk, 0))
+                    prev_row = conn.execute(
+                        "SELECT count_value FROM saas_usage_counters"
+                        " WHERE tenant_key=? AND resource=? AND period_key=''",
+                        (tk, resource),
+                    ).fetchone()
+                    previous = int(prev_row[0]) if prev_row is not None else None
+                    conn.execute(
+                        """INSERT INTO saas_usage_counters
+                           (tenant_key, resource, count_value, period_key, updated_at)
+                           VALUES (?, ?, ?, '', datetime('now','localtime'))
+                           ON CONFLICT(tenant_key, resource, period_key) DO UPDATE SET
+                             count_value=excluded.count_value,
+                             updated_at=datetime('now','localtime')""",
+                        (tk, resource, current),
+                    )
+                    tenant_results[tk] = {"previous": previous, "current": current}
+                    summary["updated_rows"] += 1
+                    if previous != current:
+                        summary["corrected_rows"] += 1
+                summary["resources"][resource] = {"source_table": table, "tenants": tenant_results}
+                summary["recomputed"].append(resource)
+            except Exception as exc:
+                summary["skipped"][resource] = f"{type(exc).__name__}: {exc}"
+        if not getattr(conn, "in_transaction", False):
+            conn.commit()
+    return summary
+
+
 __all__ = [
     "Job",
     "JobStatus",
@@ -586,4 +1088,7 @@ __all__ = [
     "get_default_job_queue",
     "set_default_job_queue",
     "reset_default_job_queue_for_tests",
+    "run_job_worker",
+    "start_job_worker_thread",
+    "reconcile_usage_counters",
 ]
