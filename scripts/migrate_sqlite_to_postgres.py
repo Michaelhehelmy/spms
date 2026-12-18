@@ -519,15 +519,20 @@ def _execute_postgres(
                             create_seq_sql = f"CREATE SEQUENCE {_quote_pg(schema)}.{_quote_pg(seq)}"
                             cur.execute(create_seq_sql)
                             setval_sql = (
-                                f"SELECT setval(%s, COALESCE((SELECT MAX({_quote_pg(pk)}) "
+                                f"SELECT setval(%s::regclass, COALESCE((SELECT MAX({_quote_pg(pk)}) "
                                 f"FROM {_quote_pg(schema)}.{_quote_pg(name)}), 0) + 1, false)"
                             )
                             cur.execute(setval_sql, (f"{schema}.{seq}",))
-                            cur.execute(
+                            # DDL default expressions cannot take bind parameters;
+                            # the sequence name is generated from validated/quoted
+                            # identifiers, so inline its regclass literal.
+                            seq_literal = f"{schema}.{seq}".replace("'", "''")
+                            alter_sql = (
                                 f"ALTER TABLE {_quote_pg(schema)}.{_quote_pg(name)} "
-                                f"ALTER COLUMN {_quote_pg(pk)} SET DEFAULT nextval(%s)",
-                                (f"{schema}.{seq}",),
+                                f"ALTER COLUMN {_quote_pg(pk)} "
+                                f"SET DEFAULT nextval('{seq_literal}'::regclass)"
                             )
+                            cur.execute(alter_sql)
         return {
             "ok": True,
             "mode": "execute",
