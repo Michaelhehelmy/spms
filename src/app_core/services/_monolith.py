@@ -265,6 +265,16 @@ def init_db():
         _seed_defaults()
     _ensure_metadata()
     migrate_branding_if_needed()
+    # Keep the unified products projection in step with the legacy catalog
+    # (fresh installs seed AFTER the v32 migration ran, so without this the
+    # storefront/product catalog would stay empty forever).
+    try:
+        from app_core.services.products import sync_catalog_from_legacy
+
+        with db.transaction() as conn:
+            sync_catalog_from_legacy(conn)
+    except Exception:
+        pass  # best-effort projection; legacy tables stay authoritative
 
 
 def migrate_branding_if_needed():
@@ -9144,10 +9154,18 @@ def has_operational_data():
         ("payments", "SELECT 1 FROM payments LIMIT 1"),
         ("pos_tabs", "SELECT 1 FROM pos_tabs LIMIT 1"),
         ("operational_expenses", "SELECT 1 FROM operational_expenses LIMIT 1"),
+        # v33 web storefront orders and public booking requests are operational
+        # too: replacing master data under them would break references.
+        ("orders", "SELECT 1 FROM orders LIMIT 1"),
+        ("order_items", "SELECT 1 FROM order_items LIMIT 1"),
+        ("booking_requests", "SELECT 1 FROM booking_requests LIMIT 1"),
     ]
     for _name, q in checks:
-        if c.execute(q).fetchone():
-            return True
+        try:
+            if c.execute(q).fetchone():
+                return True
+        except Exception:
+            continue
     return False
 
 
@@ -9407,8 +9425,16 @@ def apply_demo_data_preset(name, password, confirm_text, allow_existing=False):
         pass
 
     _audit("demo_preset_apply", "db", "", f"{name} {json.dumps(created, ensure_ascii=False)}")
-    return {"preset": name, "label": preset.get("label", name), "created": created}
+    # Demo presets create POS/payment activity against legacy rows; refresh
+    # the catalog projection so prices/stock stay in step.
+    try:
+        from app_core.services.products import sync_catalog_from_legacy
 
+        with db.transaction() as sync_conn:
+            sync_catalog_from_legacy(sync_conn)
+    except Exception:
+        pass  # best-effort projection; legacy tables stay authoritative
+    return {"preset": name, "label": preset.get("label", name), "created": created}
 
 # ═══════════════════════════════════════════════════════════════════════════
 # SEED / MASTER DATA CONFIG (export-edit-upload for first-time setup)
@@ -9863,6 +9889,29 @@ def import_seed_config(filepath, password, confirm_text):
             raise ValueError(f"Invalid JSON: {e}")
     if not isinstance(data, dict):
         raise ValueError("Seed config must be a JSON object.")
+    declared_format = str(data.get("format") or "").strip()
+    if declared_format and declared_format != SEED_CONFIG_FORMAT:
+        raise ValueError(
+            f"Unsupported seed config format: {declared_format!r} (expected {SEED_CONFIG_FORMAT!r})."
+        )
+    if data.get("version") not in (None, ""):
+        try:
+            declared_version = int(str(data.get("version")))
+        except Exception:
+            raise ValueError("Seed config version must be an integer.")
+        if declared_version < 1:
+            raise ValueError("Seed config version must be >= 1.")
+        if declared_version > SEED_CONFIG_VERSION:
+            raise ValueError(
+                f"Seed config version {declared_version} is newer than this app supports "
+                f"({SEED_CONFIG_VERSION}). Update the app before importing."
+            )
+    _known_sections = {
+        "rooms", "rate_plans", "inventory", "expense_categories", "meals", "activities",
+        "rate_rules", "service_catalog", "packages", "settings", "inventory_categories",
+    }
+    if not (set(data) & _known_sections):
+        raise ValueError("Seed config contains no recognized sections; refusing to import.")
     rooms = data.get("rooms") or []
     plans = data.get("rate_plans") or []
     inv = data.get("inventory") or []
@@ -9888,6 +9937,22 @@ def import_seed_config(filepath, password, confirm_text):
         raise ValueError(
             "rooms/rate_plans/inventory/expense_categories/meals/activities/rate_rules/service_catalog/packages must be lists; settings must be an object."
         )
+    for _section, _rows, _types, _expected in (
+        ("rooms", rooms, (dict,), "an object"),
+        ("rate_plans", plans, (dict,), "an object"),
+        ("inventory", inv, (dict,), "an object"),
+        ("expense_categories", cats, (dict, str), "an object or string"),
+        ("meals", meals, (dict,), "an object"),
+        ("activities", activities, (dict,), "an object"),
+        ("rate_rules", rate_rules, (dict,), "an object"),
+        ("service_catalog", service_catalog, (dict,), "an object"),
+        ("packages", packages, (dict,), "an object"),
+    ):
+        for _idx, _row in enumerate(_rows):
+            if not isinstance(_row, _types):
+                raise ValueError(
+                    f"{_section}[{_idx}] must be {_expected}, got {type(_row).__name__}."
+                )
 
     def _seed_float(value, field):
         try:
@@ -10163,15 +10228,21 @@ def import_seed_config(filepath, password, confirm_text):
 
     _allow_settings = _seed_settings_allowlist()
     norm_settings = {}
+    rejected_settings = []
     for _k, _v in (seed_settings or {}).items():
         if _k not in _allow_settings:
             continue
         if isinstance(_v, bool):
-            norm_settings[str(_k)] = "true" if _v else "false"
+            _raw = "true" if _v else "false"
         elif _v is None:
-            norm_settings[str(_k)] = ""
+            _raw = ""
         else:
-            norm_settings[str(_k)] = str(_v)[:4000]
+            _raw = str(_v)[:4000]
+        _val, _err = _validate_setting(str(_k), _raw)
+        if _err:
+            rejected_settings.append({"key": str(_k), "error": _err})
+            continue
+        norm_settings[str(_k)] = _val
 
     try:
         with db.transaction() as conn:
@@ -10470,6 +10541,16 @@ def import_seed_config(filepath, password, confirm_text):
     except Exception:
         pass
 
+    # Re-project the replaced legacy master data into the unified catalog
+    # (seed import deletes/reinserts legacy rows with new ids).
+    try:
+        from app_core.services.products import sync_catalog_from_legacy
+
+        with db.transaction() as conn:
+            sync_catalog_from_legacy(conn)
+    except Exception:
+        pass  # best-effort projection; legacy tables stay authoritative
+
     summary = {
         "rooms": len(norm_rooms),
         "rate_plans": len(norm_plans),
@@ -10481,9 +10562,13 @@ def import_seed_config(filepath, password, confirm_text):
         "service_catalog": len(norm_services),
         "packages": len(norm_packages),
         "settings": len(norm_settings),
+        "settings_rejected": len(rejected_settings),
     }
     _audit("seed_config_import", "db", "", json.dumps(summary, ensure_ascii=False))
-    return {"ok": True, "summary": summary}
+    result = {"ok": True, "summary": summary}
+    if rejected_settings:
+        result["settings_rejected"] = rejected_settings
+    return result
 
 
 # ═══════════════════════════════════════════════════════════════════════════

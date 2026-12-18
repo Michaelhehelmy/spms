@@ -28,7 +28,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "spms" {
   account_id = var.cloudflare_account_id
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.spms.id
 
-  config {
+  config = {
     ingress = [
       {
         hostname = var.domain
@@ -58,21 +58,16 @@ resource "cloudflare_zero_trust_access_application" "spms" {
   domain           = var.domain
   type             = "self_hosted"
   session_duration = "24h"
-}
 
-resource "cloudflare_zero_trust_access_policy" "spms_allow" {
-  count          = local.has_access ? 1 : 0
-  account_id     = var.cloudflare_account_id
-  application_id = cloudflare_zero_trust_access_application.spms[0].id
-  name           = "allow-operators"
-  precedence     = 1
-  decision       = "allow"
-
-  include = [
-    for email in var.access_allowed_emails : {
-      email = {
-        email = email
-      }
+  policies = [
+    {
+      name     = "allow-operators"
+      decision = "allow"
+      include = [
+        for email in var.access_allowed_emails : {
+          email = { email = email }
+        }
+      ]
     }
   ]
 }

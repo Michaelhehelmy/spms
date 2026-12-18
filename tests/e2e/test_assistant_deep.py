@@ -354,7 +354,7 @@ def test_models_catalog_settings_and_json(e2e_server, page, setup_app, unlock):
     body = result["json"]
     assert body["ok"] is True
     ids = {m["id"] for m in body["catalog"]}
-    assert ids == {"deterministic-core", "smollm2-360m-instruct-q4_k_m"}
+    assert {"deterministic-core", "smollm2-360m-instruct-q4_k_m", "functiongemma"} <= ids
     assert isinstance(body["jobs"], list)
 
 

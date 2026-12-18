@@ -37,8 +37,8 @@ def run_nightly(*, backup_to: str | None = None, day: str | None = None) -> dict
     stats = jobs.run_job_worker(
         queue,
         jobs.default_job_handlers(),
-        once=False,
         max_jobs=len(enqueued),
+        stop_when_idle=True,
         lease_seconds=600,
     )
     return {

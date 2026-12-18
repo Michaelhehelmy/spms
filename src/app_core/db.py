@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 
 _conn: sqlite3.Connection | None = None
 _lock = threading.RLock()
@@ -2163,6 +2163,24 @@ def _migrate_to_33(conn):
         logger.debug("orders/pricing schema migration failed", exc_info=True)
 
 
+def _migrate_to_34(conn):
+    """v34: ensure payments.voided_at exists on upgraded databases.
+
+    ``voided_at`` is part of the fresh ``_SCHEMA`` (void/refund flows read it)
+    but no earlier step added it, so databases upgraded from before it appeared
+    would miss the column.
+    """
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(payments)").fetchall()}
+    except Exception:
+        return
+    if "voided_at" not in cols:
+        try:
+            conn.execute("ALTER TABLE payments ADD COLUMN voided_at TEXT")
+        except Exception:
+            pass
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -2199,6 +2217,7 @@ def migrate():
                     _migrate_to_31(conn)
                     _migrate_to_32(conn)
                     _migrate_to_33(conn)
+                    _migrate_to_34(conn)
                 except Exception:
                     pass
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
@@ -2282,6 +2301,8 @@ def migrate():
                     _migrate_to_32(conn)
                 if version < 33:
                     _migrate_to_33(conn)
+                if version < 34:
+                    _migrate_to_34(conn)
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)

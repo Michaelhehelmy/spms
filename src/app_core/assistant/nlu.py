@@ -936,6 +936,10 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
         for c in cues:
             if _cue_match(c, tl):
                 scores[intent] += w
+        # Fuzzy paraphrase credit is capped to the single best cue per intent:
+        # sibling cues that share one generic word ("available activities",
+        # "trips catalog", ...) used to accumulate and outrank an exact cue.
+        fuzzy_best = 0.0
         for c in cues[:8]:
             if len(c) >= 5 and not _cue_match(c, tl):
                 cs = set(c.split())
@@ -943,13 +947,14 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
                 if cs:
                     overlap = len(cs & ts) / len(cs)
                     if overlap >= 0.8:
-                        scores[intent] += w * 0.6
+                        fuzzy_best = max(fuzzy_best, w * 0.6)
                         continue
                     if overlap >= 0.5:
                         # lightweight fuzzy similarity for unseen paraphrases
                         sim = difflib.SequenceMatcher(None, c, tl).ratio()
                         if sim >= 0.72 or (overlap >= 0.5 and sim >= 0.6):
-                            scores[intent] += w * 0.45
+                            fuzzy_best = max(fuzzy_best, w * 0.45)
+        scores[intent] += fuzzy_best
     # structural boosts
     if gid or gq or "guest #" in tl or "customer" in tl or "visitor" in tl:
         for k in (
@@ -1325,7 +1330,20 @@ def classify_intent(text: str, history=None) -> dict:
 
     rl = unsafe  # already computed
     _smart = _smart_mode_enabled()
+    fg = None
+    if _smart:
+        try:
+            from . import function_calling as _function_calling
+
+            fg = _function_calling.route_intent(text, history)
+        except Exception:
+            fg = None
     ml = feedback_mod._predict_intent_ml(text) if _smart else None
+    # FunctionGemma (function-calling model) is preferred over the smaller
+    # SetFit router when both produce a result; SetFit stays the fallback.
+    if fg and fg.get("intent") in INTENT_LABELS:
+        if not ml or float(fg.get("confidence") or 0) >= float(ml.get("confidence") or 0):
+            ml = fg
 
     # Tier 2: high-confidence rules win quickly
     r_conf = float(rl.get("confidence") or 0.0)

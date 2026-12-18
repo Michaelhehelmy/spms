@@ -35,6 +35,7 @@ from .reports_metrics import (  # noqa: F401,E402
     reservation_outstanding,
 )
 from .read_models import (  # noqa: F401,E402
+    get_business_profile,
     get_expenses_summary,
     get_housekeeping_summary,
     get_outstanding_balances,

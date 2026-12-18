@@ -29,11 +29,13 @@ def normalize_code(code, max_len: int = 256):
     # strip common control chars from scanners and embedded NULs
     s = s.replace("\x00", "")
     s = re.sub(r"[\r\n\t]+", "", s)
-    s = s.strip()
-    # remove other non-printable/control chars defensively
+    # remove other non-printable/control chars defensively BEFORE trimming:
+    # dropping e.g. a trailing ESC can expose trailing whitespace, which made
+    # a second normalize() differ from the first.
     s = "".join(ch for ch in s if ch.isprintable())
+    s = s.strip()
     if max_len and len(s) > max_len:
-        s = s[:max_len]
+        s = s[:max_len].strip()
     return s
 
 

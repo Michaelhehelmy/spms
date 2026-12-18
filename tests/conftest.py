@@ -35,23 +35,29 @@ from datetime import timedelta
 
 
 @pytest.fixture
-def clean_db(tmp_path, monkeypatch):
-    """Fresh database per test — isolated, seeded, password=testpass."""
+def clean_db(tmp_path):
+    """Fresh database per test — isolated, seeded, password=testpass.
+
+    Uses a private MonkeyPatch instance so a test calling ``monkeypatch.undo()``
+    cannot tear down the DB isolation (previously it restored the real DB path
+    mid-test and every later query hit an empty database).
+    """
+    mp = pytest.MonkeyPatch()
     try:
         db.close()
     except Exception:
         pass
 
     test_db = tmp_path / "test.db"
-    monkeypatch.setattr(db, "DB_PATH", test_db)
-    monkeypatch.setattr(paths, "DB_PATH", test_db)
-    monkeypatch.setattr(db, "_conn", None)
-    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(paths, "EXPORT_DIR", tmp_path / "exports")
-    monkeypatch.setattr(paths, "INVOICE_DIR", tmp_path / "invoices")
-    monkeypatch.setattr(services, "EXPORT_DIR", tmp_path / "exports")
-    monkeypatch.setattr(services, "INVOICE_DIR", tmp_path / "invoices")
-    monkeypatch.setattr(services, "ANALYTICS_EXPORT_DIR", tmp_path / "exports" / "analytics", raising=False)
+    mp.setattr(db, "DB_PATH", test_db)
+    mp.setattr(paths, "DB_PATH", test_db)
+    mp.setattr(db, "_conn", None)
+    mp.setattr(paths, "DATA_DIR", tmp_path)
+    mp.setattr(paths, "EXPORT_DIR", tmp_path / "exports")
+    mp.setattr(paths, "INVOICE_DIR", tmp_path / "invoices")
+    mp.setattr(services, "EXPORT_DIR", tmp_path / "exports")
+    mp.setattr(services, "INVOICE_DIR", tmp_path / "invoices")
+    mp.setattr(services, "ANALYTICS_EXPORT_DIR", tmp_path / "exports" / "analytics", raising=False)
 
     services._session["unlocked"] = False
     services._session["last_activity"] = None
@@ -66,6 +72,7 @@ def clean_db(tmp_path, monkeypatch):
         db.close()
     except Exception:
         pass
+    mp.undo()
 
 
 @pytest.fixture
@@ -74,6 +81,39 @@ def unlocked(clean_db):
     services.unlock_session("testpass")
     yield
     services.lock_session()
+
+
+@pytest.fixture
+def tenant_switch():
+    """Run code inside another tenant's context.
+
+    Usage: ``with tenant_switch("alpha-camp"): ...``
+    """
+    from contextlib import contextmanager
+
+    from app_core import tenant as _tenant
+
+    @contextmanager
+    def _switch(slug):
+        with _tenant.tenant_context(slug):
+            yield slug
+
+    return _switch
+
+
+@pytest.fixture
+def two_tenants(clean_db):
+    """Provision two isolated tenants and yield their slugs.
+
+    Each tenant gets its own DB file/exports under the test DATA_DIR
+    (file-per-tenant, ADR-001). The default control DB stays ``local-default``.
+    """
+    from app_core import tenant as _tenant
+
+    slugs = ("alpha-camp", "beta-camp")
+    for slug in slugs:
+        _tenant.provision_tenant_data(slug, name=slug.replace("-", " ").title())
+    yield slugs
 
 
 # ─────────────────────────────────────────────────────────────────────────

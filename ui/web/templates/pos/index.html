@@ -31,14 +31,14 @@
       <table style="margin-top:6px"><tr><th>Lot</th><th>Received (bought)</th><th>Expiry</th><th>Remaining</th><th>Unit cost</th><th>Supplier</th><th>Status</th></tr>
         <tr><td><code>{{scan_result.batch.lot_code}}</code></td><td>{{scan_result.batch.received_at}}</td><td>{{scan_result.batch.expiry_date or '—'}} {% if scan_result.batch.expiry_state=='expired' %}<span class="err">EXPIRED</span>{% elif scan_result.batch.expiry_state=='expiring' %}<span class="warn">expiring</span>{% endif %}</td><td>{{scan_result.batch.quantity_remaining}}</td><td>{{"%.2f"|format(scan_result.batch.unit_cost or 0)}}</td><td>{{scan_result.batch.supplier}}</td><td>{{scan_result.batch.status}}</td></tr></table>
       <div class="row" style="margin-top:6px">
-        <form method="post" action="/pos/cart/add" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="desc" value="{{(scan_result.item.item_name if scan_result.item else 'Item')}} [{{scan_result.batch.lot_code}}]"/><input type="hidden" name="price" value="{{(scan_result.item.selling_price if scan_result.item else 0) or 0}}"/><input type="hidden" name="inv_id" value="{{scan_result.batch.item_id}}"/><input type="hidden" name="batch_id" value="{{scan_result.batch.id}}"/><input type="hidden" name="lot_code" value="{{scan_result.batch.lot_code}}"/><input name="qty" type="number" value="1" min="1" style="width:70px;display:inline-block"/><button type="submit">Add batch to walk-in cart</button></form>
+        <form method="post" action="/pos/cart/add" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="desc" value="{{(scan_result.item.item_name if scan_result.item else 'Item')}} [{{scan_result.batch.lot_code}}]"/><input type="hidden" name="price" value="{{(scan_result.item.selling_price if scan_result.item else 0) or 0}}"/><input type="hidden" name="inv_id" value="{{scan_result.batch.item_id}}"/><input type="hidden" name="batch_id" value="{{scan_result.batch.id}}"/><input type="hidden" name="lot_code" value="{{scan_result.batch.lot_code}}"/><input name="qty" type="number" value="1" min="1" aria-label="Quantity" style="width:70px;display:inline-block"/><button type="submit">Add batch to walk-in cart</button></form>
         <form method="post" action="/inventory/label/batch/{{scan_result.batch.id}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/pos?tab=sell&scan={{scan|urlencode}}"/><button type="submit">Print batch label</button></form>
         <a class="button-like" href="/pos?tab=batches&batch_item={{scan_result.batch.item_id}}">View batches</a>
       </div>
     {% elif scan_result.type == 'item' %}
       <div class="ok" style="margin-top:8px"><strong>Item found:</strong> {{scan_result.item.item_name}} (#{{scan_result.item.id}}) SKU {{scan_result.item.sku or '—'}} Barcode {{scan_result.item.barcode or '—'}}</div>
       <div class="row" style="margin-top:6px">
-        <form method="post" action="/pos/cart/add" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="desc" value="{{scan_result.item.item_name}}"/><input type="hidden" name="price" value="{{scan_result.item.selling_price or 0}}"/><input type="hidden" name="inv_id" value="{{scan_result.item.id}}"/><input name="qty" type="number" value="1" min="1" style="width:70px;display:inline-block"/><button type="submit">Add to walk-in cart</button></form>
+        <form method="post" action="/pos/cart/add" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="desc" value="{{scan_result.item.item_name}}"/><input type="hidden" name="price" value="{{scan_result.item.selling_price or 0}}"/><input type="hidden" name="inv_id" value="{{scan_result.item.id}}"/><input name="qty" type="number" value="1" min="1" aria-label="Quantity" style="width:70px;display:inline-block"/><button type="submit">Add to walk-in cart</button></form>
         <form method="post" action="/inventory/label/item/{{scan_result.item.id}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/pos?tab=sell&scan={{scan|urlencode}}"/><button type="submit">Print item label</button></form>
         <a class="button-like" href="/pos?tab=batches&batch_item={{scan_result.item.id}}">View batches</a>
       </div>
@@ -120,7 +120,7 @@
   </div>
   <div class="panel"><h3>Quick add from inventory</h3>
     <p class="muted">Search and add to cart quickly. Full item management is in <a href="/pos?tab=inventory">Inventory</a>; specific lots in <a href="/pos?tab=batches">Batches</a>.</p>
-    <form method="get" class="row"><input type="hidden" name="tab" value="sell"/><input name="q" value="{{q}}" placeholder="Search inventory"/><div class="row-action"><button>Search</button></div></form>
+    <form method="get" class="row"><input type="hidden" name="tab" value="sell"/><input name="q" value="{{q}}" aria-label="Search inventory" placeholder="Search inventory"/><div class="row-action"><button>Search</button></div></form>
     <table><tr><th>ID</th><th>Name</th><th>Sell</th><th>Stock</th><th></th></tr>
     {% for i in inv %}
     <tr>
@@ -132,7 +132,7 @@
           <input type="hidden" name="desc" value="{{i['item_name']}}"/>
           <input type="hidden" name="price" value="{{i['selling_price'] or 0}}"/>
           <input type="hidden" name="inv_id" value="{{i['id']}}"/>
-          <input name="qty" type="number" value="1" min="1" style="width:58px;display:inline-block"/>
+          <input name="qty" type="number" value="1" min="1" aria-label="Quantity" style="width:58px;display:inline-block"/>
           <button type="submit" title="Add to cart (auto-FEFO if tracked)">Add</button>
         </form>
         <a class="button-like" href="/pos?tab=batches&batch_item={{i['id']}}">Batches</a>
@@ -256,7 +256,7 @@
 </ul></details>
 
 <div class="panel"><h3>Inventory items</h3>
-  <form method="get" class="row"><input type="hidden" name="tab" value="inventory"/><input name="q" value="{{q}}" placeholder="Search inventory by name/SKU/barcode"/><div class="row-action"><button>Search</button></div></form>
+  <form method="get" class="row"><input type="hidden" name="tab" value="inventory"/><input name="q" value="{{q}}" aria-label="Search inventory by name/SKU/barcode" placeholder="Search inventory by name/SKU/barcode"/><div class="row-action"><button>Search</button></div></form>
   <p class="muted">Quick sale actions go to Sell tab; select Batches to manage/choose specific lots.</p>
   <table><tr><th>ID</th><th>Name / Barcode</th><th>Sell</th><th>Stock</th><th>Next expiry</th><th>Recipe</th><th>Actions</th></tr>
   {% for i in inv %}
@@ -271,7 +271,7 @@
         <input type="hidden" name="desc" value="{{i['item_name']}}"/>
         <input type="hidden" name="price" value="{{i['selling_price'] or 0}}"/>
         <input type="hidden" name="inv_id" value="{{i['id']}}"/>
-        <input name="qty" type="number" value="1" min="1" style="width:58px;display:inline-block"/>
+        <input name="qty" type="number" value="1" min="1" aria-label="Quantity" style="width:58px;display:inline-block"/>
         <button type="submit">Cart</button>
       </form>
       <a class="button-like" href="/pos?tab=batches&batch_item={{i['id']}}">Batches</a>
@@ -352,9 +352,9 @@
       <td>{{b.quantity_remaining}} / {{b.quantity_received}}</td>
       <td>{{"%.2f"|format(b.unit_cost or 0)}}</td>
       <td>
-        <form method="post" action="/pos/cart/add" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="desc" value="{{b.item_name}} [{{b.lot_code}}]"/><input type="hidden" name="inv_id" value="{{b.item_id}}"/><input type="hidden" name="batch_id" value="{{b.id}}"/><input type="hidden" name="lot_code" value="{{b.lot_code}}"/><input name="price" type="number" step="0.01" placeholder="Price" style="width:80px;display:inline-block"/><input name="qty" type="number" value="1" min="1" style="width:58px;display:inline-block"/><button type="submit" title="Add this exact batch/lot to walk-in cart">Cart</button></form>
+        <form method="post" action="/pos/cart/add" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="desc" value="{{b.item_name}} [{{b.lot_code}}]"/><input type="hidden" name="inv_id" value="{{b.item_id}}"/><input type="hidden" name="batch_id" value="{{b.id}}"/><input type="hidden" name="lot_code" value="{{b.lot_code}}"/><input name="price" type="number" step="0.01" aria-label="Unit price" placeholder="Price" style="width:80px;display:inline-block"/><input name="qty" type="number" value="1" min="1" aria-label="Quantity" style="width:58px;display:inline-block"/><button type="submit" title="Add this exact batch/lot to walk-in cart">Cart</button></form>
         <details class="inline"><summary title="Charge this batch to a reservation">Res</summary>
-          <form method="post" action="/pos/add" style="margin-top:4px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="desc" value="{{b.item_name}} [{{b.lot_code}}]"/><input type="hidden" name="inv_id" value="{{b.item_id}}"/><input type="hidden" name="batch_id" value="{{b.id}}"/><input type="hidden" name="lot_code" value="{{b.lot_code}}"/><input type="hidden" name="next" value="/pos?tab=batches{% if batch_item %}&batch_item={{batch_item}}{% endif %}"/><select name="reservation_id" required style="min-width:160px">{% for r in reservations %}<option value="{{r['id']}}">#{{r['id']}} {{r['guest_name']}}</option>{% endfor %}</select><input name="price" type="number" step="0.01" placeholder="Price" style="width:80px"/><input name="qty" type="number" value="1" min="1" style="width:58px"/><button class="ok" type="submit">Charge</button></form>
+          <form method="post" action="/pos/add" style="margin-top:4px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="desc" value="{{b.item_name}} [{{b.lot_code}}]"/><input type="hidden" name="inv_id" value="{{b.item_id}}"/><input type="hidden" name="batch_id" value="{{b.id}}"/><input type="hidden" name="lot_code" value="{{b.lot_code}}"/><input type="hidden" name="next" value="/pos?tab=batches{% if batch_item %}&batch_item={{batch_item}}{% endif %}"/><select name="reservation_id" aria-label="Reservation" required style="min-width:160px">{% for r in reservations %}<option value="{{r['id']}}">#{{r['id']}} {{r['guest_name']}}</option>{% endfor %}</select><input name="price" type="number" step="0.01" aria-label="Unit price" placeholder="Price" style="width:80px"/><input name="qty" type="number" value="1" min="1" aria-label="Quantity" style="width:58px"/><button class="ok" type="submit">Charge</button></form>
         </details>
         <form method="post" action="/inventory/label/batch/{{b.id}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/pos?tab=batches{% if batch_item %}&batch_item={{batch_item}}{% endif %}"/><button type="submit">Label</button></form>
       </td>

@@ -1,0 +1,11 @@
+# Hash-pinned extra CI tools (Linux, CPython 3.12, x86_64 wheels)
+# Used by: .github/workflows/postgres-migration.yml (psycopg),
+#          .github/workflows/property-tests.yml (hypothesis).
+hypothesis==6.177.1 \
+    --hash=sha256:d25b7b5b76616e412fa0b42c969baae84689893f16b1960c198b91c1a90150eb
+psycopg==3.3.10 \
+    --hash=sha256:a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440
+psycopg-binary==3.3.10 \
+    --hash=sha256:65e34b4ed6435022128c8a070ef8ae3476590ba7be4b6a4c418189791a90a8f8
+sortedcontainers==2.4.0 \
+    --hash=sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0

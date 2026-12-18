@@ -148,6 +148,89 @@ def get_pos_items_for_reservation(reservation_id: int) -> list[dict[str, Any]]:
     return _rows(rows)
 
 
+_BUSINESS_TYPE_LABELS = {
+    "hotel": "hotel / lodging",
+    "camp": "camp / outdoor stays",
+    "retail": "retail shop",
+    "fnb": "food & beverage",
+    "services": "professional services",
+    "rental": "equipment / space rental",
+    "experiences": "tours & experiences",
+    "mixed": "mixed business",
+}
+
+
+def _derive_business_type(type_counts: dict[str, int]) -> str:
+    present = {t for t, n in (type_counts or {}).items() if n}
+    has_lodging = bool(present & {"room", "reservable"})
+    has_goods = "product" in present
+    has_services = "service" in present
+    has_experiences = "activity" in present
+    has_packages = bool(present & {"package", "bundle"})
+    kinds = sum([has_lodging, has_goods, has_services, has_experiences, has_packages])
+    if kinds > 1:
+        return "mixed"
+    if has_lodging:
+        return "hotel"
+    if has_goods:
+        return "retail"
+    if has_services:
+        return "services"
+    if has_experiences:
+        return "experiences"
+    return "mixed"
+
+
+def get_business_profile() -> dict[str, Any]:
+    """Allowlisted business profile for the assistant/storefront (never secrets).
+
+    Combines the explicit ``business_type`` setting (``auto`` = infer from the
+    unified product catalog) with property identity, currency, contact and
+    operational hours. Deliberately built from an allowlist: settings like API
+    keys are never included.
+    """
+    from app_core import services
+    from app_core.services import products as _products
+
+    def _s(key: str, default: str = "") -> str:
+        try:
+            return str(services.get_setting(key, default) or default)
+        except Exception:
+            return default
+
+    try:
+        type_counts = _products.product_type_counts()
+    except Exception:
+        type_counts = {}
+    derived = _derive_business_type(type_counts)
+    explicit = _s("business_type", "auto").strip().lower()
+    business_type = explicit if explicit not in ("", "auto") else derived
+    try:
+        display_name = services.get_app_display_name()
+    except Exception:
+        display_name = _s("property_name", "My Property")
+    return {
+        "business_type": business_type,
+        "business_type_label": _BUSINESS_TYPE_LABELS.get(business_type, business_type),
+        "business_type_source": "setting" if explicit not in ("", "auto") else "derived_from_catalog",
+        "name": _s("property_name") or display_name,
+        "display_name": display_name,
+        "tagline": _s("app_tagline"),
+        "currency": _s("currency", "EGP") or "EGP",
+        "contact": {
+            "address": _s("property_address"),
+            "phone": _s("property_phone"),
+            "email": _s("property_email"),
+            "whatsapp": _s("whatsapp_number"),
+        },
+        "operations": {
+            "check_in": _s("checkin_time", "14:00") or "14:00",
+            "check_out": _s("checkout_time", "12:00") or "12:00",
+        },
+        "product_types": type_counts,
+    }
+
+
 def get_property_stats() -> dict[str, Any]:
     conn = db.connect()
     guests_total = conn.execute("SELECT COUNT(*) AS n FROM guests").fetchone()["n"]

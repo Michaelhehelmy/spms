@@ -1,0 +1,39 @@
+name: Terraform validation
+
+on:
+  push:
+    paths:
+      - "deploy/terraform/**"
+      - ".github/workflows/terraform-validate.yml"
+  pull_request:
+    paths:
+      - "deploy/terraform/**"
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    env:
+      TERRAFORM_VERSION: 1.9.8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install terraform (checksum-verified)
+        run: |
+          curl -fsSLo "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -fsSLo SHA256SUMS "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_SHA256SUMS"
+          grep "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" SHA256SUMS | sha256sum -c -
+          unzip -o -q "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" -d /tmp/tf
+          sudo mv /tmp/tf/terraform /usr/local/bin/terraform
+          terraform version
+
+      - name: Format check
+        run: terraform fmt -check -recursive deploy/terraform
+
+      - name: Init (no backend) and validate
+        run: |
+          terraform -chdir=deploy/terraform/cloudflare init -backend=false -input=false
+          terraform -chdir=deploy/terraform/cloudflare validate

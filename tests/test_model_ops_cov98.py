@@ -28,7 +28,7 @@ def test_json_scalar_paths_and_sha(tmp_path, monkeypatch):
     assert len(mo.approved_model_dirs()) == len({str(x) for x in mo.approved_model_dirs()})
 
 
-def test_download_url_and_host_allowlist(monkeypatch):
+def test_download_url_and_host_allowlist(monkeypatch, clean_db):
     assert mo.is_allowed_download_url("")[1] == "url_required"
     assert mo.is_allowed_download_url("http://github.com/x")[1] == "https_required"
     assert mo.is_allowed_download_url("https:///x")[1] == "host_required"

@@ -11,6 +11,14 @@ SETTINGS_CATALOG = {
         "Used in app branding, animation, and attribution",
     ),
     "app_tagline": ("Tagline", "str", "", "property", "Optional subtitle/tagline for branding"),
+    "business_type": (
+        "Business Type",
+        "enum",
+        "auto",
+        "property",
+        "Primary business model; shapes assistant vocabulary and catalog emphasis (auto = infer from the product catalog)",
+        ["auto", "hotel", "camp", "retail", "fnb", "services", "rental", "experiences", "mixed"],
+    ),
     "loading_animation": (
         "Loading Animation",
         "enum",

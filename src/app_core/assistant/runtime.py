@@ -53,6 +53,16 @@ def _assistant_grounding_context(message: str, intent: str = "", core_result: di
     if boundaries:
         parts.append("Boundaries: " + " | ".join(str(x) for x in boundaries))
 
+    # Business profile: type + identity + catalog mix so vocabulary adapts to
+    # the actual business (retail, F&B, hospitality, services, rental, mixed).
+    try:
+        from .. import services as _services
+
+        profile = _services.get_business_profile()
+        parts.append("Business profile: " + json.dumps(profile, ensure_ascii=False, default=str)[:700])
+    except Exception:
+        pass
+
     # Tool catalog (compact)
     try:
         tools = b.tools(enabled_only=True)

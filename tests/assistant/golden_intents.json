@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "description": "Golden intent-routing set for the deterministic (Smart Mode off) NLU. Each case maps a user message to the expected intent and optional aliases that are equally reasonable. known_routing_bugs pins real misroutes found while building this set; they are reported, not silently accepted. Former known_routing_bugs (fuzzy cue accumulation) were fixed in rule_classify and moved into cases as strict regressions.",
+  "cases": [
+    {
+      "message": "find guest Sara",
+      "expected": "guest_search",
+      "category": "guest_search"
+    },
+    {
+      "message": "search guest by phone 0100",
+      "expected": "guest_search",
+      "category": "guest_search"
+    },
+    {
+      "message": "guest profile for 5",
+      "expected": "guest_profile",
+      "category": "guest_search"
+    },
+    {
+      "message": "guest portfolio for guest 5",
+      "expected": "guest_portfolio",
+      "category": "guest_search"
+    },
+    {
+      "message": "search reservations for Smith",
+      "expected": "reservation_search",
+      "category": "reservation_search"
+    },
+    {
+      "message": "list reservations",
+      "expected": "reservation_search",
+      "category": "reservation_search"
+    },
+    {
+      "message": "balance for reservation 12",
+      "expected": "reservation_balance",
+      "category": "balances"
+    },
+    {
+      "message": "how much does the guest owe on reservation 7",
+      "expected": "reservation_balance",
+      "category": "balances"
+    },
+    {
+      "message": "who owes money?",
+      "expected": "outstanding_balances",
+      "category": "balances"
+    },
+    {
+      "message": "packages on reservation 7",
+      "expected": "reservation_packages_applied",
+      "category": "reservation_search"
+    },
+    {
+      "message": "payments summary this month",
+      "expected": "payments_summary",
+      "category": "balances"
+    },
+    {
+      "message": "search inventory for towels",
+      "expected": "inventory_search",
+      "category": "inventory"
+    },
+    {
+      "message": "find product shampoo",
+      "expected": "inventory_search",
+      "category": "inventory"
+    },
+    {
+      "message": "item details for 4",
+      "expected": "inventory_item_details",
+      "category": "inventory"
+    },
+    {
+      "message": "low stock items",
+      "expected": "inventory_alerts",
+      "category": "inventory"
+    },
+    {
+      "message": "what batches are expiring soon?",
+      "expected": "expiring_batches",
+      "category": "expiring_batches"
+    },
+    {
+      "message": "show expiring batches within 30 days",
+      "expected": "expiring_batches",
+      "category": "expiring_batches"
+    },
+    {
+      "message": "list inventory batches",
+      "expected": "inventory_batches",
+      "category": "inventory"
+    },
+    {
+      "message": "what's happening today?",
+      "expected": "today_ops",
+      "category": "today_ops"
+    },
+    {
+      "message": "any rooms free tonight",
+      "expected": "room_availability",
+      "category": "today_ops"
+    },
+    {
+      "message": "housekeeping tasks",
+      "expected": "housekeeping_tasks",
+      "category": "today_ops"
+    },
+    {
+      "message": "what can you do?",
+      "expected": "capabilities_help",
+      "category": "capabilities"
+    },
+    {
+      "message": "show me the menu",
+      "expected": "menu_info",
+      "category": "menu"
+    },
+    {
+      "message": "what meals do we have",
+      "expected": "menu_info",
+      "category": "menu"
+    },
+    {
+      "message": "list rate plans",
+      "expected": "rate_plans",
+      "category": "rate_plans"
+    },
+    {
+      "message": "list rate rules",
+      "expected": "rate_rules_list",
+      "category": "rate_plans"
+    },
+    {
+      "message": "trace barcode ABC123",
+      "expected": "trace_barcode",
+      "category": "barcode_trace"
+    },
+    {
+      "message": "what version is the app?",
+      "expected": "app_update_status",
+      "category": "update_status"
+    },
+    {
+      "message": "health check",
+      "expected": "ledger_integrity",
+      "category": "health_check"
+    },
+    {
+      "message": "doctor report",
+      "expected": "health_diagnostics",
+      "category": "health_check"
+    },
+    {
+      "message": "available rooms tonight",
+      "expected": "room_availability",
+      "category": "regression"
+    },
+    {
+      "message": "what's the balance on reservation 5",
+      "expected": "reservation_balance",
+      "category": "regression"
+    },
+    {
+      "message": "service catalog",
+      "expected": "service_catalog_list",
+      "category": "regression"
+    }
+  ],
+  "known_routing_bugs": []
+}

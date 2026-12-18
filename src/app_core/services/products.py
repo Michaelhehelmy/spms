@@ -450,8 +450,8 @@ _PRODUCT_COLUMNS = (
 )
 
 
-def _insert_product(conn, payload: dict) -> int:
-    values = {
+def _product_values(payload: dict) -> dict:
+    return {
         "tenant_id": payload.get("tenant_id") or "local-default",
         "type": payload["type"],
         "name": payload["name"],
@@ -470,6 +470,10 @@ def _insert_product(conn, payload: dict) -> int:
         "legacy_source": payload.get("legacy_source") or "",
         "legacy_id": payload.get("legacy_id"),
     }
+
+
+def _insert_product(conn, payload: dict) -> int:
+    values = _product_values(payload)
     placeholders = ", ".join("?" for _ in _PRODUCT_COLUMNS)
     insert_sql = f"INSERT INTO products ({', '.join(_PRODUCT_COLUMNS)}) VALUES ({placeholders})"
     cur = conn.execute(
@@ -477,6 +481,37 @@ def _insert_product(conn, payload: dict) -> int:
         tuple(values[column] for column in _PRODUCT_COLUMNS),
     )
     return int(cur.lastrowid)
+
+
+def _upsert_product(conn, payload: dict) -> tuple[int, bool]:
+    """Insert or refresh one legacy-backed product. Returns (id, created).
+
+    Legacy tables stay authoritative: price/stock/flags/name changes and
+    re-activation propagate on the next sync instead of being frozen at the
+    first insert (the previous insert-only behavior).
+    """
+    existing = find_product_by_legacy(conn, payload.get("legacy_source"), payload.get("legacy_id"))
+    if existing is None:
+        return _insert_product(conn, payload), True
+    values = _product_values(payload)
+    update_sql = (
+        "UPDATE products SET "
+        + ", ".join(f"{column}=?" for column in _PRODUCT_COLUMNS)
+        + ", updated_at=datetime('now','localtime') WHERE id=?"
+    )
+    conn.execute(update_sql, tuple(values[column] for column in _PRODUCT_COLUMNS) + (int(existing["id"]),))
+    return int(existing["id"]), False
+
+
+def _prune_legacy_orphans(conn, source: str, valid_ids: set[Any]) -> int:
+    """Delete products whose legacy source row was removed (item-level sources)."""
+    rows = _select_dicts(
+        conn, "SELECT id, legacy_id FROM products WHERE legacy_source=?", (source,)
+    )
+    stale = [int(r["id"]) for r in rows if r.get("legacy_id") is not None and r["legacy_id"] not in valid_ids]
+    for product_id in stale:
+        conn.execute("DELETE FROM products WHERE id=?", (product_id,))
+    return len(stale)
 
 
 def _tenant_of(row: dict) -> str:
@@ -492,10 +527,6 @@ def _image_config(row: dict, config: dict | None = None) -> dict:
     return config
 
 
-def _already_synced(conn, source: str, legacy_id: Any) -> bool:
-    return find_product_by_legacy(conn, source, legacy_id) is not None
-
-
 # --------------------------------------------------------------------------
 # Legacy sync
 # --------------------------------------------------------------------------
@@ -505,9 +536,9 @@ def _sync_inventory(conn) -> int:
     if not _table_exists(conn, "inventory"):
         return 0
     count = 0
+    valid_ids: set[Any] = set()
     for row in _select_dicts(conn, "SELECT * FROM inventory ORDER BY id ASC"):
-        if _already_synced(conn, "inventory", row.get("id")):
-            continue
+        valid_ids.add(row.get("id"))
         params: dict[str, Any] = {}
         if row.get("unit") is not None:
             params["unit"] = str(row["unit"])
@@ -516,7 +547,7 @@ def _sync_inventory(conn) -> int:
         shelf_life = _numeric_or_none(row.get("shelf_life_days"))
         if shelf_life is not None and shelf_life >= 0:
             params["shelf_life_days"] = shelf_life
-        _insert_product(
+        _pid, created = _upsert_product(
             conn,
             {
                 "tenant_id": _tenant_of(row),
@@ -538,7 +569,8 @@ def _sync_inventory(conn) -> int:
                 "legacy_id": row.get("id"),
             },
         )
-        count += 1
+        count += 1 if created else 0
+    _prune_legacy_orphans(conn, "inventory", valid_ids)
     return count
 
 
@@ -546,9 +578,9 @@ def _sync_service_catalog(conn) -> int:
     if not _table_exists(conn, "service_catalog"):
         return 0
     count = 0
+    valid_ids: set[Any] = set()
     for row in _select_dicts(conn, "SELECT * FROM service_catalog ORDER BY id ASC"):
-        if _already_synced(conn, "service_catalog", row.get("id")):
-            continue
+        valid_ids.add(row.get("id"))
         params: dict[str, Any] = {}
         duration = _numeric_or_none(row.get("duration_min"))
         if duration is not None and duration > 0:
@@ -559,7 +591,7 @@ def _sync_service_catalog(conn) -> int:
         config = _image_config(row)
         if row.get("taxable") is not None:
             config["taxable"] = _to_bool(row["taxable"], False)
-        _insert_product(
+        _pid, created = _upsert_product(
             conn,
             {
                 "tenant_id": _tenant_of(row),
@@ -577,7 +609,8 @@ def _sync_service_catalog(conn) -> int:
                 "legacy_id": row.get("id"),
             },
         )
-        count += 1
+        count += 1 if created else 0
+    _prune_legacy_orphans(conn, "service_catalog", valid_ids)
     return count
 
 
@@ -661,9 +694,9 @@ def _sync_activities(conn) -> int:
     if not _table_exists(conn, "activities"):
         return 0
     count = 0
+    valid_ids: set[Any] = set()
     for row in _select_dicts(conn, "SELECT * FROM activities ORDER BY id ASC"):
-        if _already_synced(conn, "activities", row.get("id")):
-            continue
+        valid_ids.add(row.get("id"))
         params: dict[str, Any] = {}
         duration = _numeric_or_none(row.get("duration_min"))
         if duration is not None and duration > 0:
@@ -671,7 +704,7 @@ def _sync_activities(conn) -> int:
         participants = _positive_int_or_none(row.get("max_participants"))
         if participants is not None:
             params["max_participants"] = participants
-        _insert_product(
+        _pid, created = _upsert_product(
             conn,
             {
                 "tenant_id": _tenant_of(row),
@@ -689,7 +722,8 @@ def _sync_activities(conn) -> int:
                 "legacy_id": row.get("id"),
             },
         )
-        count += 1
+        count += 1 if created else 0
+    _prune_legacy_orphans(conn, "activities", valid_ids)
     return count
 
 
@@ -721,9 +755,9 @@ def _sync_packages(conn) -> int:
         return product_id_by_service[service_id]
 
     count = 0
+    valid_ids: set[Any] = set()
     for row in _select_dicts(conn, "SELECT * FROM packages ORDER BY id ASC"):
-        if _already_synced(conn, "packages", row.get("id")):
-            continue
+        valid_ids.add(row.get("id"))
         params: dict[str, Any] = {}
         total = 0.0
         if has_items:
@@ -744,7 +778,7 @@ def _sync_packages(conn) -> int:
                 quantity = item.get("quantity")
                 total += _to_float(price, 0.0) * (_to_float(quantity, 1.0) if quantity is not None else 1.0)
             params = {"component_product_ids": component_ids, "component_names": component_names}
-        _insert_product(
+        _pid, created = _upsert_product(
             conn,
             {
                 "tenant_id": _tenant_of(row),
@@ -762,7 +796,8 @@ def _sync_packages(conn) -> int:
                 "legacy_id": row.get("id"),
             },
         )
-        count += 1
+        count += 1 if created else 0
+    _prune_legacy_orphans(conn, "packages", valid_ids)
     return count
 
 
@@ -924,3 +959,25 @@ def product_types() -> list[str]:
         if typ and typ not in seen:
             seen.append(typ)
     return seen
+
+
+def product_type_counts(conn=None) -> dict[str, int]:
+    """Active product counts by ``type`` for the current tenant (full catalog).
+
+    Unlike :func:`product_types` this is not limited to public products: it
+    feeds the business-profile summary the assistant uses to know what kind
+    of business this tenant runs.
+    """
+    from .. import db
+
+    target = conn if conn is not None else db.connect()
+    clause, params = _tenant_visible_clause()
+    count_sql = f"SELECT type, COUNT(*) AS n FROM products WHERE {clause} AND is_active=1 GROUP BY type"
+    rows = target.execute(count_sql, params).fetchall()
+    counts: dict[str, int] = {}
+    for row in rows:
+        try:
+            counts[str(row[0])] = int(row[1])
+        except Exception:
+            continue
+    return counts

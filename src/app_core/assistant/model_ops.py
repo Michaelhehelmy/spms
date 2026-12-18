@@ -48,6 +48,21 @@ DEFAULT_CATALOG = [
         "capabilities": ["talking_rephrase", "local_grounded_polish"],
         "enabled": True,
     },
+    {
+        "id": "functiongemma",
+        "name": "FunctionGemma 270M IT (Q4_K_M)",
+        "provider": "google",
+        "size": "~253MB",
+        "method": "gguf/local",
+        "installed": False,
+        "active": False,
+        "checksum": "7474135cf63b5de86bd29d2feb92c644d48e9df5e1ac31550662af373c67d0fc",
+        "path": "",
+        "source_url": "https://huggingface.co/unsloth/functiongemma-270m-it-GGUF/resolve/main/functiongemma-270m-it-Q4_K_M.gguf",
+        "capabilities": ["function_calling", "intent_routing"],
+        "enabled": True,
+        "notes": "Optional intent-router tier; SetFit/sklearn/rules remain the fallback.",
+    },
 ]
 
 DEFAULT_DOWNLOAD_ALLOW_HOSTS = [

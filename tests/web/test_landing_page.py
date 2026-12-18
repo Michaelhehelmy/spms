@@ -25,7 +25,7 @@ def test_landing_presents_spms_os_cloud_subscription():
     assert "SPMS OS Cloud" in html
     assert "SinaiCamps" not in html
     assert "subscription" in html
-    assert html.count("sunrise-camp.spmsos.com") >= 1
+    assert html.count("your-business.spmsos.com") >= 1
     assert html.count("spmsos.com") >= 1
     hrefs = re.findall(r'href="([^"]+)"', html)
     assert any(

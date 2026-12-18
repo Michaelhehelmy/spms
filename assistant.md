@@ -12,7 +12,8 @@
 
 - **Grounded & read-only:** answers are derived from real tools/services/DB state (no invented records). The assistant does not perform unsafe/mutating actions outside explicit, guarded app flows.
 - **Surfaces:** available in **Web** (`/assistant`, with feedback/correction UI).
-- **NLU/routing:** exemplar memory (instant reuse) → optional ML (`ASSISTANT_NLU=auto|rules|sklearn|setfit`) → weighted rules/slots, confidence scoring, clarification/disambiguation, compound planning, and basic context carryover.
+- **NLU/routing:** exemplar memory (instant reuse) → optional ML (`ASSISTANT_NLU=auto|rules|sklearn|setfit|functiongemma`) → weighted rules/slots, confidence scoring, clarification/disambiguation, compound planning, and basic context carryover.
+- **Business-type awareness:** the grounding context includes a `get_business_profile` summary (business type from the `business_type` setting or inferred from the unified product catalog, property identity, currency, contact, operational hours). The same profile is a canonical read action and an assistant/MCP tool, so vocabulary adapts to retail, F&B, hospitality, services, rental, experiences, or a mixed business.
 - **Response modes:** `core` (deterministic), `talking` (core + optional OpenAI-compatible rephrase, grounded), `full_llm` (tool-calling grounded to tools) where configured.
 - **Learning loop:** 👍/👎 feedback and corrections stored (DB/JSONL as implemented) for instant exemplar reuse and future retraining/eval.
 - **Representative read-only tool coverage:** business-partner briefing/decision support, stats/today ops, reports/comparisons, occupancy/housekeeping/pipeline/availability, AR/outstanding balances, inventory alerts, **expiring batches**, **inventory batch/lot lists**, **barcode/SKU/lot trace** (resolved item or lot with lot code, received/expiry, remaining, recent movements when available), expenses/sales/top sellers/menu/rate plans, ledger/data **integrity/health checks**, activities/stats/bookings, guest search/profile/**360° portfolio**/last visit/top items/spend, reservation summary/balance, recent activity, and **app version/update status** (local version/commit/branch and how to check/apply updates in-app).
@@ -109,8 +110,17 @@ The table below summarizes cumulative effort to build and mature the assistant a
 | **Phase 3** | P3 | Deterministic deltas/anomalies/takeaways and synthesized multi-tool responses | More actionable partner-like insights |
 | **Phase 4** | P4 (opt-in) | Grounded talking rephrase with safe fallback; optional P5 hardening | Natural tone with preserved factual accuracy |
 
-## 5) Principles (guardrails)
+### 4.4 FunctionGemma adapter (issue #150)
 
+FunctionGemma (`google/functiongemma-270m-it`, 270M) is integrated as an **optional function-calling intent router**, not as a replacement for the deterministic core:
+
+- `src/app_core/assistant/function_calling.py` exports a bounded, routing-prioritized tool surface as function schemas, and translates FunctionGemma's native `<start_function_call>call:name{...}<end_function_call>` output (or JSON) into one validated SPMS intent.
+- It plugs into `nlu.classify_intent()` as an additional Smart-Mode tier. When both it and SetFit produce a result, the higher-confidence one wins; SetFit/sklearn/rules remain the fallback. The model **never executes tools or writes data**.
+- Backends: in-process `llama_cpp` (GGUF path from `ASSISTANT_FUNCTION_GEMMA_PATH` → bundle manifest `models.function_gemma.gguf` → installed catalog entry `functiongemma`), or a local OpenAI-compatible server via `ASSISTANT_FUNCTION_GEMMA_URL` (llama.cpp `llama-server`, Ollama, vLLM, LM Studio). The catalog ships a `functiongemma` entry with the verified SHA-256 and Hugging Face source URL.
+- Verified against the real model (Q4_K_M, llama.cpp server): it reliably emits `search_guests`, `search_reservations`, and `get_expiring_batches` calls for matching requests; a 270M model is imperfect (some requests get no call or the wrong tool), which is why its results carry confidence 0.75 and never override strong rule matches.
+- No `llama_cpp`/ML dependency is added to the base install.
+
+## 5) Principles (guardrails)
 - **Grounded truth:** never invent guests, amounts, dates, IDs, bookings, or actions; derive from real tools/data or state uncertainty.
 - **Read-only by default:** assist and explain; do not perform unsafe/mutating actions outside explicit, guarded app flows.
 - **Lightweight & portable:** honor < 400 MB budget; degrade gracefully to core/rules when models unavailable.

@@ -120,6 +120,25 @@ def client(web_app):
         yield c
 
 
+@pytest.fixture
+def route_inventory(web_app):
+    """Every (method, path) served by the app, excluding HEAD/OPTIONS.
+
+    Drives the authorization and CSRF matrices: a new route fails the matrix
+    until it is classified in the explicit policy tables.
+    """
+    inventory: list[tuple[str, str]] = []
+    for route in web_app.routes:
+        path = str(getattr(route, "path", "") or "")
+        if not path.startswith("/"):
+            continue
+        for method in sorted(getattr(route, "methods", None) or []):
+            if method in ("HEAD", "OPTIONS"):
+                continue
+            inventory.append((method, path))
+    return sorted(set(inventory))
+
+
 def get_csrf(html: str) -> str | None:
     m = re.search(r'name=["\']csrf["\']\s+value=["\']([^"\']+)["\']', html)
     if m:

@@ -821,6 +821,7 @@ def run_job_worker(
     tenant_id: str | None = None,
     stop_event: threading.Event | None = None,
     max_jobs: int | None = None,
+    stop_when_idle: bool = False,
 ) -> dict[str, int]:
     """Process jobs from ``queue`` by dispatching to ``handlers`` by job type.
 
@@ -854,7 +855,7 @@ def run_job_worker(
             break
         job = _claim_next(queue, tenant_id=tenant_id, lease_seconds=lease_seconds)
         if job is None:
-            if once:
+            if once or stop_when_idle:
                 break
             wait = max(float(poll_interval or 0), 0.0)
             if stop_event is not None:

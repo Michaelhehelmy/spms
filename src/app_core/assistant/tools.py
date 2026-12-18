@@ -300,6 +300,15 @@ def tool_get_property_stats(args=None) -> dict[str, Any]:
         return {"error": str(e)}
 
 
+def tool_get_business_profile(args=None) -> dict[str, Any]:
+    try:
+        from ..commands import execute_action
+
+        return execute_action("get_business_profile", args or {}, ActionContext(source="assistant")).unwrap()
+    except Exception as e:
+        return {"error": str(e)}
+
+
 def tool_get_today_ops(args=None):
     try:
         from ..commands import execute_action
@@ -1168,6 +1177,11 @@ _READ_TOOL_SPECS = {
     "get_property_stats": {
         "fn": tool_get_property_stats,
         "description": "Property counts/stats (guests, rooms, reservations by status, in-house, arrivals/departures today).",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    "get_business_profile": {
+        "fn": tool_get_business_profile,
+        "description": "Business profile: business type (hotel/camp/retail/F&B/services/rental/experiences/mixed), identity, currency, contact, and product types in the catalog (read-only).",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     "get_today_ops": {

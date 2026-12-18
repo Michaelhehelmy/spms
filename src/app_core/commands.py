@@ -870,6 +870,11 @@ def _read_list_meals(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, An
     }
 
 
+def _read_business_profile(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, Any]:
+    """R17: allowlisted business profile (type, identity, catalog mix)."""
+    return {"result": services.get_business_profile(), "effects": {}}
+
+
 def _read_service(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, Any]:
     """Read-only passthrough to a named ``app_core.services`` read function.
 
@@ -929,6 +934,7 @@ _CANONICAL_COMMAND_SPECS: list[tuple[str, Callable[[Mapping[str, Any], ActionCon
     ("list_rate_plans", _read_list_rate_plans, True, "", False, False),
     ("search_inventory", _read_search_inventory, True, "", False, False),
     ("list_meals", _read_list_meals, True, "", False, False),
+    ("get_business_profile", _read_business_profile, True, "", False, False),
     # R14 alias: `get_menu_info` converges on the canonical `list_meals`.
     ("get_menu_info", _read_list_meals, True, "", False, False),
     # Generic read-only passthrough for read operations not in R1-R14; still

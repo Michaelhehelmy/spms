@@ -275,6 +275,11 @@ def test_nightly_maintenance_script(clean_db, tmp_path):
     assert result["ok"] is True
     assert len(result["enqueued"]) == 3
     assert (tmp_path / "nightly.db").exists()
+    # Same-day re-run: idempotent, no duplicate jobs, nothing left to process.
+    again = module.run_nightly(backup_to=str(tmp_path / "nightly.db"), day="2026-02-02")
+    assert again["ok"] is True
+    assert [j["id"] for j in again["enqueued"]] == [j["id"] for j in result["enqueued"]]
+    assert again["worker"]["processed"] == 0
 
 
 # ── Postgres execute guards (Phase 3.7) ────────────────────────────────
@@ -461,3 +466,45 @@ def test_traceparent_parsing_and_propagation():
     ctx2, token2 = tracing.start_span("garbage")
     assert len(ctx2["trace_id"]) == 32
     tracing.reset_span(token2)
+
+
+# ── Business profile / assistant business-type awareness (Phase 4.1+) ──
+
+
+def test_business_profile_from_catalog(clean_db):
+    profile = services.get_business_profile()
+    assert profile["business_type"] in {
+        "hotel", "camp", "retail", "fnb", "services", "rental", "experiences", "mixed"
+    }
+    assert profile["product_types"], "seeded catalog should be summarized"
+    assert profile["business_type_source"] == "derived_from_catalog"
+    assert profile["currency"]
+    assert "contact" in profile and "operations" in profile
+    # No secrets ever leak into the profile.
+    assert "assistant_llm_api_key" not in json.dumps(profile)
+
+    services.set_setting("business_type", "retail")
+    explicit = services.get_business_profile()
+    assert explicit["business_type"] == "retail"
+    assert explicit["business_type_source"] == "setting"
+
+
+def test_business_profile_canonical_action_and_assistant_tool(clean_db):
+    from app_core.commands import ActionContext, execute_action
+
+    result = execute_action("get_business_profile", {}, ActionContext(source="app")).unwrap()
+    assert result["business_type"] == services.get_business_profile()["business_type"]
+
+    from app_core.assistant.tools import TOOLS
+
+    assert "get_business_profile" in TOOLS
+    tool_result = TOOLS["get_business_profile"]["fn"]({})
+    assert tool_result["business_type"] == result["business_type"]
+
+
+def test_assistant_grounding_includes_business_profile(clean_db):
+    from app_core.assistant import runtime
+
+    grounding = runtime._assistant_grounding_context("what can you do")
+    assert "Business profile" in grounding
+    assert services.get_business_profile()["business_type"] in grounding

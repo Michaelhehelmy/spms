@@ -82,3 +82,11 @@ syft*.json
 grype*.json
 .unlazy/
 oracle.key
+
+# Terraform runtime state (the provider lock file deploy/terraform/*/.terraform.lock.hcl stays tracked)
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# Model weights are never committed (downloaded/pulled at runtime)
+*.gguf
