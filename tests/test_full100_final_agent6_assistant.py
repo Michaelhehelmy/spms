@@ -29,7 +29,7 @@ def test_build_sanitized_dataset_quality_gate_modelops_failure(monkeypatch, tmp_
     assert any("too_few_records" in x for x in res["quality_issues"])
 
 
-def test_tool_list_capabilities_recovers_empty_registry(monkeypatch):
+def test_tool_list_capabilities_recovers_empty_registry(monkeypatch, clean_db):
     # covers tools.py line 62 (re-list after registering fallback tools)
     from app_core.assistant import tool_registry
 

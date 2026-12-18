@@ -7,7 +7,7 @@ import pytest
 from app_core.assistant import tools
 
 
-def test_tool_list_capabilities_missed_paths(monkeypatch):
+def test_tool_list_capabilities_missed_paths(monkeypatch, clean_db):
     # 98-99: load_brain raises
     import app_core.assistant.brain as brain
 

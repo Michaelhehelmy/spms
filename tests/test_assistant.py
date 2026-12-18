@@ -183,6 +183,11 @@ def test_tool_missing_id_errors(fn, args, err):
 
 
 def test_execute_tool_unknown_and_exception(monkeypatch):
+    from app_core.assistant import executor, tool_registry
+
+    # Looking up a dynamic tool registers it in the registry; isolate that
+    # registry so the fake tool cannot leak into later tests.
+    monkeypatch.setattr(executor, "REGISTRY", tool_registry.ToolRegistry())
     res = assistant.execute_tool("nope")
     assert "Unknown tool" in res["error"] and "available_tools" in res
 

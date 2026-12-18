@@ -14,8 +14,7 @@ from typing import Any
 
 from .brain import load_brain
 from .common import _norm_text, _token_set
-from . import tool_registry as _tool_registry_mod
-from .tool_registry import register_tools_dict
+from .tool_registry import REGISTRY, register_tools_dict
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +22,7 @@ logger = logging.getLogger(__name__)
 def _ensure_registry() -> None:
     # Lazy auto-registration; `REGISTRY` is a generated view over the one
     # unified action registry, falling back to the generated TOOLS view.
-    if _tool_registry_mod.REGISTRY.handler_ids():
+    if REGISTRY.handler_ids():
         return
     try:
         from . import tool_registry
@@ -120,7 +119,7 @@ def _resolve_tool_def(tool_id: str, brain=None) -> dict[str, Any] | None:
     _ensure_registry()
     # Backward compat: allow registered/legacy tools not yet declared in manifest.
     # Manifest remains control plane for declared tools; undeclared registered tools are allowed with flag.
-    reg = _tool_registry_mod.REGISTRY.get(tool_id)
+    reg = REGISTRY.get(tool_id)
     if reg is None:
         try:
             from .tools import TOOLS
@@ -128,13 +127,13 @@ def _resolve_tool_def(tool_id: str, brain=None) -> dict[str, Any] | None:
             spec = TOOLS.get(tool_id) or {}
             fn = spec.get("fn")
             if callable(fn):
-                _tool_registry_mod.REGISTRY.register(
+                REGISTRY.register(
                     tool_id,
                     fn,
                     meta={"description": spec.get("description", ""), "parameters": spec.get("parameters", {})},
                     source="tools.TOOLS.dynamic",
                 )
-                reg = _tool_registry_mod.REGISTRY.get(tool_id)
+                reg = REGISTRY.get(tool_id)
         except Exception:
             reg = None
     if reg is None:
@@ -229,7 +228,7 @@ def _call_registered_tool(fn, args: dict[str, Any], ctx: dict[str, Any]) -> Any:
 
 def _execute_native(defn: dict[str, Any], args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     handler_id = str(defn.get("handler") or defn.get("id") or "").strip()
-    reg = _tool_registry_mod.REGISTRY.get(handler_id)
+    reg = REGISTRY.get(handler_id)
     if reg is None:
         return {"ok": False, "error": "handler_unavailable", "tool": defn.get("id"), "handler": handler_id}
     result = _call_registered_tool(reg.fn, args, ctx)

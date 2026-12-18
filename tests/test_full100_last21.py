@@ -51,6 +51,8 @@ def test_server_132_and_395_402(clean_db):
 
 
 def test_assistant_state_pending_action_lines(clean_db, monkeypatch):
+    import os
+
     app = server.create_app(init_db=False, run_startup=False)
     monkeypatch.setattr(ar, "get_pending_action", lambda req: {"type": "x", "summary": "y"})
     monkeypatch.setattr(ar, "_assistant_allowed", lambda req: True)
@@ -58,6 +60,20 @@ def test_assistant_state_pending_action_lines(clean_db, monkeypatch):
     monkeypatch.setattr(ar.deps, "csrf_token", lambda req: "tok")
     with TestClient(app) as c:
         res = c.get("/assistant/state")
+        if res.status_code != 200:
+            flags = {
+                k: os.environ.get(k)
+                for k in (
+                    "SPMS_MODE",
+                    "SPMS_REQUIRE_UNLOCK_FOR_APP",
+                    "SPMS_CF_ACCESS_ENABLED",
+                    "SPMS_TENANT_HOST_ROUTING",
+                )
+            }
+            raise AssertionError(
+                f"status={res.status_code} body={res.text!r} flags={flags!r} "
+                f"allowed_fn={getattr(ar, '_assistant_allowed', None)!r}"
+            )
         assert res.status_code == 200
         assert res.json().get("pending_action", {}).get("type") == "x"
 

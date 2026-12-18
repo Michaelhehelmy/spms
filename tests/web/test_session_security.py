@@ -64,7 +64,9 @@ def test_samesite_none_requires_secure(client, monkeypatch):
 
 # ── Tampering ────────────────────────────────────────────────────────────
 def _assert_locked(client) -> None:
-    response = client.get("/settings/health")
+    # /orders has a handler-level unlock gate (independent of the optional
+    # SPMS_REQUIRE_UNLOCK_FOR_APP global gate).
+    response = client.get("/orders")
     assert response.status_code == 303
     assert "/unlock" in str(response.headers.get("location") or "")
 

@@ -281,6 +281,9 @@ def test_executor_branches(monkeypatch):
             return None
     monkeypatch.setattr(executor, "_ensure_registry", lambda: None)
     monkeypatch.setattr(tool_registry, "REGISTRY", tool_registry.ToolRegistry())
+    # executor imported REGISTRY by value; patch its reference too so the
+    # dynamically registered fake tool cannot leak into the real registry.
+    monkeypatch.setattr(executor, "REGISTRY", tool_registry.REGISTRY)
     fake_tools = {"dyn": {"fn": lambda args: {"ok": True}, "description": "d", "parameters": {"type": "object", "properties": {}}}}
     mod = types.ModuleType("app_core.assistant.tools")
     mod.TOOLS = fake_tools

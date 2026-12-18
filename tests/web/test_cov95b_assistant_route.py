@@ -187,7 +187,7 @@ def test_assistant_confirm_cancel_extra_branches(client, monkeypatch):
     monkeypatch.setattr(
         ar,
         "execute_pending_action",
-        lambda action, request=None, password=None, proof=None: (
+        lambda action, request=None, password=None, proof=None, **kwargs: (
             seen.update({"proof": proof or password}) or {"ok": True, "answer": "ok", "ui_actions": []}
         ),
     )

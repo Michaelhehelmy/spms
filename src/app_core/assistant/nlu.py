@@ -954,7 +954,8 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
                         sim = difflib.SequenceMatcher(None, c, tl).ratio()
                         if sim >= 0.72 or (overlap >= 0.5 and sim >= 0.6):
                             fuzzy_best = max(fuzzy_best, w * 0.45)
-        scores[intent] += fuzzy_best
+        if fuzzy_best:
+            scores[intent] += fuzzy_best
     # structural boosts
     if gid or gq or "guest #" in tl or "customer" in tl or "visitor" in tl:
         for k in (
@@ -1007,7 +1008,7 @@ def rule_classify(text: str, slots: dict | None = None) -> dict:
         scores["reservation_group_detail"] += max(scores.get("reservation_groups", 0), 1.0) + 0.4
     if (
         slots.get("reservation_id")
-        and scores.get("packages_list", 0) > 0
+        and ("package" in tl or scores.get("packages_list", 0) > 0)
         and _has_any(tl, ["on reservation", "for reservation", "applied", "reservation #", "booking #", "res #"])
     ):
         scores["reservation_packages_applied"] += max(scores.get("packages_list", 0), 1.0) + 0.5
