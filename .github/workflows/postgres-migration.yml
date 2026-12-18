@@ -25,7 +25,6 @@ jobs:
           --health-retries 5
     env:
       PYTHONPATH: src
-      PM_DATA_DIR: ${{ runner.temp }}/spms-data
       SPMS_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/spms
     steps:
       - name: Checkout
@@ -43,6 +42,7 @@ jobs:
 
       - name: Create a seeded SQLite source
         run: |
+          export PM_DATA_DIR="$RUNNER_TEMP/spms-data"
           python -c "from app_core import services; services.init_db()"
           python - "$PM_DATA_DIR/property_manager.db" <<'PY'
           import sqlite3, sys
@@ -54,6 +54,7 @@ jobs:
 
       - name: Execute verified migration (checksum per table, one transaction)
         run: |
+          export PM_DATA_DIR="$RUNNER_TEMP/spms-data"
           python scripts/migrate_sqlite_to_postgres.py \
             --sqlite "$PM_DATA_DIR/property_manager.db" \
             --postgres-url "$SPMS_POSTGRES_URL" \
@@ -73,6 +74,7 @@ jobs:
 
       - name: Rollback drill (re-import into an existing schema must roll back)
         run: |
+          export PM_DATA_DIR="$RUNNER_TEMP/spms-data"
           python scripts/migrate_sqlite_to_postgres.py \
             --sqlite "$PM_DATA_DIR/property_manager.db" \
             --postgres-url "$SPMS_POSTGRES_URL" \
@@ -97,6 +99,7 @@ jobs:
 
       - name: Execute without confirmation is refused
         run: |
+          export PM_DATA_DIR="$RUNNER_TEMP/spms-data"
           python scripts/migrate_sqlite_to_postgres.py \
             --sqlite "$PM_DATA_DIR/property_manager.db" \
             --postgres-url "$SPMS_POSTGRES_URL" \

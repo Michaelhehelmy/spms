@@ -28,13 +28,14 @@ jobs:
           cache-dependency-path: |
             requirements.txt
             requirements-dev.txt
+            requirements/ci-extra-tools.txt
             pyproject.toml
 
       - name: Install dependencies
         run: |
           python -m pip install --require-hashes -r requirements/ci-bootstrap-tools.txt
           case "${{ matrix.python-version }}" in
-            3.12) python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt -r requirements/dev-linux-cp312.txt -r requirements/e2e-linux-cp312.txt -r requirements/ci-numpy.txt ;;
+            3.12) python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt -r requirements/dev-linux-cp312.txt -r requirements/e2e-linux-cp312.txt -r requirements/ci-numpy.txt -r requirements/ci-extra-tools.txt ;;
             *) echo "Unsupported Python version for hash-pinned CI deps: ${{ matrix.python-version }}" >&2; exit 1 ;;
           esac
           python -m playwright install --with-deps chromium firefox webkit
@@ -111,6 +112,7 @@ jobs:
           cache-dependency-path: |
             requirements.txt
             requirements-dev.txt
+            requirements/ci-extra-tools.txt
             pyproject.toml
 
       - name: Install dependencies
