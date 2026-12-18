@@ -61,6 +61,12 @@ class JobStatus:
 TERMINAL_STATUSES = {JobStatus.DONE, JobStatus.DEAD}
 
 
+class JobOutcome:
+    SUCCESS = "success"
+    RETRYABLE = "retryable"
+    TERMINAL = "terminal"
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -124,6 +130,11 @@ class Job:
     # see SQLiteJobQueue.claim_next). InMemoryJobQueue always honors them.
     available_at: str | None = None
     lease_expires_at: str | None = None
+    # Claim/lease ownership (Finding 5): completion requires the current claim
+    # token so a stale worker cannot complete another worker's job.
+    claimed_by: str = ""
+    claim_token: str = ""
+    claimed_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -155,6 +166,9 @@ class Job:
             lease_expires_at=(
                 str(data["lease_expires_at"]) if data.get("lease_expires_at") not in (None, "") else None
             ),
+            claimed_by=str(data.get("claimed_by") or ""),
+            claim_token=str(data.get("claim_token") or ""),
+            claimed_at=(str(data["claimed_at"]) if data.get("claimed_at") not in (None, "") else None),
         )
 
 
@@ -179,6 +193,15 @@ class JobQueue(Protocol):
 
     def mark_failed(
         self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+    ) -> Job | None: ...
+
+    def complete_job(
+        self,
+        job_id: str,
+        outcome: str,
+        result: dict[str, Any] | None = None,
+        error: str = "",
+        claim_token: str | None = None,
     ) -> Job | None: ...
 
     def get_status(self, job_id: str) -> Job | None: ...
@@ -301,42 +324,59 @@ class InMemoryJobQueue:
             return None
 
     def mark_done(self, job_id: str, result: dict[str, Any] | None = None) -> Job | None:
-        with self._lock:
-            job = self._jobs.get(str(job_id))
-            if job is None:
-                return None
-            now = _utc_now_iso()
-            job.status = JobStatus.DONE
-            job.result = dict(result or {})
-            job.last_error = ""
-            job.available_at = None
-            job.lease_expires_at = None
-            job.updated_at = now
-            job.finished_at = now
-            return self._clone(job)
+        """Backward-compatible completion. Inspects ``result``: a dict with
+        ``ok is False`` is treated as RETRYABLE (not DONE) so a handler that
+        returns a failure result is never silently marked successful."""
+        if isinstance(result, dict) and result.get("ok") is False:
+            return self.complete_job(job_id, JobOutcome.RETRYABLE, error=str(result.get("error", "")))
+        return self.complete_job(job_id, JobOutcome.SUCCESS, result=result)
 
-    def mark_failed(
-        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+    def complete_job(
+        self,
+        job_id: str,
+        outcome: str,
+        result: dict[str, Any] | None = None,
+        error: str = "",
+        claim_token: str | None = None,
     ) -> Job | None:
         with self._lock:
             job = self._jobs.get(str(job_id))
             if job is None:
                 return None
+            # Require current claim token when a claim exists.
+            if claim_token is not None and getattr(job, "claim_token", "") and claim_token != job.claim_token:
+                return None
             now = _utc_now_iso()
             job.last_error = str(error or "")
-            job.lease_expires_at = None
             job.updated_at = now
-            can_retry = bool(retry) and int(job.attempts) < int(job.max_attempts)
-            if can_retry:
-                job.status = JobStatus.PENDING  # requeue
-                job.finished_at = None
-                # Backoff: hide the job from dequeue/claim_next until due.
-                job.available_at = _iso_after(delay_seconds) if float(delay_seconds or 0) > 0 else None
-            else:
+            job.finished_at = now
+            job.available_at = None
+            job.lease_expires_at = None
+            if outcome == JobOutcome.SUCCESS:
+                job.status = JobStatus.DONE
+                job.result = dict(result or {})
+                job.last_error = ""
+            elif outcome == JobOutcome.RETRYABLE:
+                can_retry = int(job.attempts) < int(job.max_attempts)
+                if can_retry:
+                    job.status = JobStatus.PENDING  # requeue
+                    job.finished_at = None
+                    job.last_error = str(error or "")
+                else:
+                    job.status = JobStatus.DEAD
+            else:  # TERMINAL
                 job.status = JobStatus.DEAD
-                job.available_at = None
-                job.finished_at = now
+            # release claim
+            job.claimed_by = ""
+            job.claim_token = ""
             return self._clone(job)
+
+    def mark_failed(
+        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+    ) -> Job | None:
+        return self.complete_job(
+            job_id, JobOutcome.RETRYABLE if retry else JobOutcome.TERMINAL, error=error
+        )
 
     def get_status(self, job_id: str) -> Job | None:
         with self._lock:
@@ -606,28 +646,20 @@ class SQLiteJobQueue:
             return updated
 
     def mark_done(self, job_id: str, result: dict[str, Any] | None = None) -> Job | None:
-        conn = self._connect()
-        lock = self._lock()
-        with lock:
-            job = self._get(conn, str(job_id))
-            if job is None:
-                return None
-            now = _utc_now_iso()
-            clear_sql = ", lease_expires_at=NULL" if "lease_expires_at" in self._cols(conn) else ""
-            done_sql = (
-                "UPDATE saas_jobs SET status=?, result_json=?, last_error='', updated_at=?, "
-                f"finished_at=?{clear_sql} WHERE id=?"
-            )
-            conn.execute(
-                done_sql,
-                (JobStatus.DONE, _json_dumps(dict(result or {})), now, now, job.id),
-            )
-            if not getattr(conn, "in_transaction", False):
-                conn.commit()
-            return self._get(conn, job.id)
+        """Backward-compatible completion. Inspects ``result``: a dict with
+        ``ok is False`` is treated as RETRYABLE (not DONE) so a handler that
+        returns a failure result is never silently marked successful."""
+        if isinstance(result, dict) and result.get("ok") is False:
+            return self.complete_job(job_id, JobOutcome.RETRYABLE, error=str(result.get("error", "")))
+        return self.complete_job(job_id, JobOutcome.SUCCESS, result=result)
 
-    def mark_failed(
-        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+    def complete_job(
+        self,
+        job_id: str,
+        outcome: str,
+        result: dict[str, Any] | None = None,
+        error: str = "",
+        claim_token: str | None = None,
     ) -> Job | None:
         conn = self._connect()
         lock = self._lock()
@@ -635,38 +667,61 @@ class SQLiteJobQueue:
             job = self._get(conn, str(job_id))
             if job is None:
                 return None
+            # Require current claim token when a claim exists (prevents another
+            # worker/stale caller from completing a job it does not own).
+            if claim_token is not None and job.claim_token and claim_token != job.claim_token:
+                return None
             now = _utc_now_iso()
             cols = self._cols(conn)
-            clear_sql = ", lease_expires_at=NULL" if "lease_expires_at" in cols else ""
-            can_retry = bool(retry) and int(job.attempts) < int(job.max_attempts)
-            if can_retry:
-                # Backoff delay persists only if available_at column exists;
-                # on the current schema retries are immediately claimable.
-                delay_sql = ""
-                delay_params: tuple[Any, ...] = ()
-                if float(delay_seconds or 0) > 0 and "available_at" in cols:
-                    delay_sql = ", available_at=?"
-                    delay_params = (_iso_after(delay_seconds),)
-                retry_sql = (
-                    "UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, "
-                    f"finished_at=NULL{clear_sql}{delay_sql} WHERE id=?"
-                )
-                conn.execute(
-                    retry_sql,
-                    (JobStatus.PENDING, str(error or ""), now, *delay_params, job.id),
-                )
-            else:
-                dead_sql = (
-                    "UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, "
-                    f"finished_at=?{clear_sql} WHERE id=?"
-                )
-                conn.execute(
-                    dead_sql,
-                    (JobStatus.DEAD, str(error or ""), now, now, job.id),
-                )
+            clear_claim = ", claimed_by='', claim_token=''"
+            if "claimed_at" in cols:
+                clear_claim += ", claimed_at=NULL"
+            clear_lease = ""
+            if "lease_expires_at" in cols:
+                clear_lease += ", lease_expires_at=NULL"
+            sets = ["updated_at=?", "finished_at=?"] + [clear_claim, clear_lease]
+            vals: list[Any] = [now, now]
+            if outcome == JobOutcome.SUCCESS:
+                sets.append("status=?")
+                vals.append(JobStatus.DONE)
+                sets.append("result_json=?")
+                vals.append(_json_dumps(dict(result or {})))
+                sets.append("last_error=''")
+            elif outcome == JobOutcome.RETRYABLE:
+                can_retry = int(job.attempts) < int(job.max_attempts)
+                if can_retry:
+                    sets.append("status=?")
+                    vals.append(JobStatus.PENDING)
+                    sets.append("finished_at=NULL")
+                else:
+                    sets.append("status=?")
+                    vals.append(JobStatus.DEAD)
+                sets.append("last_error=?")
+                vals.append(str(error or ""))
+            else:  # TERMINAL
+                sets.append("status=?")
+                vals.append(JobStatus.DEAD)
+                sets.append("last_error=?")
+                vals.append(str(error or ""))
+            sets.append("result_json=?")
+            vals.append(
+                _json_dumps(dict(result or {}))
+                if outcome == JobOutcome.SUCCESS
+                else (job.result_json or "{}")
+            )
+            vals.append(str(job.id))
+            sql = "UPDATE saas_jobs SET " + ", ".join(s for s in sets if s) + " WHERE id=?"
+            conn.execute(sql, tuple(vals))
             if not getattr(conn, "in_transaction", False):
                 conn.commit()
             return self._get(conn, job.id)
+
+    def mark_failed(
+        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+    ) -> Job | None:
+        return self.complete_job(
+            job_id, JobOutcome.RETRYABLE if retry else JobOutcome.TERMINAL, error=error
+        )
 
     def get_status(self, job_id: str) -> Job | None:
         conn = self._connect()

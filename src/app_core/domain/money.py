@@ -105,3 +105,33 @@ def format_money(value: Any, currency: str = "", decimals: int = 2) -> str:
 def parse_money(value: Any, default: Decimal = ZERO) -> Decimal:
     """Parse and quantize money-like input, returning a Decimal."""
     return quantize_money(to_decimal(value, default) or default)
+
+
+# ── Currency-aware minor units (integer cents for finalized amounts) ─────────
+
+CURRENCY_MINOR_UNITS: dict[str, int] = {
+    "EGP": 2,
+    "USD": 2,
+    "EUR": 2,
+    "GBP": 2,
+}
+
+
+def minor_unit_places(currency: str | None = None) -> int:
+    """Decimal places for a currency (default 2)."""
+    if not currency:
+        return 2
+    return int(CURRENCY_MINOR_UNITS.get(str(currency).upper(), 2))
+
+
+def to_minor_units(value: Any, currency: str | None = None) -> int:
+    """Convert a monetary value to integer minor units (e.g. cents), ROUND_HALF_UP."""
+    q = quantize_money(value, Decimal("1." + ("0" * minor_unit_places(currency))))
+    scale = 10 ** minor_unit_places(currency)
+    return int((q * scale).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def from_minor_units(minor: int, currency: str | None = None) -> Decimal:
+    """Convert integer minor units back to a Decimal monetary value."""
+    scale = 10 ** minor_unit_places(currency)
+    return quantize_money(Decimal(int(minor)) / Decimal(scale))

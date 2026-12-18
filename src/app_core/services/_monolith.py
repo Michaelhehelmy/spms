@@ -3172,6 +3172,12 @@ def create_reservation(
         raise ValueError("Room ID must be a positive integer.")
     if agreed_nightly_rate < 0:
         raise ValueError("Rate cannot be negative.")
+    from ..domain.money import ZERO, to_decimal, quantize_money
+
+    rate_dec = to_decimal(agreed_nightly_rate, ZERO) or ZERO
+    if rate_dec < 0:
+        raise ValueError("Rate cannot be negative.")
+    agreed_nightly_rate = float(quantize_money(rate_dec))
     try:
         d1 = datetime.strptime(ci, DATE_FMT)
         d2 = datetime.strptime(co, DATE_FMT)
@@ -3203,7 +3209,7 @@ def create_reservation(
     booking_notes = (booking_notes or notes or "").strip()
     notes = (notes or booking_notes).strip()
 
-    tax = calculate_charge_tax("accommodation", agreed_nightly_rate * nights, nights)
+    tax = calculate_charge_tax("accommodation", float(rate_dec * nights), nights)
     try:
         pricing_snapshot = resolve_reservation_pricing(
             room_id, rate_plan_id, ci, co, agreed_nightly_rate, source=source, market_segment=market_segment
@@ -4057,15 +4063,15 @@ def add_reservation_service(
         if not svc:
             raise ValueError("Unit price is required.")
         unit_price = float(svc["unit_price"] or 0)
-    try:
-        unit_price = round(float(unit_price or 0), 2)
-    except Exception:
-        raise ValueError("Invalid unit price.")
-    if unit_price < 0:
+    from ..domain.money import ZERO, to_decimal, quantize_money
+
+    unit_price_dec = to_decimal(unit_price, ZERO) or ZERO
+    if unit_price_dec < 0:
         raise ValueError("Unit price cannot be negative.")
+    unit_price = float(quantize_money(unit_price_dec))
     if svc is not None:
         taxable = bool(svc["taxable"])
-    line_net = round(unit_price * qty, 2)
+    line_net = float(unit_price_dec * qty)
     tax = _calc_service_line_tax(line_net, taxable=bool(taxable))
     with db.transaction() as conn:
         cur = conn.execute(
@@ -5033,11 +5039,18 @@ def _add_pos_item_tx(
     Batch-aware: for tracked/batched inventory items (or when batch_id provided) deduct via FEFO batches
     and record batch_id/lot_code on pos_tabs. When a sale spans multiple batches, it is split into one
     POS line/allocation per batch for exact traceability and correct void restore.
+
+    Money: price is parsed via Decimal (domain/money) to avoid float artifacts;
+    the stored unit_price is quantized to cents.
     """
+    from ..domain.money import ZERO, to_decimal, quantize_money
+
     if not isinstance(qty, int) or qty <= 0:
         raise ValueError("Quantity must be a positive integer.")
-    if price < 0:
+    price_dec = to_decimal(price, ZERO) or ZERO
+    if price_dec < 0:
         raise ValueError("Price cannot be negative.")
+    price = float(quantize_money(price_dec))
     if not desc or not desc.strip():
         raise ValueError("Description is required.")
     if inv_id is not None:
@@ -5146,7 +5159,7 @@ def _add_pos_item_tx(
             if missing:
                 raise ValueError("Insufficient ingredient stock: " + "; ".join(missing))
             cost_at_sale = round(total_cost_per_unit, 6)
-            net = price * qty
+            net = float(price_dec * qty)
             tax = calculate_charge_tax("pos", net, nights=0, taxable=True)
             cur.execute(
                 """INSERT INTO pos_tabs
@@ -5273,7 +5286,7 @@ def _add_pos_item_tx(
                 if take_int_i <= 0:
                     continue
                 take_int_i = min(take_int_i, remaining_qty)
-                net_l = price * take_int_i
+                net_l = float(price_dec * take_int_i)
                 tax_l = calculate_charge_tax("pos", net_l, nights=0, taxable=True)
                 bcost = float(b["unit_cost"] or inv["unit_cost"] or 0)
                 lot_code_val = b["lot_code"] if "lot_code" in b.keys() else None
@@ -5412,7 +5425,7 @@ def _add_pos_item_tx(
         elif overflow > 1e-9 and allow_neg:
             # No batch rows available, but negative stock allowed: aggregate fallback
             cost_at_sale = float(inv["unit_cost"] or 0)
-            net = price * qty
+            net = float(price_dec * qty)
             tax = calculate_charge_tax("pos", net, nights=0, taxable=True)
             cur.execute(
                 """INSERT INTO pos_tabs
@@ -5467,7 +5480,7 @@ def _add_pos_item_tx(
             if not allow_neg and float(inv["stock_qty"] or 0) < qty:
                 raise ValueError(f"Insufficient stock: {inv['stock_qty']} available, {qty} requested.")
             cost_at_sale = float(inv["unit_cost"] or 0)
-            net = price * qty
+            net = float(price_dec * qty)
             tax = calculate_charge_tax("pos", net, nights=0, taxable=True)
             cur.execute(
                 """INSERT INTO pos_tabs
@@ -5567,18 +5580,24 @@ def add_pos_item(reservation_id, desc, qty, price, inv_id=None, activity_id=None
 
 
 def complete_walkin_sale(items, method, notes="", payment_type="Payment"):
-    """Atomically commit walk-in POS items and a single payment."""
+    """Atomically commit walk-in POS items and a single payment.
+
+    Money: totals accumulated in Decimal (domain/money) to avoid float drift.
+    """
     if not items:
         raise ValueError("Cart is empty.")
     if not isinstance(method, str) or not method.strip():
         raise ValueError("Select a payment method.")
+    from ..domain.money import ZERO, to_decimal, quantize_money
+
     with db.transaction() as conn:
         pos_ids = []
-        total_gross = 0.0
+        total_gross_dec = ZERO
         for it in items:
             desc = (it.get("desc") or "").strip()
             qty = int(it.get("qty") or 0)
-            price = _round_money(float(it.get("price") or 0))
+            price_dec = to_decimal(it.get("price"), ZERO) or ZERO
+            price = float(quantize_money(price_dec))
             inv_id = it.get("inv_id")
             batch_id = it.get("batch_id")
             lot_code = it.get("lot_code")
@@ -5589,8 +5608,8 @@ def complete_walkin_sale(items, method, notes="", payment_type="Payment"):
             for pid0 in ids:
                 if pid0:
                     pos_ids.append(int(pid0))
-            total_gross += _round_money(res.get("gross", 0))
-        total_gross = _round_money(total_gross)
+            total_gross_dec += to_decimal(res.get("gross", 0), ZERO) or ZERO
+        total_gross = float(quantize_money(total_gross_dec))
         if total_gross <= 0:
             raise ValueError("Sale total must be positive.")
         pid, _created = _record_payment_tx(
@@ -6374,12 +6393,17 @@ def _insert_payment_ledger_tx(
     ledger_ref_type=None,
     ledger_entry_type="PAYMENT",
     ledger_description="",
+    currency="EGP",
+    staff_id="",
+    staff_name="",
+    amount_cents=0,
 ):
     """Insert one payment row and its ledger posting inside an existing transaction."""
     conn.execute(
         """INSERT INTO payments
-        (reservation_id, amount, method, payment_type, notes, idempotency_key, allocation_json, reference, shift_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (reservation_id, amount, method, payment_type, notes, idempotency_key, allocation_json, reference, shift_id,
+         currency, staff_id, staff_name, amount_cents)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             reservation_id,
             payment_amount,
@@ -6390,6 +6414,10 @@ def _insert_payment_ledger_tx(
             allocation_json,
             reference,
             shift_id,
+            currency,
+            staff_id,
+            staff_name,
+            amount_cents,
         ),
     )
     pid = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
@@ -6451,15 +6479,26 @@ def _record_payment_tx(
     auto_link_cash_shift=True,
     check_reservation=True,
     ledger_description=None,
+    currency="EGP",
+    staff_id="",
+    staff_name="",
 ):
     """Insert payment + ledger inside an existing transaction.
+
+    Stores amount (display), currency, staff attribution, and integer minor
+    units (amount_cents) in one transaction. Enforces reservation lifecycle
+    (no payment on Cancelled/No-Show/Deleted/Checked Out).
 
     Returns ``(payment_id, created)``.  ``created=False`` is durable payment
     idempotency replay; callers must not post side effects or audit a second time.
     """
-    amount = float(amount)
-    if amount <= 0:
+    from ..domain.money import ZERO, to_decimal, quantize_money, to_minor_units
+
+    amount_dec = to_decimal(amount, ZERO) or ZERO
+    if amount_dec <= 0:
         raise ValueError("Payment amount must be positive.")
+    amount = float(quantize_money(amount_dec))
+    amount_cents = to_minor_units(amount_dec, currency)
     if reservation_id is not None and not isinstance(reservation_id, int):
         raise ValueError("Invalid reservation ID.")
     idempotency_key = (idempotency_key or "").strip()
@@ -6488,6 +6527,10 @@ def _record_payment_tx(
         reference=reference,
         shift_id=shift_id,
         ledger_entry_type="PAYMENT",
+        currency=currency,
+        staff_id=staff_id,
+        staff_name=staff_name,
+        amount_cents=amount_cents,
         ledger_description=ledger_description
         or (f"{payment_type} via {method}" + (f" Res #{reservation_id}" if reservation_id else " (walk-in)")),
     )
@@ -6567,6 +6610,9 @@ def record_payment(
     reference="",
     allocation_json="{}",
     shift_id=None,
+    currency="EGP",
+    staff_id="",
+    staff_name="",
 ):
     with db.transaction() as conn:
         pid, created = _record_payment_tx(
@@ -6580,6 +6626,9 @@ def record_payment(
             reference=reference,
             allocation_json=allocation_json,
             shift_id=shift_id,
+            currency=currency,
+            staff_id=staff_id,
+            staff_name=staff_name,
         )
     if created:
         _audit("payment_record", "payment", pid, f"{amount} via {method}")
@@ -8448,9 +8497,27 @@ def report_front_desk_summary(date=None):
 
 
 def backup_now():
+    """Create a safety backup of the current tenant's database.
+
+    In strict mode (SPMS_TENANT_STRICT=1), requires a resolved non-default
+    tenant; refuses to back up the default property's DB for a hosted tenant.
+    """
+    from . import tenant as _tenant
+    from .db import TenantResolutionError
+
+    tenant_id = _tenant.get_current_tenant_id()
+    try:
+        eff = db.effective_db_path()
+    except TenantResolutionError:
+        raise
+    if _tenant._truthy_env("SPMS_TENANT_STRICT") and tenant_id == _tenant.DEFAULT_TENANT_ID:
+        raise TenantResolutionError(
+            "Refusing to back up the default database for a hosted tenant; "
+            "resolve a specific tenant first."
+        )
     _exports_dir().mkdir(exist_ok=True)
     src = db.connect()
-    dst_path = _exports_dir() / f"backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
+    dst_path = _exports_dir() / f"backup_{tenant_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
     import sqlite3 as _s
 
     dst = _s.connect(str(dst_path))
@@ -8463,7 +8530,7 @@ def backup_now():
         _storage.mirror_local_file_to_storage(dst_path, tenant_prefix=True)
     except Exception:
         pass
-    _audit("backup", "db", "", str(dst_path))
+    _audit("backup", "db", tenant_id, str(dst_path))
     return str(dst_path)
 
 

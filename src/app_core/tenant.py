@@ -315,12 +315,19 @@ def resolve_tenant_from_request(request: Any = None) -> str:
 
     Precedence (host routing enabled): exact hostname alias → tenant
     subdomain slug → opt-in header. Host routing disabled: header only.
+
+    In strict mode (SPMS_STRICT_TENANT=1), raises TenantResolutionError
+    instead of falling back to the default tenant when resolution fails.
     """
+    from .db import TenantResolutionError  # lazy to avoid import cycles
+
+    strict = _truthy_env("SPMS_STRICT_TENANT")
     headers = None
     try:
         headers = getattr(request, "headers", None) if request is not None else None
     except Exception:
         headers = None
+    resolved: str | None = None
     if tenant_host_routing_enabled() and headers is not None:
         try:
             host_value = headers.get("host")
@@ -328,11 +335,23 @@ def resolve_tenant_from_request(request: Any = None) -> str:
             host_value = None
         alias = resolve_tenant_alias(host_value)
         if alias:
-            return alias
-        slug = resolve_tenant_from_host(host_value)
-        if slug:
-            return slug
-    return resolve_tenant_from_headers(headers)
+            resolved = alias
+        else:
+            slug = resolve_tenant_from_host(host_value)
+            if slug:
+                resolved = slug
+    if resolved is None:
+        if tenant_header_enabled():
+            hdr = resolve_tenant_from_headers(headers)
+            if hdr and hdr != DEFAULT_TENANT_ID:
+                resolved = hdr
+        else:
+            resolved = None
+    if strict and resolved is None:
+        raise TenantResolutionError(
+            "Tenant resolution failed: no alias/slug/header resolved and SPMS_STRICT_TENANT=1"
+        )
+    return resolved or DEFAULT_TENANT_ID
 
 
 def tenant_diagnostics() -> dict[str, Any]:

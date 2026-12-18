@@ -24,7 +24,12 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 34
+SCHEMA_VERSION = 36
+
+
+class TenantResolutionError(RuntimeError):
+    """Raised when tenant resolution fails in strict mode (SPMS_STRICT_TENANT=1)."""
+
 
 _conn: sqlite3.Connection | None = None
 _lock = threading.RLock()
@@ -101,6 +106,17 @@ def _tenant_fallback_strict() -> bool:
         return mode.get_mode() == "cloud"
     except Exception:
         return False
+
+
+def _exec_script_atomic(conn: sqlite3.Connection, sql: str) -> None:
+    """Execute a multi-statement DDL script *inside* the caller's open
+    transaction, avoiding the implicit COMMIT that sqlite3
+    Connection.executescript() issues before running. Every statement runs
+    inside the caller's transaction so DDL + user_version bump stay atomic."""
+    for stmt in sql.split(";"):
+        stmt = stmt.strip()
+        if stmt:
+            conn.execute(stmt)
 
 
 def _open_new(db_path: Any = None) -> sqlite3.Connection:
@@ -2181,6 +2197,61 @@ def _migrate_to_34(conn):
             pass
 
 
+def _migrate_to_35(conn):
+    """v35: payments store currency, staff attribution, integer minor units.
+
+    Dual-write with amount during transition; amount_cents is the source of
+    truth for currency-aware reconciliation.
+    """
+    additions = {
+        "payments": [
+            ("currency", "TEXT NOT NULL DEFAULT 'EGP'"),
+            ("staff_id", "TEXT NOT NULL DEFAULT ''"),
+            ("staff_name", "TEXT NOT NULL DEFAULT ''"),
+            ("amount_cents", "INTEGER NOT NULL DEFAULT 0"),
+        ],
+    }
+    for table, columns in additions.items():
+        try:
+            quoted_table = _quote_sqlite_ident(table)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
+        except Exception:
+            continue
+        for col_name, col_type in columns:
+            if col_name not in cols:
+                try:
+                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
+                except Exception:
+                    pass
+
+
+def _migrate_to_36(conn):
+    """v36: saas_jobs claim/lease fields so interrupted jobs are detectable and
+    reclaimable, and completion requires the current claim identifier.
+    """
+    additions = {
+        "saas_jobs": [
+            ("claimed_by", "TEXT NOT NULL DEFAULT ''"),
+            ("claim_token", "TEXT NOT NULL DEFAULT ''"),
+            ("claimed_at", "TEXT"),
+            ("lease_expires_at", "TEXT"),
+            ("available_at", "TEXT"),
+        ],
+    }
+    for table, columns in additions.items():
+        try:
+            quoted_table = _quote_sqlite_ident(table)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
+        except Exception:
+            continue
+        for col_name, col_type in columns:
+            if col_name not in cols:
+                try:
+                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
+                except Exception:
+                    pass
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -2204,9 +2275,10 @@ def migrate():
             )
         if version == 0:
             try:
-                conn.executescript(_SCHEMA)
-                # Ensure additive scaffold migrations are present for fresh DBs too.
+                conn.execute("BEGIN IMMEDIATE")
                 try:
+                    _exec_script_atomic(conn, _SCHEMA)
+                    # Ensure additive scaffold migrations are present for fresh DBs too.
                     _migrate_to_24(conn)
                     _migrate_to_25(conn)
                     _migrate_to_26(conn)
@@ -2218,104 +2290,44 @@ def migrate():
                     _migrate_to_32(conn)
                     _migrate_to_33(conn)
                     _migrate_to_34(conn)
+                    _migrate_to_35(conn)
+                    _migrate_to_36(conn)
+                    conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
+                    ensure_runtime_indexes(conn)
+                    _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)
+                    conn.execute("COMMIT")
                 except Exception:
-                    pass
-                conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
-                ensure_runtime_indexes(conn)
-                _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                    raise
             except Exception:
                 raise
             return "created"
         if version < SCHEMA_VERSION:
             from_version = version
-            # Best-effort verified snapshot before upgrading (Phase 0.6):
-            # warn-only, never blocks startup on failure.
-            try:
-                from app_core import doctor as _doctor
-
-                _snap = _doctor.pre_migration_snapshot()
-                if not _snap.get("ok"):
-                    logger.warning("pre-migration snapshot skipped/failed: %s", _snap.get("error"))
-            except Exception:
-                logger.debug("pre-migration snapshot hook failed", exc_info=True)
-            try:
+            v = version
+            while v < SCHEMA_VERSION:
+                target = v + 1
+                step = globals().get(f"_migrate_to_{target}")
+                if step is None:
+                    raise RuntimeError(f"No migration step _migrate_to_{target}")
                 conn.execute("BEGIN IMMEDIATE")
-            except Exception:
-                pass
-            try:
-                if version < 5:
-                    _migrate_to_5(conn)
-                if version < 6:
-                    _migrate_to_6(conn)
-                if version < 7:
-                    _migrate_to_7(conn)
-                if version < 8:
-                    _migrate_to_8(conn)
-                if version < 9:
-                    _migrate_to_9(conn)
-                if version < 10:
-                    _migrate_to_10(conn)
-                if version < 11:
-                    _migrate_to_11(conn)
-                if version < 12:
-                    _migrate_to_12(conn)
-                if version < 13:
-                    _migrate_to_13(conn)
-                if version < 14:
-                    _migrate_to_14(conn)
-                if version < 15:
-                    _migrate_to_15(conn)
-                if version < 16:
-                    _migrate_to_16(conn)
-                if version < 17:
-                    _migrate_to_17(conn)
-                if version < 18:
-                    _migrate_to_18(conn)
-                if version < 19:
-                    _migrate_to_19(conn)
-                if version < 20:
-                    _migrate_to_20(conn)
-                if version < 21:
-                    _migrate_to_21(conn)
-                if version < 22:
-                    _migrate_to_22(conn)
-                if version < 23:
-                    _migrate_to_23(conn)
-                if version < 24:
-                    _migrate_to_24(conn)
-                if version < 25:
-                    _migrate_to_25(conn)
-                if version < 26:
-                    _migrate_to_26(conn)
-                if version < 27:
-                    _migrate_to_27(conn)
-                if version < 28:
-                    _migrate_to_28(conn)
-                if version < 29:
-                    _migrate_to_29(conn)
-                if version < 30:
-                    _migrate_to_30(conn)
-                if version < 31:
-                    _migrate_to_31(conn)
-                if version < 32:
-                    _migrate_to_32(conn)
-                if version < 33:
-                    _migrate_to_33(conn)
-                if version < 34:
-                    _migrate_to_34(conn)
-                conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
-                ensure_runtime_indexes(conn)
-                _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)
                 try:
+                    step(conn)
+                    conn.execute("".join(["PRAGMA user_version = ", str(int(target))]))
+                    _record_migration_meta(conn, status="upgraded_step", from_version=v, to_version=target)
                     conn.execute("COMMIT")
                 except Exception:
-                    pass
-            except Exception:
-                try:
-                    conn.execute("ROLLBACK")
-                except Exception:
-                    pass
-                raise
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                    raise
+                v = target
+            ensure_runtime_indexes(conn)
+            _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)
             return "upgraded"
         # Even on current schema, ensure helper indexes/provenance markers are present (idempotent).
         try:
