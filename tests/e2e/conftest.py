@@ -328,7 +328,12 @@ def playwright():
 def browser(playwright):
     b = playwright.chromium.launch(headless=True)
     yield b
-    b.close()
+    try:
+        b.close()
+    except Exception:
+        # Teardown must not fail the run when Chromium/the Playwright pipe
+        # already died (TargetClosedError etc.); artifacts are uploaded anyway.
+        pass
 
 
 @pytest.fixture
@@ -348,7 +353,10 @@ def context(browser, request):
             ctx.tracing.stop(path=str(art / "trace.zip"))
         except Exception:
             pass
-        ctx.close()
+        try:
+            ctx.close()
+        except Exception:
+            pass
 
 
 @pytest.fixture
@@ -368,7 +376,10 @@ def page(request, context):
                 p.screenshot(path=str(ARTIFACTS / request.node.name / "screenshot.png"), full_page=True)
             except Exception:
                 pass
-        p.close()
+        try:
+            p.close()
+        except Exception:
+            pass
         try:
             vid = p.video
             if vid and vid.path():
