@@ -9,6 +9,9 @@
     <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
     <input type="hidden" name="next" value="{{ next }}"/>
     <label>Super password<input type="password" name="password" required autofocus/></label>
+    {% if mfa_enabled %}
+    <label>Authenticator code (or backup code)<input type="text" name="otp" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" required/></label>
+    {% endif %}
     {% if turnstile_enabled and turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>{% endif %}
     <button type="submit">Unlock</button>
   </form>

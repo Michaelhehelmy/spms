@@ -28,6 +28,7 @@ import app_core.services as services_pkg
 
 def test_doctor_create_backup_missing_source_and_default_dest(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "DB_PATH", tmp_path / "missing.db")
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "missing.db")
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     res = doctor.create_backup()
     assert res["ok"] is False and "source DB not found" in res["error"]
@@ -40,6 +41,7 @@ def test_doctor_create_backup_missing_source_and_default_dest(tmp_path, monkeypa
     c.commit()
     c.close()
     monkeypatch.setattr(paths, "DB_PATH", src)
+    monkeypatch.setattr(db, "DB_PATH", src)
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr(doctor, "verify_backup_file", lambda p: {"ok": True, "path": str(p)})
     created = doctor.create_backup(None)

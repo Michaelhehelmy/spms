@@ -72,12 +72,23 @@ def _parse_bool_env(raw: str | None, default: bool) -> bool:
 
 
 def feature_enabled(name: str, default: bool = False) -> bool:
-    """Check a simple env-driven feature flag.
+    """Check a simple env-driven feature flag, bounded by the active plan.
 
     Reads SPMS_FEATURE_<NAME> where <NAME> is normalized to upper-case and
-    non-alphanumeric characters are replaced with underscores.
+    non-alphanumeric characters are replaced with underscores. A feature the
+    deployment enabled can still be denied by the subscription plan
+    (app_core.entitlements.check_feature); local mode is unrestricted.
     """
     normalized = "".join(ch if ch.isalnum() else "_" for ch in str(name).upper()).strip("_")
     if not normalized:
         return bool(default)
-    return _parse_bool_env(os.environ.get(f"{FEATURE_ENV_PREFIX}{normalized}"), default)
+    if not _parse_bool_env(os.environ.get(f"{FEATURE_ENV_PREFIX}{normalized}"), default):
+        return False
+    try:
+        from . import entitlements
+
+        if not entitlements.check_feature(normalized.lower()).get("allowed", True):
+            return False
+    except Exception:
+        pass
+    return True

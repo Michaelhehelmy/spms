@@ -174,6 +174,10 @@ class LocalFSStorage:
         """Alias for list(prefix=...)."""
         return self.list(prefix)
 
+    def apply_lifecycle_policy(self, rules: list[dict]) -> dict:
+        """No-op for the local backend: retention is the operator's job on disk."""
+        return {"applied": False, "backend": "local", "reason": "lifecycle_policies_are_object_store_only", "rules": rules}
+
 
 class R2StorageBackend:
     """Cloudflare R2/S3-compatible storage backend (optional dependency).
@@ -361,6 +365,42 @@ class R2StorageBackend:
     def list_prefix(self, prefix: str = "") -> list[str]:
         return self.list(prefix)
 
+    def apply_lifecycle_policy(self, rules: list[dict]) -> dict:
+        """Apply object-lifecycle/retention rules to the bucket (idempotent).
+
+        ``rules`` is a provider-neutral list of
+        ``{"id": str, "prefix": str, "expire_days": int}`` (optionally
+        ``"abort_incomplete_multipart_days"``). Returns
+        ``{"applied": True, "backend": "r2", "rule_count": N}``.
+        """
+        aws_rules = []
+        for idx, rule in enumerate(rules or []):
+            try:
+                expire_days = int(rule.get("expire_days") or 0)
+            except (TypeError, ValueError):
+                expire_days = 0
+            if expire_days <= 0:
+                continue
+            entry = {
+                "ID": str(rule.get("id") or f"spms-rule-{idx + 1}")[:255],
+                "Status": "Enabled",
+                "Filter": {"Prefix": _normalize_key(rule.get("prefix") or "")},
+                "Expiration": {"Days": expire_days},
+            }
+            try:
+                abort_days = int(rule.get("abort_incomplete_multipart_days") or 0)
+            except (TypeError, ValueError):
+                abort_days = 0
+            if abort_days > 0:
+                entry["AbortIncompleteMultipartUpload"] = {"DaysAfterInitiation": abort_days}
+            aws_rules.append(entry)
+        if not aws_rules:
+            return {"applied": False, "backend": "r2", "reason": "no_valid_rules", "rule_count": 0}
+        self._s3().put_bucket_lifecycle_configuration(
+            Bucket=self.bucket, LifecycleConfiguration={"Rules": aws_rules}
+        )
+        return {"applied": True, "backend": "r2", "rule_count": len(aws_rules)}
+
 
 _default_storage: StorageBackend | None = None
 
@@ -446,7 +486,7 @@ def storage_key_for_artifact(kind: str, name: str, *, tenant_prefix: bool | None
     return base
 
 
-def mirror_local_file_to_storage(path: str | Path, *, key: str | None = None) -> str | None:
+def mirror_local_file_to_storage(path: str | Path, *, key: str | None = None, tenant_prefix: bool | None = None) -> str | None:
     """Best-effort mirror of a local file to the configured storage backend.
 
     - Local backend: no-op, returns local path.
@@ -457,7 +497,7 @@ def mirror_local_file_to_storage(path: str | Path, *, key: str | None = None) ->
     if not local.exists() or not local.is_file():
         return None
     backend_name = _selected_storage_backend()
-    resolved_key = _normalize_key(key) if key else storage_key_for_local_path(local)
+    resolved_key = _normalize_key(key) if key else storage_key_for_local_path(local, tenant_prefix=tenant_prefix)
     if not resolved_key:
         resolved_key = _normalize_key(local.name)
     if backend_name in ("", "local", "fs", "filesystem", "default"):

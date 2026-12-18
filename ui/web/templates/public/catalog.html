@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  {% include "public/_head.html" %}
+</head>
+<body>{% include "public/_flash.html" %}
+{% include "public/_bar.html" %}
+<div class="public-wrap">
+  <section>
+    <h1 style="font-size:clamp(1.7rem,5vw,2.4rem)">Catalog</h1>
+    <p class="muted">Everything {{ property.name }} offers: stays, services, activities, and more.</p>
+    <form method="get" action="/public/catalog" class="public-form" style="margin:12px 0">
+      <label class="field">Search<input name="q" value="{{ query }}" placeholder="Name, SKU, barcode"/></label>
+      <label class="field">Type
+        <select name="type">
+          <option value="">All types</option>
+          {% for t in types %}<option value="{{ t }}" {% if t == filter_type %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="field">Category
+        <select name="category">
+          <option value="">All categories</option>
+          {% for c in categories %}<option value="{{ c }}" {% if c == filter_category %}selected{% endif %}>{{ c }}</option>{% endfor %}
+        </select>
+      </label>
+      <div class="field" style="justify-content:flex-end"><button>Filter</button></div>
+    </form>
+    {% if not products %}<p class="muted">No products match these filters yet.</p>{% endif %}
+    <div class="public-grid">
+      {% for p in products %}
+      <article class="public-card">
+        <a class="room-link" href="/public/catalog/{{ p.id }}">
+          <div class="media">
+            {% if p.image_path %}<img src="/media/{{ p.image_path }}" alt="{{ p.name }}" loading="lazy"/>{% else %}{{ (p.category or p.type or 'Item')[:18] }}{% endif %}
+          </div>
+          <div class="pad">
+            <h3>{{ p.name }}</h3>
+            {% if p.description %}<p class="muted">{{ p.description[:140] }}{% if p.description|length > 140 %}…{% endif %}</p>{% endif %}
+            <div class="amenities">
+              <span class="amenity">{{ p.type }}</span>
+              {% if p.category %}<span class="amenity">{{ p.category }}</span>{% endif %}
+              {% if p.track_stock %}<span class="amenity">{{ 'In stock' if (p.stock_qty or 0) > 0 else 'Out of stock' }}</span>{% endif %}
+            </div>
+            <div class="spacer"></div>
+            <p class="public-price">{{ "%.2f"|format(p.base_price or 0) }} {{ property.currency }}</p>
+          </div>
+        </a>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+</body>
+</html>

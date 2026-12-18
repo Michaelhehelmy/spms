@@ -11,6 +11,7 @@ Safety notes:
 """
 
 import logging
+import os
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 
 _conn: sqlite3.Connection | None = None
 _lock = threading.RLock()
@@ -64,7 +65,11 @@ def effective_db_path() -> Any:
     the dir, then init_db creates the file). Unprovisioned tenant keys fall
     back to DB_PATH (legacy scaffold behavior for header-resolved tenants);
     host routing additionally 404s unprovisioned tenants at the web edge.
-    Any resolution failure falls back to DB_PATH.
+
+    In cloud mode (or with SPMS_TENANT_STRICT=1) the fallback is refused with
+    RuntimeError instead: silently serving the default tenant's data to an
+    unprovisioned tenant would be a cross-tenant leak. Set
+    SPMS_TENANT_STRICT=0 to restore the legacy fallback explicitly.
     """
     try:
         from . import tenant as _tenant
@@ -73,11 +78,29 @@ def effective_db_path() -> Any:
         if key == _tenant.DEFAULT_TENANT_ID:
             return DB_PATH
         tenant_path = paths.tenant_db_path(key)
-        if tenant_path.exists() or tenant_path.parent.exists():
-            return tenant_path
-        return DB_PATH
     except Exception:
         return DB_PATH
+    if tenant_path.exists() or tenant_path.parent.exists():
+        return tenant_path
+    if _tenant_fallback_strict():
+        raise RuntimeError(
+            f"Tenant {key!r} is not provisioned; refusing to fall back to the default database "
+            "(cross-tenant safety). Set SPMS_TENANT_STRICT=0 to allow the legacy fallback."
+        )
+    return DB_PATH
+
+
+def _tenant_fallback_strict() -> bool:
+    """True when an unprovisioned tenant must not silently use the default DB."""
+    raw = os.environ.get("SPMS_TENANT_STRICT")
+    if raw is not None and str(raw).strip():
+        return str(raw).strip().lower() in ("1", "true", "yes", "on")
+    try:
+        from . import mode
+
+        return mode.get_mode() == "cloud"
+    except Exception:
+        return False
 
 
 def _open_new(db_path: Any = None) -> sqlite3.Connection:
@@ -2123,6 +2146,23 @@ def _migrate_to_32(conn):
         logger.debug("products catalog migration failed", exc_info=True)
 
 
+def _migrate_to_33(conn):
+    """v33: unified orders/order_items (web storefront) + generic pricing rules."""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orders'"
+    ).fetchone() and conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pricing_rules'"
+    ).fetchone():
+        return
+    try:
+        from app_core.services import pricing, web_orders
+
+        web_orders.apply_orders_schema(conn)
+        pricing.apply_pricing_schema(conn)
+    except Exception:
+        logger.debug("orders/pricing schema migration failed", exc_info=True)
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -2158,6 +2198,7 @@ def migrate():
                     _migrate_to_30(conn)
                     _migrate_to_31(conn)
                     _migrate_to_32(conn)
+                    _migrate_to_33(conn)
                 except Exception:
                     pass
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
@@ -2239,6 +2280,8 @@ def migrate():
                     _migrate_to_31(conn)
                 if version < 32:
                     _migrate_to_32(conn)
+                if version < 33:
+                    _migrate_to_33(conn)
                 conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                 ensure_runtime_indexes(conn)
                 _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)

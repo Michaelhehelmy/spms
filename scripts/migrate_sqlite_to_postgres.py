@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Dry-run SQLite -> Postgres migration report for SPMS (P3 cloud prep).
+"""SQLite -> Postgres migration tool for SPMS (dry-run by default).
 
 SAFE BY DEFAULT:
 - Reads SQLite schema/counts/checksums and outputs a migration report.
 - Dry-run is the default mode. No database writes are performed.
-- `--execute` is an explicit guard: it refuses destructive/real writes unless a
-  reviewed Postgres write path is implemented. Currently execute mode is a
-  safe refusal/no-op with a clear report.
+- ``--execute`` requires BOTH a Postgres URL and an explicit
+  ``--confirm MIGRATE`` token, plus the optional ``psycopg`` driver.
+- Execute copies every table into a staging schema inside ONE Postgres
+  transaction, verifies per-table SHA-256 content checksums against SQLite,
+  and rolls the whole import back on any mismatch/error (schema included).
 
 Examples:
   python3 scripts/migrate_sqlite_to_postgres.py
   python3 scripts/migrate_sqlite_to_postgres.py --sqlite /path/to/property_manager.db --json
-  python3 scripts/migrate_sqlite_to_postgres.py --postgres-url postgres://... --execute  # explicit opt-in, still refused until implemented
+  python3 scripts/migrate_sqlite_to_postgres.py --postgres-url postgresql://... --execute --confirm MIGRATE
 """
 
 from __future__ import annotations
@@ -20,8 +22,12 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
+import time
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -307,26 +313,268 @@ def collect_report(sqlite_path: Path, *, include_checksums: bool = True) -> dict
         conn.close()
 
 
-def _execute_postgres(report: dict[str, Any], postgres_url: str) -> dict[str, Any]:
-    """Explicitly guarded execute path.
+_PG_TYPE_MAP = {
+    "INTEGER": "BIGINT",
+    "INT": "BIGINT",
+    "BIGINT": "BIGINT",
+    "REAL": "DOUBLE PRECISION",
+    "FLOAT": "DOUBLE PRECISION",
+    "DOUBLE": "DOUBLE PRECISION",
+    "NUMERIC": "NUMERIC",
+    "DECIMAL": "NUMERIC",
+    "TEXT": "TEXT",
+    "VARCHAR": "TEXT",
+    "CHAR": "TEXT",
+    "CLOB": "TEXT",
+    "BLOB": "BYTEA",
+    "BOOLEAN": "BOOLEAN",
+    "DATE": "DATE",
+    "DATETIME": "TIMESTAMP",
+    "TIMESTAMP": "TIMESTAMP",
+}
 
-    SAFETY: destructive/real Postgres writes are NOT implemented. This function
-    always refuses execution and performs no writes.
+
+def _quote_pg(identifier: str) -> str:
+    name = str(identifier)
+    if not name or "\x00" in name:
+        raise ValueError("invalid empty/NUL Postgres identifier")
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _pg_type(sqlite_type: str | None) -> str:
+    base = re.split(r"[\s(]", str(sqlite_type or "").strip().upper(), maxsplit=1)[0]
+    return _PG_TYPE_MAP.get(base, "TEXT")
+
+
+def _pg_default(raw: Any) -> str | None:
+    """Only carry over defaults that are unambiguous across engines."""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s or s.lower() == "null":
+        return None
+    if s.lower() in ("current_timestamp", "current_date", "current_time"):
+        return s.upper()
+    if re.fullmatch(r"-?\d+(\.\d+)?", s):
+        return s
+    if (s.startswith("'") and s.endswith("'")) or (s.startswith('"') and s.endswith('"')):
+        return "'" + s[1:-1].replace("'", "''") + "'"
+    return None
+
+
+def _pg_create_table_sql(schema: str, table: str, columns: list[dict[str, Any]]) -> str:
+    defs = []
+    for col in columns:
+        piece = f"{_quote_pg(col['name'])} {_pg_type(col.get('type'))}"
+        if col.get("notnull"):
+            piece += " NOT NULL"
+        default = _pg_default(col.get("default"))
+        if default is not None:
+            piece += f" DEFAULT {default}"
+        defs.append(piece)
+    if not defs:
+        raise ValueError(f"table {table!r} has no columns")
+    return f"CREATE TABLE {_quote_pg(schema)}.{_quote_pg(table)} ({', '.join(defs)})"
+
+
+def _canon_value(value: Any) -> Any:
+    """Normalize engine-specific Python values for cross-engine checksums."""
+    if isinstance(value, memoryview):
+        value = value.tobytes()
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).hex()
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    return value
+
+
+def _require_psycopg():
+    try:
+        import psycopg  # type: ignore
+    except Exception as e:  # pragma: no cover - depends on optional install
+        raise RuntimeError(
+            "Postgres execute path requires the optional dependency 'psycopg' "
+            "(pip install 'psycopg[binary]'). Install it or keep using dry-run."
+        ) from e
+    return psycopg
+
+
+def _execute_postgres(
+    report: dict[str, Any],
+    postgres_url: str,
+    *,
+    schema: str = "spms_import",
+    confirm: str | None = None,
+) -> dict[str, Any]:
+    """Copy all SQLite tables into a Postgres staging schema with verified checksums.
+
+    Runs in ONE transaction: any checksum mismatch or error rolls back the whole
+    import (including a schema created by this run). Requires ``--confirm MIGRATE``.
     """
-    # Strong guard: never perform writes from this scaffold.
-    _ = (report, postgres_url)
-    raise NotImplementedError(
-        "REFUSED: Postgres write execution is not implemented. "
-        "This script is a dry-run/reporting scaffold only; no destructive writes were performed. "
-        "To proceed, implement a reviewed, tested migration path with explicit confirmations and backups."
-    )
+    if str(confirm or "").strip().upper() != "MIGRATE":
+        raise ValueError(
+            "Refusing to execute: pass --confirm MIGRATE to acknowledge the write. No writes performed."
+        )
+    tables = report.get("tables") or []
+    if not tables:
+        raise ValueError("Nothing to migrate: no tables were collected from the SQLite source.")
+    schema = str(schema or "spms_import").strip()
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", schema):
+        raise ValueError(f"invalid Postgres schema name: {schema!r}")
+    psycopg = _require_psycopg()
+    src_path = Path(str((report.get("source") or {}).get("path") or ""))
+    src = _connect_sqlite(src_path)
+    started = time.time()
+    per_table: list[dict[str, Any]] = []
+    try:
+        with psycopg.connect(postgres_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM information_schema.schemata WHERE schema_name=%s", (schema,)
+                )
+                schema_existed = cur.fetchone() is not None
+                if not schema_existed:
+                    cur.execute(f"CREATE SCHEMA {_quote_pg(schema)}")
+                for table in tables:
+                    name = str(table.get("name"))
+                    columns = table.get("columns") or []
+                    col_names = [str(c["name"]) for c in columns]
+                    if not col_names:
+                        continue
+                    pk_cols = [str(c["name"]) for c in columns if c.get("pk")] or col_names
+                    select_sql = (
+                        "SELECT "
+                        + ", ".join(_quote_ident(c) for c in col_names)
+                        + " FROM "
+                        + _quote_ident(name)
+                        + " ORDER BY "
+                        + ", ".join(_quote_ident(c) for c in pk_cols)
+                    )
+                    cur.execute(_pg_create_table_sql(schema, name, columns))
+                    copy_sql = (
+                        f"COPY {_quote_pg(schema)}.{_quote_pg(name)} "
+                        f"({', '.join(_quote_pg(c) for c in col_names)}) FROM STDIN"
+                    )
+                    rows_copied = 0
+                    src_rows = src.execute(select_sql)
+                    with cur.copy(copy_sql) as copy:
+                        for row in src_rows:
+                            copy.write_row(tuple(row))
+                            rows_copied += 1
+                    # Cross-engine content verification in the same order.
+                    src_iter = src.execute(select_sql)
+                    verify_sql = (
+                        f"SELECT {', '.join(_quote_pg(c) for c in col_names)} "
+                        f"FROM {_quote_pg(schema)}.{_quote_pg(name)} "
+                        f"ORDER BY {', '.join(_quote_pg(c) for c in pk_cols)}"
+                    )
+                    cur.execute(verify_sql)
+                    h_src = hashlib.sha256()
+                    h_pg = hashlib.sha256()
+                    n_src = n_pg = 0
+                    while True:
+                        batch = cur.fetchmany(1000)
+                        if not batch:
+                            break
+                        for row in batch:
+                            obj = {col_names[i]: _canon_value(row[i]) for i in range(len(col_names))}
+                            h_pg.update(json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str).encode())
+                            h_pg.update(b"\n")
+                            n_pg += 1
+                        for row in src_iter.fetchmany(len(batch)):
+                            obj = {col_names[i]: _canon_value(row[i]) for i in range(len(col_names))}
+                            h_src.update(json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str).encode())
+                            h_src.update(b"\n")
+                            n_src += 1
+                    for row in src_iter.fetchmany(1000):
+                        obj = {col_names[i]: _canon_value(row[i]) for i in range(len(col_names))}
+                        h_src.update(json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str).encode())
+                        h_src.update(b"\n")
+                        n_src += 1
+                    match = h_src.hexdigest() == h_pg.hexdigest() and n_src == n_pg
+                    per_table.append(
+                        {
+                            "table": name,
+                            "rows_copied": rows_copied,
+                            "rows_source": n_src,
+                            "rows_target": n_pg,
+                            "checksum_match": bool(match),
+                        }
+                    )
+                    if not match:
+                        raise RuntimeError(
+                            f"checksum mismatch for table {name!r} "
+                            f"(source rows={n_src}, target rows={n_pg}); rolling back"
+                        )
+                    # Preserve id continuity for single-column integer PKs.
+                    if len(pk_cols) == 1:
+                        pk = pk_cols[0]
+                        pk_type = next((c.get("type") for c in columns if c["name"] == pk), "")
+                        if _pg_type(pk_type) in ("BIGINT", "NUMERIC"):
+                            seq = f"{schema}_{name}_{pk}_seq"[:63]
+                            create_seq_sql = f"CREATE SEQUENCE {_quote_pg(schema)}.{_quote_pg(seq)}"
+                            cur.execute(create_seq_sql)
+                            setval_sql = (
+                                f"SELECT setval(%s, COALESCE((SELECT MAX({_quote_pg(pk)}) "
+                                f"FROM {_quote_pg(schema)}.{_quote_pg(name)}), 0) + 1, false)"
+                            )
+                            cur.execute(setval_sql, (f"{schema}.{seq}",))
+                            cur.execute(
+                                f"ALTER TABLE {_quote_pg(schema)}.{_quote_pg(name)} "
+                                f"ALTER COLUMN {_quote_pg(pk)} SET DEFAULT nextval(%s)",
+                                (f"{schema}.{seq}",),
+                            )
+        return {
+            "ok": True,
+            "mode": "execute",
+            "schema": schema,
+            "schema_created": not schema_existed,
+            "tables": per_table,
+            "tables_migrated": len(per_table),
+            "checksums_verified": all(t["checksum_match"] for t in per_table),
+            "rollback_performed": False,
+            "write_performed": True,
+            "duration_s": round(time.time() - started, 3),
+            "restore_guidance": (
+                "Take a Postgres dump before relying on the import "
+                "(pg_dump --format=custom ... > pre-import.dump) and restore with pg_restore. "
+                "The SQLite source remains untouched and is the rollback copy."
+            ),
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "mode": "execute",
+            "schema": schema,
+            "tables": per_table,
+            "tables_migrated": len(per_table),
+            "checksums_verified": False,
+            "rollback_performed": True,
+            "rollback_reason": f"{type(exc).__name__}: {exc}",
+            "write_performed": False,
+            "duration_s": round(time.time() - started, 3),
+        }
+    finally:
+        src.close()
+
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Dry-run SQLite -> Postgres migration report (safe by default)")
+    ap = argparse.ArgumentParser(description="SQLite -> Postgres migration (dry-run default; verified transactional execute)")
     ap.add_argument("--sqlite", default=None, help="Path to SQLite DB (default: configured PM DB path)")
-    ap.add_argument("--postgres-url", default=None, help="Postgres URL (NOT used unless --execute is set)")
-    ap.add_argument("--execute", action="store_true", help="EXPLICIT opt-in: attempt Postgres write path (scaffold blocks writes)")
+    ap.add_argument("--postgres-url", default=None, help="Postgres URL (required with --execute)")
+    ap.add_argument("--execute", action="store_true", help="Copy data into Postgres (requires URL + --confirm MIGRATE)")
+    ap.add_argument(
+        "--confirm",
+        default=None,
+        metavar="TOKEN",
+        help="Explicit confirmation token for writes: MIGRATE",
+    )
+    ap.add_argument("--schema", default="spms_import", help="Postgres staging schema (default: spms_import)")
     ap.add_argument("--no-checksums", action="store_true", help="Skip per-table content checksums (faster)")
     ap.add_argument("--json", action="store_true", help="Emit JSON report")
     ap.add_argument("--out", default=None, help="Write JSON report to file (also prints summary unless --json)")
@@ -375,30 +623,32 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.execute:
         report["warnings"] = list(report.get("warnings") or [])
-        report["warnings"].append(
-            "EXECUTE GUARD: --execute requested; this scaffold refuses all destructive Postgres writes."
-        )
+        report["warnings"].append("EXECUTE requested: writes are transactional and checksum-verified.")
         if not postgres_url:
             report["ok"] = False
             report["error"] = "Refusing to execute: --postgres-url (or SPMS_POSTGRES_URL) is required with --execute. No writes performed."
             report["mode"] = "execute-blocked"
+        elif not args.confirm:
+            report["ok"] = False
+            report["error"] = "Refusing to execute: pass --confirm MIGRATE to acknowledge the write. No writes performed."
+            report["mode"] = "execute-blocked"
         else:
             try:
-                exec_result = _execute_postgres(report, postgres_url)
-                # Defensive: even if a future implementation returns, never mark writes without explicit flag.
-                report["execution"] = exec_result
-                report["target"]["write_performed"] = bool(exec_result.get("write_performed")) if isinstance(exec_result, dict) else False
-                if report["target"]["write_performed"]:
-                    report["ok"] = False
-                    report["mode"] = "execute-blocked"
-                    report["error"] = "Refusing to trust execution result: write_performed reported but execute path is not approved."
-                else:
-                    report["mode"] = "execute"
+                exec_result = _execute_postgres(
+                    report, postgres_url, schema=args.schema, confirm=args.confirm
+                )
             except Exception as e:
+                exec_result = {"ok": False, "rollback_performed": True, "rollback_reason": str(e), "write_performed": False}
+            report["execution"] = exec_result
+            report["target"]["write_performed"] = bool(exec_result.get("write_performed"))
+            report["target"]["schema"] = exec_result.get("schema")
+            if exec_result.get("ok"):
+                report["mode"] = "execute"
+                report["ok"] = True
+            else:
                 report["ok"] = False
-                report["error"] = str(e)
                 report["mode"] = "execute-blocked"
-                report["target"]["write_performed"] = False
+                report["error"] = exec_result.get("rollback_reason") or "execute failed; rolled back"
     else:
         if postgres_url:
             report.setdefault("warnings", []).append("Postgres URL provided but --execute not set; no writes performed.")

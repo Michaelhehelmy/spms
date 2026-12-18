@@ -263,7 +263,7 @@ See `docs/TROUBLESHOOTING.md`.
 - **Container image (GHCR):** multi-arch image published by `.github/workflows/release-container.yml` to `ghcr.io/michaelhehelmy/spms` (run with `--workers 1`, persistent `PM_DATA_DIR`).
 - **Native binaries:** Nuitka builds via `.github/workflows/release-native.yml` (Windows `.exe`, Linux binary/AppImage/tar.gz, macOS `.dmg`). See `docs/NATIVE_BUILDS.md`.
 - **PWA / installable web app:** manifest, icons, and a minimal service worker are served from `ui/web/static/` for “Add to Home Screen / Install app” (best over HTTPS for non-localhost).
-- **Kubernetes/Helm:** chart skeleton in `deploy/helm/spms` (single-replica, SQLite-safe `--workers 1`, persistent data volume, probes).
+- **Kubernetes/Helm:** chart in `deploy/helm/spms` (single-replica, SQLite-safe `--workers 1`, persistent data volume, probes, ingress, `values.schema.json`). Cloudflare edge IaC template in `deploy/terraform/cloudflare`; alert rules and Grafana dashboard in `deploy/monitoring`.
 - **Linux packages scaffolds:** Debian/Ubuntu `.deb` (`deploy/packaging/deb/build-deb.sh`) and RPM (`deploy/packaging/rpm/build-rpm.sh`, `SPECS/spms.spec`) with `spms-web` systemd service and `/etc/spms/spms.env`.
 - **Android WebView wrapper scaffold:** `deploy/mobile/android-webview/` (configurable SPMS URL; reuse web UI/PWA).
 - **Planned/optional (external/signing/hardening):** Windows/macOS installers (signed/notarized), TWA/store packaging. Details and roadmap: `docs/PACKAGING.md`.
@@ -272,6 +272,10 @@ See `docs/TROUBLESHOOTING.md`.
 
 - `assistant.md` — assistant capabilities, grounded/read-only behavior, evolution and plan.
 - `docs/PACKAGING.md` — packaging/distribution formats, modularization boundaries, and implementation roadmap/status.
+- `docs/OBSERVABILITY.md` — metrics endpoint, Prometheus alerts, SLOs, logs, runbook index.
+- `docs/SAAS_BETA.md` — hosted-beta checklist and legal/compliance outlines.
+- `docs/RESTORE_REHEARSAL.md` — quarterly restore drill checklist.
+- `docs/adr/` — architecture decision records (tenancy, product model, storage/backups, deployment modes, entitlements).
 - `docs/NATIVE_BUILDS.md` — Nuitka/native standalone build and release packaging guidance (GitHub Releases assets auto-detected by landing page). Landing page lives in `website/` and can also accept uploaded JSON issue reports via Cloudflare Pages Function (`website/functions/api/report.js`) when configured with secrets (e.g. `REPORT_GITHUB_TOKEN`, optional `REPORT_GITHUB_REPO`/`REPORT_GITHUB_LABELS`) to create GitHub issues for maintainers.
 - `docs/PRODUCTION_ROADMAP.md` — phased P0–P3 production hardening/operations roadmap and checklist.
 - `docs/DEPLOYMENT.md` — local/LAN/remote deployment, reverse proxy + HTTPS, systemd/Docker guidance.

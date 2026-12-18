@@ -111,9 +111,13 @@ def _normalize_mode(mode_value: str | None) -> str:
 
 
 def get_plan(mode: str | None = None) -> dict[str, Any]:
-    """Return the plan dict for the given/current mode."""
+    """Return the plan dict for the given/current mode.
+
+    In hosted modes the active tenant's ``plan_name`` (control plane) wins over
+    the mode default; unknown plan names fall back to the mode default.
+    """
     active_mode = _normalize_mode(mode)
-    plan_name = MODE_DEFAULT_PLAN.get(active_mode, "local_free")
+    plan_name = _plan_name_for_context(active_mode) if mode is None else MODE_DEFAULT_PLAN.get(active_mode, "local_free")
     plan = PLAN_DEFINITIONS.get(plan_name, PLAN_DEFINITIONS["local_free"])
     # Return a copy to prevent accidental mutation of module constants.
     return {
@@ -123,6 +127,24 @@ def get_plan(mode: str | None = None) -> dict[str, Any]:
         "unlimited": bool(plan["unlimited"]),
         "mode": active_mode,
     }
+
+
+def _plan_name_for_context(active_mode: str) -> str:
+    """Resolve the plan name: tenant plan in hosted modes, mode default otherwise."""
+    default = MODE_DEFAULT_PLAN.get(active_mode, "local_free")
+    if active_mode == "local":
+        return default
+    try:
+        from . import tenant
+
+        key = tenant.get_current_tenant_id() or tenant.DEFAULT_TENANT_ID
+        row = tenant.get_tenant(key)
+        name = str((row or {}).get("plan_name") or "").strip()
+        if name in PLAN_DEFINITIONS:
+            return name
+    except Exception:
+        pass
+    return default
 
 
 def _safe_count(sql: str, params: tuple[Any, ...] = ()) -> int | None:
@@ -143,13 +165,53 @@ def _safe_count(sql: str, params: tuple[Any, ...] = ()) -> int | None:
         return None
 
 
-def usage_snapshot(tenant_id: str | None = None) -> dict[str, Any]:
-    """Return current usage counts from DB (best-effort).
+def _storage_usage() -> tuple[int | None, float | None]:
+    """Best-effort (uploads, storage_mb) from the configured storage backend.
 
-    tenant_id is accepted for future multi-tenant scaffolding; currently ignored
-    in single-tenant/local mode.
+    Counts artifact files (media/exports/invoices/support reports), not the
+    SQLite database itself. Returns (None, None) when the backend cannot be
+    scanned cheaply (e.g. R2 without credentials); callers stay permissive.
     """
-    counts: dict[str, int | None] = {}
+    try:
+        from pathlib import Path
+
+        from . import mode as _mode
+        from . import storage, tenant
+
+        backend = storage.get_storage()
+        prefix = ""
+        if _mode.get_mode() in ("demo", "cloud"):
+            tid = tenant.get_current_tenant_id() or tenant.DEFAULT_TENANT_ID
+            prefix = f"tenants/{tid}/"
+        artifact_prefixes = ("media", "exports", "invoices", "support_reports")
+        keys: list[str] = []
+        for artifact in artifact_prefixes:
+            try:
+                keys.extend(backend.list(f"{prefix}{artifact}"))
+            except Exception:
+                continue
+        uploads = len(keys)
+        base = getattr(backend, "base_dir", None)
+        if base is None:
+            # Remote backend: count is enough; byte accounting needs per-object HEADs.
+            return uploads, None
+        base_path = Path(base)
+        total = 0
+        for key in keys:
+            try:
+                p = base_path / key
+                if p.is_file():
+                    total += p.stat().st_size
+            except Exception:
+                continue
+        return uploads, round(total / (1024 * 1024), 2)
+    except Exception:
+        return None, None
+
+
+def usage_snapshot(tenant_id: str | None = None) -> dict[str, Any]:
+    """Return current usage counts from DB (best-effort)."""
+    counts: dict[str, int | float | None] = {}
     # Each resource maps to a best-effort query. Missing tables return None.
     queries = {
         "rooms": "SELECT COUNT(*) FROM rooms",
@@ -169,8 +231,10 @@ def usage_snapshot(tenant_id: str | None = None) -> dict[str, Any]:
         )
     except Exception:
         counts["assistant_requests"] = None
-    # Storage usage is not cheaply computed here; leave unknown (permissive in local scaffold).
-    counts.setdefault("storage_mb", None)
+    # Uploads + storage bytes from the storage backend (best-effort).
+    uploads, storage_mb = _storage_usage()
+    counts["uploads"] = uploads
+    counts["storage_mb"] = storage_mb
 
     # If users table is missing/unavailable, provide guests as proxy context.
     if counts.get("users") is None and counts.get("guests") is not None:
@@ -259,6 +323,53 @@ def check_limit(
         "plan": plan["name"],
         "mode": active_mode,
         "reason": "within_limit" if allowed else "limit_exceeded",
+    }
+
+
+def require_limit(resource: str, requested: int = 1, label: str | None = None) -> dict[str, Any]:
+    """Enforce a plan limit at a service boundary; local mode always allows.
+
+    Raises ``ValueError`` with a clear message when the request would exceed the
+    plan limit. Returns the check result otherwise.
+    """
+    info = check_limit(resource, requested=requested)
+    if not info.get("allowed", True):
+        raise ValueError(
+            f"{label or resource} limit reached "
+            f"(plan={info.get('plan')}, current={info.get('current')}, limit={info.get('limit')}). "
+            "Upgrade the plan or remove unused records."
+        )
+    return info
+
+
+# Features a plan may not use even when the deployment enables them.
+# None = no restriction (local/enterprise); empty set = all enabled features allowed.
+PLAN_FEATURE_DENY: dict[str, set[str] | None] = {
+    "local_free": None,
+    "demo": {"exports", "backups", "api", "mcp"},
+    "starter": {"api", "mcp"},
+    "pro": set(),
+    "enterprise": None,
+}
+
+
+def check_feature(feature: str, mode: str | None = None) -> dict[str, Any]:
+    """Check whether the active plan may use a named feature flag."""
+    active_mode = _normalize_mode(mode)
+    plan = get_plan(active_mode)
+    deny = PLAN_FEATURE_DENY.get(plan["name"])
+    if active_mode == "local" or plan.get("unlimited") or deny is None:
+        allowed = True
+        reason = "unrestricted"
+    else:
+        allowed = str(feature) not in deny
+        reason = "plan_allows" if allowed else "plan_denied"
+    return {
+        "allowed": bool(allowed),
+        "feature": str(feature),
+        "plan": plan["name"],
+        "mode": active_mode,
+        "reason": reason,
     }
 
 

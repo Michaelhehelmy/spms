@@ -17,7 +17,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterator, Protocol, runtime_checkable
+from typing import Any, Iterator, Protocol, cast, runtime_checkable
 
 
 def _resolve_tenant(tenant_id: str | None) -> str:
@@ -517,16 +517,17 @@ class SQLiteJobQueue:
                 due_sql = " AND (available_at IS NULL OR available_at='' OR available_at<=?)"
                 due_params = (now,)
             if tenant_id is None:
-                row = conn.execute(
-                    f"SELECT * FROM saas_jobs WHERE status=?{due_sql} ORDER BY created_at ASC, rowid ASC LIMIT 1",
-                    (JobStatus.PENDING, *due_params),
-                ).fetchone()
+                # Only static fragments are composed; all values stay bound.
+                select_sql = (
+                    f"SELECT * FROM saas_jobs WHERE status=?{due_sql} ORDER BY created_at ASC, rowid ASC LIMIT 1"
+                )
+                row = conn.execute(select_sql, (JobStatus.PENDING, *due_params)).fetchone()
             else:
-                row = conn.execute(
+                select_sql = (
                     f"SELECT * FROM saas_jobs WHERE status=? AND tenant_id=?{due_sql}"
-                    " ORDER BY created_at ASC, rowid ASC LIMIT 1",
-                    (JobStatus.PENDING, str(tenant_id), *due_params),
-                ).fetchone()
+                    " ORDER BY created_at ASC, rowid ASC LIMIT 1"
+                )
+                row = conn.execute(select_sql, (JobStatus.PENDING, str(tenant_id), *due_params)).fetchone()
             if not row:
                 return None
             job = self._row_to_job(row)
@@ -576,10 +577,11 @@ class SQLiteJobQueue:
             if tenant_id is not None:
                 tenant_sql = " AND tenant_id=?"
                 tenant_params = (str(tenant_id),)
-            row = conn.execute(
-                f"SELECT * FROM saas_jobs WHERE {where_sql}{tenant_sql} ORDER BY created_at ASC, rowid ASC LIMIT 1",
-                (*params, *tenant_params),
-            ).fetchone()
+            # Only static fragments are composed; all values stay bound.
+            claim_sql = (
+                f"SELECT * FROM saas_jobs WHERE {where_sql}{tenant_sql} ORDER BY created_at ASC, rowid ASC LIMIT 1"
+            )
+            row = conn.execute(claim_sql, (*params, *tenant_params)).fetchone()
             if not row:
                 return None
             job = self._row_to_job(row)
@@ -589,8 +591,9 @@ class SQLiteJobQueue:
             if "lease_expires_at" in cols:
                 set_sql += ", lease_expires_at=?"
                 set_params.append(_iso_after(lease_seconds))
+            claim_update_sql = f"UPDATE saas_jobs SET {set_sql} WHERE id=? AND status=?"
             conn.execute(
-                f"UPDATE saas_jobs SET {set_sql} WHERE id=? AND status=?",
+                claim_update_sql,
                 (*set_params, job.id, job.status),
             )
             if not getattr(conn, "in_transaction", False):
@@ -611,8 +614,12 @@ class SQLiteJobQueue:
                 return None
             now = _utc_now_iso()
             clear_sql = ", lease_expires_at=NULL" if "lease_expires_at" in self._cols(conn) else ""
+            done_sql = (
+                "UPDATE saas_jobs SET status=?, result_json=?, last_error='', updated_at=?, "
+                f"finished_at=?{clear_sql} WHERE id=?"
+            )
             conn.execute(
-                f"UPDATE saas_jobs SET status=?, result_json=?, last_error='', updated_at=?, finished_at=?{clear_sql} WHERE id=?",
+                done_sql,
                 (JobStatus.DONE, _json_dumps(dict(result or {})), now, now, job.id),
             )
             if not getattr(conn, "in_transaction", False):
@@ -640,13 +647,21 @@ class SQLiteJobQueue:
                 if float(delay_seconds or 0) > 0 and "available_at" in cols:
                     delay_sql = ", available_at=?"
                     delay_params = (_iso_after(delay_seconds),)
+                retry_sql = (
+                    "UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, "
+                    f"finished_at=NULL{clear_sql}{delay_sql} WHERE id=?"
+                )
                 conn.execute(
-                    f"UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, finished_at=NULL{clear_sql}{delay_sql} WHERE id=?",
+                    retry_sql,
                     (JobStatus.PENDING, str(error or ""), now, *delay_params, job.id),
                 )
             else:
+                dead_sql = (
+                    "UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, "
+                    f"finished_at=?{clear_sql} WHERE id=?"
+                )
                 conn.execute(
-                    f"UPDATE saas_jobs SET status=?, last_error=?, updated_at=?, finished_at=?{clear_sql} WHERE id=?",
+                    dead_sql,
                     (JobStatus.DEAD, str(error or ""), now, now, job.id),
                 )
             if not getattr(conn, "in_transaction", False):
@@ -771,16 +786,16 @@ def _normalize_result(result: Any) -> dict[str, Any]:
 
 def _claim_next(queue: Any, *, tenant_id: str | None, lease_seconds: float) -> Job | None:
     """Claim via queue.claim_next when available, else plain dequeue()."""
-    claim = getattr(queue, "claim_next", None)
+    claim: Any = getattr(queue, "claim_next", None)
     if callable(claim):
         try:
-            return claim(tenant_id=tenant_id, lease_seconds=lease_seconds)
+            return cast("Job | None", claim(tenant_id=tenant_id, lease_seconds=lease_seconds))
         except TypeError:
             pass  # minimal custom claim_next signatures: retry with fewer args
         try:
-            return claim(tenant_id=tenant_id)
+            return cast("Job | None", claim(tenant_id=tenant_id))
         except TypeError:
-            return claim()
+            return cast("Job | None", claim())
     return queue.dequeue(tenant_id=tenant_id)
 
 
@@ -805,6 +820,7 @@ def run_job_worker(
     lease_seconds: float = 300,
     tenant_id: str | None = None,
     stop_event: threading.Event | None = None,
+    max_jobs: int | None = None,
 ) -> dict[str, int]:
     """Process jobs from ``queue`` by dispatching to ``handlers`` by job type.
 
@@ -879,6 +895,8 @@ def run_job_worker(
                     queue.mark_done(job.id, _normalize_result(result))
                     stats["succeeded"] += 1
         if once:
+            break
+        if max_jobs is not None and stats["processed"] >= int(max_jobs):
             break
     return stats
 
@@ -1077,6 +1095,76 @@ def reconcile_usage_counters(
     return summary
 
 
+def default_job_handlers() -> dict[str, Callable[[Job], Any]]:
+    """Handlers for the built-in maintenance job types.
+
+    - ``usage.reconcile``: recompute materialized usage counters.
+    - ``backup.create``: verified database backup (payload ``backup_to`` optional).
+    """
+
+    def _usage_reconcile(job: Job) -> dict[str, Any]:
+        return reconcile_usage_counters()
+
+    def _backup_create(job: Job) -> dict[str, Any]:
+        from . import doctor
+
+        payload = dict(job.payload or {})
+        return doctor.create_backup(payload.get("backup_to") or None)
+
+    def _email_send(job: Job) -> dict[str, Any]:
+        from . import emailer
+
+        payload = dict(job.payload or {})
+        return emailer.send_email(
+            str(payload.get("to") or ""),
+            str(payload.get("subject") or ""),
+            str(payload.get("text") or ""),
+            payload.get("html"),
+        )
+
+    def _abandoned_orders(job: Job) -> dict[str, Any]:
+        from . import emailer
+        from .services import web_orders
+
+        payload = dict(job.payload or {})
+        hours = int(payload.get("older_than_hours") or 24)
+        sent = []
+        for order in web_orders.list_abandoned_orders(hours):
+            result = emailer.notify_order(order, event="abandoned")
+            if result.get("sent"):
+                web_orders.mark_order_notified(int(order["id"]), "abandoned")
+                sent.append(order["id"])
+        return {"notified": sent, "checked_hours": hours}
+
+    return {
+        "usage.reconcile": _usage_reconcile,
+        "backup.create": _backup_create,
+        "email.send": _email_send,
+        "orders.abandoned_reminder": _abandoned_orders,
+    }
+
+
+def enqueue_nightly_maintenance(
+    queue: JobQueue, *, day: str | None = None, backup_to: str | None = None
+) -> list[Job]:
+    """Idempotently enqueue the nightly maintenance jobs for one day.
+
+    Running this from a cron/systemd timer (or any scheduler) is safe to
+    repeat: the per-day idempotency keys prevent duplicate work.
+    """
+    day_key = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    payload: dict[str, Any] = {"backup_to": backup_to} if backup_to else {}
+    return [
+        queue.enqueue("usage.reconcile", {}, idempotency_key=f"usage.reconcile:{day_key}"),
+        queue.enqueue("backup.create", payload, idempotency_key=f"backup.create:{day_key}"),
+        queue.enqueue(
+            "orders.abandoned_reminder",
+            {},
+            idempotency_key=f"orders.abandoned_reminder:{day_key}",
+        ),
+    ]
+
+
 __all__ = [
     "Job",
     "JobStatus",
@@ -1091,4 +1179,6 @@ __all__ = [
     "run_job_worker",
     "start_job_worker_thread",
     "reconcile_usage_counters",
+    "default_job_handlers",
+    "enqueue_nightly_maintenance",
 ]

@@ -719,13 +719,20 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
         pass
     try:
         from .. import db
+        try:
+            from ..tenant import get_current_tenant_id
+
+            _tenant_key = get_current_tenant_id() or "local"
+        except Exception:
+            _tenant_key = "local"
         with db.transaction() as conn:
             conn.execute(
                 """INSERT INTO saas_usage_counters (tenant_key, resource, count_value, period_key, updated_at)
-                   VALUES ('local', 'assistant_requests', 1, '', datetime('now','localtime'))
+                   VALUES (?, 'assistant_requests', 1, '', datetime('now','localtime'))
                    ON CONFLICT(tenant_key, resource, period_key) DO UPDATE SET
                      count_value = count_value + 1,
-                     updated_at = datetime('now','localtime')"""
+                     updated_at = datetime('now','localtime')""",
+                (_tenant_key,),
             )
     except Exception:
         pass

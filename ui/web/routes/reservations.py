@@ -228,13 +228,7 @@ def groups(request: Request):
         groups = read_service("list_reservation_groups", status="")
     except Exception:
         groups = []
-    recent = (
-        connect()
-        .execute(
-            "SELECT id, guest_name, status FROM reservations WHERE status NOT IN ('Deleted') ORDER BY id DESC LIMIT 200"
-        )
-        .fetchall()
-    )
+    recent = read_service("search_reservations", limit=200, order="id_desc")["reservations"]
     return render(
         request,
         "reservations/groups.html",
@@ -410,20 +404,9 @@ def detail(rid: int, request: Request):
         deps.add_flash(request, "Not found", "error")
         return deps.redirect("/reservations?tab=list")
     folio = read_service("get_balance_breakdown", rid) or {}
-    pos = (
-        connect()
-        .execute(
-            """SELECT p.*, i.item_name AS inventory_item_name, i.track_batches, a.name AS activity_name
-           FROM pos_tabs p
-           LEFT JOIN inventory i ON i.id = p.inventory_item_id
-           LEFT JOIN activities a ON a.id = p.activity_id
-           WHERE p.reservation_id=? ORDER BY p.id DESC""",
-            (rid,),
-        )
-        .fetchall()
-    )
+    pos = read_service("get_pos_items_for_reservation", rid)
     pos = _enrich_pos_rows(pos)
-    pays = connect().execute("SELECT * FROM payments WHERE reservation_id=? ORDER BY id DESC", (rid,)).fetchall()
+    pays = list(reversed(read_service("get_payments_for_reservation", rid)))
     try:
         activities = read_service("list_activities", active_only=True)
     except Exception:
@@ -740,7 +723,7 @@ async def void_payment_route(rid: int, payment_id: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="payments.manage")
     try:
         # ensure payment belongs to reservation
-        row = connect().execute("SELECT reservation_id, voided_at FROM payments WHERE id=?", (payment_id,)).fetchone()
+        row = read_service("get_payment", payment_id)
         if not row:
             raise ValueError("Payment not found.")
         if int(row["reservation_id"] or 0) != int(rid):

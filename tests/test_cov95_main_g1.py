@@ -577,7 +577,7 @@ def test_monolith_nights_and_range_where():
     assert _monolith._range_where("2026-01-01", "2026-01-02", col="at")[0]  # type: ignore
 
 
-def test_monolith_calc_service_line_tax_and_payment_allocation():
+def test_monolith_calc_service_line_tax_and_payment_allocation(clean_db):
     taxed = _monolith._calc_service_line_tax(100, True)
     assert taxed["net"] == 100 and taxed["gross"] == 114  # type: ignore
     assert _monolith._calc_service_line_tax(100, False)["gross"] == 100  # type: ignore

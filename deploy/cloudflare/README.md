@@ -115,6 +115,9 @@ Manual deploy workflow (`workflow_dispatch`) with optional steps:
 ### `.github/workflows/cloudflare-smoke.yml`
 Scheduled/manual smoke check for `/health`, `/healthz`, `/readyz`, `/api/saas/status`.
 Configure `vars.SMOKE_BASE_URL` or `secrets.SMOKE_BASE_URL`, or pass `base_url` on manual dispatch.
+`/api/saas/status` may legitimately answer `401`/`403` when Access or the app unlock gate protects
+it; the check treats that as reachable-and-protected and only requires the Cloudflare diagnostics
+payload when the endpoint is open (`200`).
 
 ### Notes
 - These workflows automate repo-side checks/deploy steps; they **do not** create Cloudflare accounts/zones/tunnels/Access policies.

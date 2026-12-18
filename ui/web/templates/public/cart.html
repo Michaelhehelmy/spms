@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  {% include "public/_head.html" %}
+</head>
+<body>{% include "public/_flash.html" %}
+{% include "public/_bar.html" %}
+<div class="public-wrap">
+  <section>
+    <h1 style="font-size:clamp(1.7rem,5vw,2.4rem)">Your cart</h1>
+    {% if not lines %}
+    <p class="muted">Your cart is empty. <a href="/public/catalog">Browse the catalog</a>.</p>
+    {% else %}
+    <div class="panel" style="overflow-x:auto">
+      <table>
+        <tr><th>Item</th><th>Qty</th><th>Unit</th><th>Tax</th><th>Total</th><th></th></tr>
+        {% for l in lines %}
+        <tr>
+          <td><a href="/public/catalog/{{ l.product_id }}">{{ l.name }}</a><br/><span class="muted">{{ l.type }}</span></td>
+          <td>
+            <form method="post" action="/public/cart/update" style="display:flex;gap:4px;align-items:center">
+              <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+              <input type="hidden" name="product_id" value="{{ l.product_id }}"/>
+              <input name="qty" type="number" min="0" max="99" value="{{ l.qty }}" style="width:70px"/>
+              <button>Update</button>
+            </form>
+          </td>
+          <td>{{ "%.2f"|format(l.unit_price) }}</td>
+          <td>{{ "%.2f"|format(l.tax) }}</td>
+          <td>{{ "%.2f"|format(l.gross) }}</td>
+          <td>
+            <form method="post" action="/public/cart/remove">
+              <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+              <input type="hidden" name="product_id" value="{{ l.product_id }}"/>
+              <button class="err">Remove</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+      <dl class="receipt-lines" style="max-width:360px;margin-left:auto">
+        <div><dt>Subtotal</dt><dd>{{ "%.2f"|format(totals.subtotal) }} {{ property.currency }}</dd></div>
+        <div><dt>Tax</dt><dd>{{ "%.2f"|format(totals.tax_total) }} {{ property.currency }}</dd></div>
+        <div class="receipt-total"><dt>Total</dt><dd>{{ "%.2f"|format(totals.total) }} {{ property.currency }}</dd></div>
+      </dl>
+    </div>
+    <p style="margin-top:14px"><a class="btn btn-primary" href="/public/checkout" style="display:inline-block;padding:10px 18px;border-radius:10px;text-decoration:none">Continue to checkout</a></p>
+    {% endif %}
+  </section>
+</div>
+</body>
+</html>

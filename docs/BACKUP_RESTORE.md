@@ -105,3 +105,96 @@ There is **no destructive one-click in-app restore**. Restores must be deliberat
 
 - **Automated/helpers:** in-app/CLI backup creation, backup verification, doctor health checks, startup migrations, data preservation during source updates.
 - **Operational/manual:** backup scheduling, retention, offsite replication/encryption, access control, restore execution, environment rebuild, DNS/TLS/network cutover, DR drills, and business validation/sign-off.
+
+## 9) Scheduled backups (cron / systemd timer)
+
+The app does not run its own scheduler for backups; use the host's. Every
+scheduled run should create **and verify** a backup, then prune old files.
+
+### 9.1 Cron example (nightly 02:15, keep 14 days)
+
+```cron
+# /etc/cron.d/spms-backup
+SHELL=/bin/bash
+15 2 * * * spms cd /opt/spms && \
+  ./.venv/bin/python scripts/backup_runtime.py --backup >> /var/log/spms-backup.log 2>&1 && \
+  ./.venv/bin/python scripts/backup_runtime.py --verify "$(ls -t data/backups/backup-*.db | head -1)" >> /var/log/spms-backup.log 2>&1 && \
+  find data/backups -name 'backup-*.db*' -mtime +14 -delete
+```
+
+Adjust the backup glob to wherever your `create_backup()` output lands (the
+default is the app data directory; `--to` writes an explicit path). Per-tenant
+hosted installs should also run `scripts/tenant_backup.py <slug>` for each
+tenant (see `docs/SPMSOS_CLOUD_OPS.md`).
+
+### 9.2 systemd timer example
+
+`/etc/systemd/system/spms-backup.service`:
+
+```ini
+[Unit]
+Description=SPMS nightly verified backup
+
+[Service]
+Type=oneshot
+User=spms
+WorkingDirectory=/opt/spms
+ExecStart=/opt/spms/.venv/bin/python scripts/backup_runtime.py --backup
+ExecStartPost=/bin/bash -c 'f=$(ls -t /opt/spms/data/backups/backup-*.db | head -1); /opt/spms/.venv/bin/python /opt/spms/scripts/backup_runtime.py --verify "$f"'
+```
+
+`/etc/systemd/system/spms-backup.timer`:
+
+```ini
+[Unit]
+Description=Run SPMS backup nightly
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
+```
+
+Enable with `systemctl enable --now spms-backup.timer` and check
+`systemctl list-timers spms-backup.timer` / `journalctl -u spms-backup`.
+
+### 9.3 Optional: Litestream continuous WAL replication
+
+[Litestream](https://litestream.io) is a separate Go binary that continuously
+streams SQLite WAL frames to object storage (S3/R2-compatible). It is an
+**optional extra layer**, not a replacement for verified snapshots:
+
+- It shrinks the RPO window from "since last backup" to seconds.
+- It is a separate binary and may not be installable on every platform
+  (Termux/iSH/offline hosts) — the Python backup path keeps working without it.
+- Restores from Litestream are point-in-time and must still be verified with
+  `scripts/backup_runtime.py --verify` before use.
+
+Minimal `/etc/litestream.yml` (R2 example):
+
+```yaml
+dbs:
+  - path: /opt/spms/data/property_manager.db
+    replicas:
+      - type: s3
+        bucket: spms-backups
+        path: litestream/local-default
+        endpoint: https://<account-id>.r2.cloudflarestorage.com
+        region: auto
+        access-key-id: ${LITESTREAM_ACCESS_KEY_ID}
+        secret-access-key: ${LITESTREAM_SECRET_ACCESS_KEY}
+```
+
+Run `litestream replicate -config /etc/litestream.yml` as a systemd service;
+restore with `litestream restore -config /etc/litestream.yml -o /tmp/restored.db`.
+Combine with the nightly verified snapshots above: Litestream for RPO,
+snapshots for provable integrity.
+
+## 10) Restore drills
+
+Quarterly restore rehearsals are documented as a checklist in
+`docs/RESTORE_REHEARSAL.md`; the automated drill lives in
+`tests/test_restore_drill.py`.

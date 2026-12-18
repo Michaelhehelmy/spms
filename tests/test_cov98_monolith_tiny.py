@@ -71,7 +71,7 @@ def test_current_tenant_safe_and_front_desk_exception(monkeypatch):
     monkeypatch.setattr(m,"get_room",lambda room_id: (_ for _ in ()).throw(RuntimeError("x"))); monkeypatch.setattr(m,"calculate_guest_balance",lambda rid: (_ for _ in ()).throw(RuntimeError("x"))); out=m._front_desk_row({"id":1,"room_id":1},"x","x"); assert out["balance_due"]==0.0
     monkeypatch.setattr(m,"get_room",lambda room_id: None); monkeypatch.setattr(m,"calculate_guest_balance",lambda rid: "bad"); out=m._front_desk_row({"id":1,"room_id":1},"x","x"); assert out["balance_due"]==0.0
 
-def test_print_text_label_inner_and_outer_error_paths(tmp_path, monkeypatch):
+def test_print_text_label_inner_and_outer_error_paths(tmp_path, monkeypatch, clean_db):
     import os
     exports=tmp_path/"exports"; monkeypatch.setattr(m,"EXPORT_DIR",exports); monkeypatch.setattr(m,"print_to_printer",lambda p,t:(True,"ok"))
     real_open=os.open; real_close=os.close; real_fdopen=os.fdopen

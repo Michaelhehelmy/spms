@@ -36,13 +36,9 @@ def accounting(request: Request, tab: str = "overview", shift_id: int | None = N
     expenses = read_service("get_recent_expenses", 50)
     ledger = read_service("get_recent_ledger", 100)
     summary = read_service("get_general_ledger_summary")
-    res = (
-        connect()
-        .execute(
-            "SELECT id, guest_name FROM reservations WHERE status IN ('Reserved','Checked In','Checked Out') ORDER BY id DESC LIMIT 100"
-        )
-        .fetchall()
-    )
+    res = read_service(
+        "search_reservations", statuses=["Reserved", "Checked In", "Checked Out"], limit=100
+    )["reservations"]
     try:
         cash_shifts = read_service("list_cash_shifts", 50)
         open_shift = read_service("get_open_cash_shift")

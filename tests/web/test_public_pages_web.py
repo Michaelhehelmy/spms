@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app_core import services
 from tests.web.conftest import get_csrf, set_session
 
@@ -256,7 +258,7 @@ def test_calendar_api_and_ics_and_export(client):
 def test_media_upload_generates_thumbs(client):
     import io as _io
 
-    from PIL import Image
+    Image = pytest.importorskip("PIL.Image")
 
     _enable_public_with_room()
     token = set_session(client, unlocked=True)

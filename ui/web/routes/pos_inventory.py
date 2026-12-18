@@ -36,46 +36,6 @@ def _get_cart(request: Request):
     return cart
 
 
-def _batch_trace(batch_id=None, lot_code=None):
-    if not batch_id and not lot_code:
-        return {}
-    row = None
-    try:
-        if batch_id:
-            row = (
-                connect()
-                .execute(
-                    "SELECT id, lot_code, received_at, expiry_date, supplier, quantity_remaining FROM inventory_batches WHERE id=?",
-                    (int(batch_id),),
-                )
-                .fetchone()
-            )
-        elif lot_code:
-            row = (
-                connect()
-                .execute(
-                    "SELECT id, lot_code, received_at, expiry_date, supplier, quantity_remaining FROM inventory_batches WHERE lot_code=? ORDER BY id DESC LIMIT 1",
-                    (str(lot_code).strip(),),
-                )
-                .fetchone()
-            )
-    except Exception:
-        row = None
-    if not row:
-        return {"lot_code": (lot_code or "").strip()}
-    d = dict(row)
-    st, days = barcodes.expiry_status(d.get("expiry_date"), _warn_days())
-    return {
-        "batch_id": d.get("id"),
-        "lot_code": d.get("lot_code"),
-        "batch_received_at": d.get("received_at"),
-        "batch_expiry_date": d.get("expiry_date"),
-        "batch_expiry_state": st,
-        "batch_days_to_expiry": days,
-        "batch_supplier": d.get("supplier"),
-    }
-
-
 def _cart_view(cart):
     lines = []
     total = 0.0
@@ -124,16 +84,12 @@ def _cart_view(cart):
 @router.get("/pos")
 def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab: str = "sell"):
     cart = _get_cart(request)
-    reservations = (
-        connect()
-        .execute("""
-        SELECT r.id, r.guest_name, r.status, rm.room_number
-        FROM reservations r LEFT JOIN rooms rm ON r.room_id=rm.id
-        WHERE r.status NOT IN ('Cancelled','No-Show','Deleted')
-        ORDER BY r.check_in_date DESC, r.id DESC
-    """)
-        .fetchall()
-    )
+    reservations = read_service(
+        "search_reservations",
+        exclude_statuses=["Cancelled", "No-Show", "Deleted"],
+        order="check_in_desc",
+        limit=200,
+    )["reservations"]
     try:
         from app_core.commands import ActionContext, execute_action
 
@@ -154,21 +110,8 @@ def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab
     except Exception:
         logger.exception("web.pos_inventory: failed to load meals")
         meals = []
-    walkin_pos = (
-        connect()
-        .execute(
-            """SELECT p.*, i.item_name AS inventory_item_name, a.name AS activity_name
-           FROM pos_tabs p
-           LEFT JOIN inventory i ON i.id = p.inventory_item_id
-           LEFT JOIN activities a ON a.id = p.activity_id
-           WHERE p.reservation_id IS NULL ORDER BY p.id DESC LIMIT 20"""
-        )
-        .fetchall()
-    )
-    walkin_pos = _enrich_pos_rows(walkin_pos)
-    walkin_payments = (
-        connect().execute("SELECT * FROM payments WHERE reservation_id IS NULL ORDER BY id DESC LIMIT 20").fetchall()
-    )
+    walkin_pos = _enrich_pos_rows(read_service("list_walkin_pos", 20))
+    walkin_payments = read_service("list_walkin_payments", 20)
     scan_result = None
     if scan:
         try:

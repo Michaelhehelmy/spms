@@ -754,6 +754,22 @@ def set_super_password(password):
         raise ValueError("Password must be at least 6 characters.")
     if has_super_password():
         raise ValueError("Super password is already set.")
+    return _write_super_password(password, reason="initial-set")
+
+
+def reset_super_password(password, reason="email-reset"):
+    """Privileged password replacement (verified reset token / recovery flow).
+
+    Unlike ``set_super_password`` this overwrites an existing password, clears
+    lockout state, and rotates all recovery codes. Callers must have verified
+    the requester (e.g. single-use emailed token) before calling.
+    """
+    if not password or len(password) < 6:
+        raise ValueError("Password must be at least 6 characters.")
+    return _write_super_password(password, reason=reason)
+
+
+def _write_super_password(password, reason="set"):
     salt = secrets.token_hex(16)
     pw_hash = _scrypt_hash(password, salt)
     recovery_codes = []
@@ -762,12 +778,19 @@ def set_super_password(password):
         conn.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('super_password_hash', ?)", (pw_hash,))
         conn.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('failed_attempts', '0')")
         conn.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('lockout_until', '')")
+        conn.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('lockout_count', '0')")
+        conn.execute("DELETE FROM app_metadata WHERE key LIKE 'recovery_%'")
         for _ in range(8):
             code = secrets.token_hex(4).upper()
             ch = hashlib.sha256(code.encode()).hexdigest()
             conn.execute("INSERT INTO app_metadata (key, value) VALUES (?, ?)", (f"recovery_{ch}", "1"))
             recovery_codes.append(code)
-    _audit("password_set")
+        if reason != "initial-set":
+            # A verified reset restores access even without the old factors.
+            for key in ("mfa_totp_secret", "mfa_pending_secret", "mfa_backup_codes", "mfa_last_counter"):
+                conn.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES (?, '')", (key,))
+            conn.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('mfa_enabled', '0')")
+    _audit("password_set" if reason == "initial-set" else "password_reset", "admin", None, str(reason))
     # Plaintext codes are returned ONCE for the caller to display; only their
     # hashes are stored, so they cannot be retrieved again afterwards.
     return recovery_codes
@@ -804,14 +827,33 @@ def verify_password(password):
         with db.transaction() as c:
             c.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('failed_attempts', '0')")
             c.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('lockout_until', '')")
+            c.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('lockout_count', '0')")
         return True
     attempts = int(rows.get("failed_attempts", "0")) + 1
     limit = int(get_setting("lockout_attempts", "5"))
     with db.transaction() as c:
         c.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('failed_attempts', ?)", (str(attempts),))
         if attempts >= limit:
-            until = (datetime.now() + timedelta(minutes=int(get_setting("lockout_minutes", "15")))).isoformat()
+            # Progressive lockout: each consecutive lockout doubles the wait,
+            # capped by lockout_max_minutes (default 24h). A successful unlock
+            # resets the escalation (see lockout_count reset above).
+            row = c.execute("SELECT value FROM app_metadata WHERE key='lockout_count'").fetchone()
+            try:
+                count = int((row["value"] if row else 0) or 0) + 1
+            except (TypeError, ValueError):
+                count = 1
+            try:
+                base = max(1, int(get_setting("lockout_minutes", "15")))
+            except (TypeError, ValueError):
+                base = 15
+            try:
+                cap = max(base, int(get_setting("lockout_max_minutes", "1440")))
+            except (TypeError, ValueError):
+                cap = max(base, 1440)
+            minutes = min(base * (2 ** min(count - 1, 16)), cap)
+            until = (datetime.now() + timedelta(minutes=minutes)).isoformat()
             c.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('lockout_until', ?)", (until,))
+            c.execute("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('lockout_count', ?)", (str(count),))
     return False
 
 
@@ -1174,6 +1216,12 @@ def find_or_create_guest(name, phone="", email=""):
     matches = find_guest_matches(name, phone, email, threshold=0.95)
     if matches:
         return matches[0]["id"], matches[0]["name"], False
+    try:
+        from app_core.entitlements import require_limit
+    except Exception:
+        require_limit = None
+    if require_limit is not None:
+        require_limit("guests", requested=1, label="Guest")
     with db.transaction() as conn:
         cur = conn.execute(
             "INSERT INTO guests (canonical_name, phone, email) VALUES (?, ?, ?)",
@@ -3153,6 +3201,12 @@ def create_reservation(
         pricing_snapshot_json = json.dumps(pricing_snapshot, ensure_ascii=False)
     except Exception:
         pricing_snapshot_json = "{}"
+    try:
+        from app_core.entitlements import require_limit
+    except Exception:
+        require_limit = None
+    if require_limit is not None:
+        require_limit("reservations", requested=1, label="Reservation")
     with db.transaction() as conn:
         cur = conn.execute(
             """INSERT INTO reservations
@@ -8396,7 +8450,7 @@ def backup_now():
     try:
         from app_core import storage as _storage
 
-        _storage.mirror_local_file_to_storage(dst_path)
+        _storage.mirror_local_file_to_storage(dst_path, tenant_prefix=True)
     except Exception:
         pass
     _audit("backup", "db", "", str(dst_path))
@@ -9067,9 +9121,9 @@ def export_analytics_preset(preset, start, end, formats=None):
         for _k, _v in (outputs or {}).items():
             if isinstance(_v, list):
                 for _p in _v:
-                    _storage.mirror_local_file_to_storage(_p)
+                    _storage.mirror_local_file_to_storage(_p, tenant_prefix=True)
             elif isinstance(_v, str):
-                _storage.mirror_local_file_to_storage(_v)
+                _storage.mirror_local_file_to_storage(_v, tenant_prefix=True)
     except Exception:
         pass
     _audit("analytics_export", "report", "", f"{preset} {start}->{end} {','.join(outputs.keys())}")
@@ -9591,7 +9645,7 @@ def export_seed_config():
     try:
         from app_core import storage as _storage
 
-        _storage.mirror_local_file_to_storage(path)
+        _storage.mirror_local_file_to_storage(path, tenant_prefix=True)
     except Exception:
         pass
     _audit("seed_config_export", "db", "", str(path))

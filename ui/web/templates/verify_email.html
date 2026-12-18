@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% from "partials/ui.html" import page_header %}
+{% block content %}
+{{ page_header('Verify email', 'Confirm the owner email for a tenant registration.') }}
+<div class="panel" style="max-width:640px">
+  <p class="{{ 'ok' if ok else 'err' }}" style="font-weight:600">{{ message }}</p>
+  {% if ok and activated %}
+  <p><a href="https://{{ tenant_key }}.{{ tenant_base_domain }}">Open your camp →</a></p>
+  {% elif ok %}
+  <p class="muted">An administrator will review the registration. You will be able to sign in after approval.</p>
+  {% endif %}
+  <p><a href="/register">← Back to registration</a></p>
+</div>
+{% endblock %}

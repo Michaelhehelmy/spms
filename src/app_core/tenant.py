@@ -9,11 +9,13 @@ provisioning helpers backed by the `saas_tenants` table.
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
+import secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from pathlib import Path
@@ -28,6 +30,7 @@ TENANT_HOST_ROUTING_ENV = "SPMS_TENANT_HOST_ROUTING"
 TENANT_HOST_ALIASES_ENV = "SPMS_TENANT_HOST_ALIASES"
 TENANT_REGISTRATION_ENABLED_ENV = "SPMS_TENANT_REGISTRATION_ENABLED"
 TENANT_REGISTRATION_AUTO_APPROVE_ENV = "SPMS_TENANT_REGISTRATION_AUTO_APPROVE"
+TENANT_REQUIRE_EMAIL_VERIFICATION_ENV = "SPMS_TENANT_REQUIRE_EMAIL_VERIFICATION"
 _EMAIL_RE = re.compile(r"[^@\s]++@[^@\s.]++(?:\.[^@\s.]++)+")  # possessive, label-wise: linear-time (ReDoS-safe)
 DEFAULT_TENANT_BASE_DOMAIN = "spmsos.com"
 RESERVED_TENANT_SLUGS = frozenset(
@@ -687,6 +690,16 @@ def request_tenant_registration(slug_raw: Any, *, camp_name: Any, owner_email: A
             "source": "web-register",
             "requested_at": datetime.now(timezone.utc).isoformat(),
         }
+        if tenant_require_email_verification():
+            # Verify the owner email before provisioning/approval.
+            return provision_tenant(
+                slug,
+                name=name,
+                plan_name="local_free",
+                status="pending_verification",
+                metadata=metadata,
+                allow_update=True,
+            )
         if tenant_registration_auto_approve():
             row = provision_tenant_data(slug, name=name, plan_name="local_free", metadata=metadata)
             merged = {**metadata, **dict(row.get("metadata") or {})}
@@ -694,6 +707,69 @@ def request_tenant_registration(slug_raw: Any, *, camp_name: Any, owner_email: A
         return provision_tenant(
             slug, name=name, plan_name="local_free", status="pending", metadata=metadata, allow_update=True
         )
+
+
+def tenant_require_email_verification() -> bool:
+    """Owner-email verification gate for registration/approval (env, default off)."""
+    return _truthy_env(TENANT_REQUIRE_EMAIL_VERIFICATION_ENV)
+
+
+def _token_hash(token: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+
+
+def issue_email_verification(slug_raw: Any) -> dict[str, Any]:
+    """Create a one-time email-verification token for a pending tenant.
+
+    Returns the token and relative URL path; the caller emails the link.
+    Only the token hash is persisted in the tenant metadata.
+    """
+    slug = _validate_registration_slug(str(slug_raw or "").strip())
+    with tenant_context(DEFAULT_TENANT_ID):
+        row = get_tenant(slug)
+        if row is None:
+            raise LookupError(f"Unknown tenant registration: {slug}")
+        meta = dict(row.get("metadata") or {})
+        email = str(meta.get("owner_email") or "")
+        token = secrets.token_urlsafe(32)
+        meta["email_verification"] = {
+            "token_hash": _token_hash(token),
+            "email": email,
+            "issued_at": datetime.now(timezone.utc).isoformat(),
+        }
+        provision_tenant(slug, metadata=meta)
+    return {
+        "tenant_key": slug,
+        "email": email,
+        "token": token,
+        "path": f"/verify-email?tenant={slug}&token={token}",
+    }
+
+
+def verify_tenant_email(slug_raw: Any, token: Any) -> dict[str, Any]:
+    """Consume an email-verification token; activates when auto-approve is on."""
+    slug = _validate_registration_slug(str(slug_raw or "").strip())
+    with tenant_context(DEFAULT_TENANT_ID):
+        row = get_tenant(slug)
+        if row is None:
+            raise LookupError(f"Unknown tenant registration: {slug}")
+        meta = dict((row or {}).get("metadata") or {})
+        raw_info = meta.get("email_verification")
+        info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
+        expected = str((info or {}).get("token_hash") or "")
+        if not expected or not hmac.compare_digest(expected, _token_hash(str(token or ""))):
+            raise ValueError("Invalid or expired verification link.")
+        meta["email_verified_at"] = datetime.now(timezone.utc).isoformat()
+        meta.pop("email_verification", None)
+        status = str(row.get("status") or "").strip().lower()
+        provision_tenant(slug, metadata=meta)
+    activated = False
+    if status in ("pending", "pending_verification") and tenant_registration_auto_approve():
+        approve_tenant_registration(slug)
+        activated = True
+    return {"tenant_key": slug, "verified": True, "activated": activated}
 
 
 def approve_tenant_registration(slug_raw: Any, hostnames: Any = None) -> dict[str, Any]:
@@ -706,6 +782,8 @@ def approve_tenant_registration(slug_raw: Any, hostnames: Any = None) -> dict[st
         if str(row.get("status") or "").strip().lower() == "rejected":
             raise ValueError("Registration was rejected; submit a new request.")
         meta = dict(row.get("metadata") or {})
+        if tenant_require_email_verification() and not meta.get("email_verified_at"):
+            raise ValueError("Email verification is required before approval.")
         name = str(row.get("name") or slug)
         plan = str(row.get("plan_name") or "local_free")
     provision_tenant_data(slug, name=name, plan_name=plan, metadata=meta, hostnames=hostnames)
@@ -724,3 +802,68 @@ def reject_tenant_registration(slug_raw: Any) -> dict[str, Any]:
         if get_tenant(slug) is None:
             raise LookupError(f"Unknown tenant registration: {slug}")
         return provision_tenant(slug, status="rejected")
+
+
+# ── Owner password reset (email token) ───────────────────────────────────
+
+PASSWORD_RESET_TTL_MINUTES = 60
+
+
+def issue_password_reset(slug_raw: Any) -> dict[str, Any]:
+    """Create a one-time owner password-reset token (hash stored in metadata)."""
+    slug = _validate_registration_slug(str(slug_raw or "").strip())
+    with tenant_context(DEFAULT_TENANT_ID):
+        row = get_tenant(slug)
+        if row is None:
+            raise LookupError(f"Unknown tenant registration: {slug}")
+        meta = dict(row.get("metadata") or {})
+        email = str(meta.get("owner_email") or "")
+        token = secrets.token_urlsafe(32)
+        meta["password_reset"] = {
+            "token_hash": _token_hash(token),
+            "email": email,
+            "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=PASSWORD_RESET_TTL_MINUTES)).isoformat(),
+            "issued_at": datetime.now(timezone.utc).isoformat(),
+        }
+        provision_tenant(slug, metadata=meta)
+    return {
+        "tenant_key": slug,
+        "email": email,
+        "token": token,
+        "path": f"/reset-password?tenant={slug}&token={token}",
+    }
+
+
+def reset_tenant_owner_password(slug_raw: Any, token: Any, new_password: Any) -> dict[str, Any]:
+    """Consume a reset token and replace the tenant's super password.
+
+    Invalidates the token, disables MFA (a verified email reset is the
+    account-recovery factor), and returns fresh recovery codes once.
+    """
+    slug = _validate_registration_slug(str(slug_raw or "").strip())
+    password = str(new_password or "")
+    if len(password) < 6:
+        raise ValueError("Password must be at least 6 characters.")
+    with tenant_context(DEFAULT_TENANT_ID):
+        row = get_tenant(slug)
+        if row is None:
+            raise LookupError(f"Unknown tenant registration: {slug}")
+        meta = dict((row or {}).get("metadata") or {})
+        raw_info = meta.get("password_reset")
+        info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
+        expected = str((info or {}).get("token_hash") or "")
+        if not expected or not hmac.compare_digest(expected, _token_hash(str(token or ""))):
+            raise ValueError("Invalid or expired reset link.")
+        try:
+            expires = datetime.fromisoformat(str((info or {}).get("expires_at") or ""))
+        except ValueError:
+            expires = None
+        if expires is None or datetime.now(timezone.utc) > expires:
+            raise ValueError("Invalid or expired reset link.")
+        meta.pop("password_reset", None)
+        provision_tenant(slug, metadata=meta)
+    with tenant_context(slug):
+        from app_core import services
+
+        recovery_codes = services.reset_super_password(password, reason="owner-email-reset")
+    return {"tenant_key": slug, "ok": True, "recovery_codes": recovery_codes}

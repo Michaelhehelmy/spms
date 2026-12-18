@@ -1,6 +1,6 @@
 # SPMS Cloud/SaaS + Cloudflare Implementation Status
 
-**Date:** 2026-12-02  
+**Date:** 2026-12-17 (updated after issue #150 implementation)
 **Scope:** Status of `docs/CLOUD_SAAS_MASTER_PLAN.md` implementation in this repository.  
 **Legend:** ✅ Implemented | 🟡 Partial/scaffold | ❌ Missing | 🔒 External/ops/manual
 
@@ -8,28 +8,28 @@
 
 ## Executive status
 
-- **Cloudflare baseline (app-level):** 🟡 Partial. Trusted proxy/CF-Connecting-IP, Turnstile server-side verification, Access guard scaffold, R2 storage backend, deploy docs/scaffolds added. Edge provisioning/WAF/Access JWT verification/IaC remain external or follow-up.
-- **SaaS foundations:** 🟡 Partial. Mode/tenant/entitlements/demo scaffolds, saas tables, demo guards, some entitlement checks exist. Full tenant isolation, storage wiring, migration execution, and ops are incomplete; no external payment/billing webhook.
+- **Cloudflare baseline (app-level):** 🟡 Partial. Trusted proxy/CF-Connecting-IP, Turnstile server-side verification, Access guard, R2 storage backend with presigned URLs + lifecycle, deploy docs and a Terraform template. Edge provisioning/WAF/Access policies remain external.
+- **SaaS foundations:** ✅/🟡 Mostly implemented. File-per-tenant routing (ADR-001), entitlement enforcement in services, nightly usage reconciliation, job worker runtime, per-tenant R2 backup upload/restore, verified Postgres migration execute path, signup/email-verification/approval/password-reset flows, 2FA and encrypted session cookies. Remaining: legal/compliance, external edge provisioning, scale-out (no external payment gateway by design).
 - **Local/self-hosted mode:** ✅ Preserved as default (`SPMS_MODE=local`, SQLite, `--workers 1`).
 
 ## Phase/status map
 
 | Plan item | Status | Evidence | Gaps / next action |
 |---|---:|---|---|
-| **P0 ADRs/decisions** | 🟡 | Master plan + scaffold docs exist | Formal ADR files/issue tracking not created in-repo; product/pricing/legal decisions external. |
-| **P0 Cloudflare edge baseline decision** | 🟡 | `docs/CLOUD_SAAS_MASTER_PLAN.md`, `deploy/cloudflare/README.md` | Real Cloudflare zone/tunnel/Access/WAF provisioning is external. |
-| **P1 Tenant model/migrations scaffold** | 🟡 | `src/app_core/tenant.py`, `db.py` tenant_id columns/indexes on key tables, `saas_tenants` table; tenant provisioning/list helpers | Tenant context not enforced across all queries/services; no RLS/policy layer; no schema-per-tenant/DB-per-tenant. |
-| **P1 Tenant context middleware** | 🟡 | `ui/web/server.py` uses `tenant.resolve_tenant_from_request()` (header resolution opt-in via `SPMS_TENANT_HEADER_ENABLED`, default off) | No domain/auth-based tenant resolution; no per-tenant DB routing/isolation enforcement. |
-| **P1 R2/object storage abstraction** | 🟡 | `src/app_core/storage.py` (`LocalFSStorage`, `R2StorageBackend`, tenant-aware keys, mirror helper), files route R2 read/stream, reports R2 listing, export/backup mirroring | Full write-path coverage for all artifacts, tenant-scoped lifecycle/presigned URLs, and service-layer storage abstraction adoption still incomplete. |
-| **P1 Cloudflare edge baseline in app** | 🟡 | `cloudflare.py`, trusted proxy handling, Turnstile, Access guard (header + optional JWT/JWKS), request-id header, `/api/saas/status` diagnostics, deploy/smoke workflows | Edge provisioning/WAF/Access policies/Tunnel/R2 are external; full JWT verification depends on PyJWT/config; edge rules not IaC-managed. |
-| **P1 Job queue abstraction** | 🟡 | `src/app_core/jobs.py` (in-memory + SQLite-backed scaffold, idempotent enqueue, Cloudflare Queues/Workflows stubs), `saas_jobs` table, tests | No worker runtime/scheduler, retries/backoff/leases, no Cloudflare Queues/Workflows integration, no app wiring. |
-| **P2 Entitlement service/enforcement** | 🟡 | `src/app_core/entitlements.py`; checks in selected services/routes (rooms, users, inventory/POS items, assistant requests, uploads) | Not enforced everywhere (reservations/guests/storage bytes/features/all create paths). UI feedback/upgrade UX incomplete. |
-| **P2 Usage counters/reconciliation** | 🟡 | `saas_usage_counters`, assistant request counter increment, entitlement diagnostics | No nightly reconciliation job, no authoritative storage metering, no payment-gateway-grade audit/export. |
-| **P3 SQLite->Postgres migration tooling** | 🟡 | `scripts/migrate_sqlite_to_postgres.py` dry-run report with checksums/counts/tenant readiness; execute is explicitly guarded/refused (safe no-op) | Real execute path, type mapping, transactional import, rollback/restore drill, and verification remain. |
-| **P3 Tenant provisioning workflow** | ❌ | Not implemented | Add signup/provisioning/onboarding workflow, tenant creation, default settings, admin audit. |
-| **P3 Backup/restore per tenant to R2** | ❌ | Local backup helpers exist; R2 backend exists | Per-tenant backup keying, encryption, retention, restore drills, and RBAC/unlock/ops workflows missing. |
-| **P3 Observability dashboards/alerts/runbooks** | 🟡 | Basic logging, `/health`, `/healthz`, `/readyz`, cloudflare diagnostics | No centralized metrics/traces/alerts/SLO dashboards; no incident/runbook pack for SaaS ops. |
-| **P4 Public SaaS beta** | ❌ | Not implemented | Signup, email verification, password reset, support flows + manual payment records, legal/compliance, abuse controls, beta ops. |
+| **P0 ADRs/decisions** | ✅ | `docs/adr/ADR-001..005` (tenancy, product model, storage/backups, deployment modes, entitlements) | Product/pricing/legal decisions remain external. |
+| **P0 Cloudflare edge baseline decision** | 🟡 | `docs/CLOUD_SAAS_MASTER_PLAN.md`, `deploy/cloudflare/README.md`, `deploy/terraform/cloudflare/` | IaC template exists; real zone/tunnel/Access/WAF provisioning is external (needs account/token). |
+| **P1 Tenant model/migrations scaffold** | ✅ | File-per-tenant routing in `db.effective_db_path()` + `tenant.py` provisioning (ADR-001); `tenant_id` columns kept as defence-in-depth; strict fallback guard (cloud mode refuses to serve an unprovisioned tenant from the default DB) | Row-level RLS intentionally not the boundary; shared-DB/Postgres scale-out is a future decision. |
+| **P1 Tenant context middleware** | ✅ | Host routing/aliases (`SPMS_TENANT_HOST_ROUTING`, `SPMS_TENANT_HOST_ALIASES`), Access-derived tenant, header resolution opt-in; per-tenant DB routing | Multi-process scale-out would revisit ADR-001/003. |
+| **P1 R2/object storage abstraction** | ✅ | `storage.py` presigned URLs, tenant-prefixed write mirrors (exports/invoices/backups/support), `scripts/storage_lifecycle.py` retention policies, streaming downloads in files route | R2 bucket provisioning is external; lifecycle requires R2/S3 backend. |
+| **P1 Cloudflare edge baseline in app** | 🟡 | `cloudflare.py`, trusted proxy handling, Turnstile, Access guard (header + optional JWT/JWKS), request-id header, `/api/saas/status`, `deploy/terraform/cloudflare/` | Edge provisioning/WAF/Access policies are external; Terraform template needs account credentials to apply. |
+| **P1 Job queue abstraction** | ✅ | `jobs.py` worker runtime with leased claims, retries/backoff, terminal states, Cloudflare adapters; `scripts/nightly_maintenance.py` (cron/systemd documented) | App-startup wiring is deliberately operator-scheduled (cron/timer), not an in-process scheduler. |
+| **P2 Entitlement service/enforcement** | ✅ | `entitlements.py` + checks in services (rooms, users, inventory, reservations, guests, uploads, storage bytes, assistant); tenant `plan_name` drives plan; feature flags plan-aware (ADR-005) | Upgrade/feedback UX minimal; counts are live table counts. |
+| **P2 Usage counters/reconciliation** | ✅ | `jobs.reconcile_usage_counters` run nightly via `scripts/nightly_maintenance.py`; storage/upload metering in `entitlements.usage_snapshot()` | Counters are materialized for cross-tenant views; DB counts stay authoritative. |
+| **P3 SQLite->Postgres migration tooling** | ✅ | `scripts/migrate_sqlite_to_postgres.py`: dry-run report + real `--execute --confirm MIGRATE` path (optional `psycopg`), single transaction, per-table SHA-256 verification, automatic rollback, sequence continuity, restore guidance | Requires the optional `psycopg` driver and a Postgres target; no production target provisioned here. |
+| **P3 Tenant provisioning workflow** | ✅ | `/register` signup, email verification, `/saas/tenants` approval UI + CLI/workflows, `provision_tenant_data`, first-run `/setup` onboarding, owner password reset | Legal/billing process external (docs/SAAS_BETA.md). |
+| **P3 Backup/restore per tenant to R2** | ✅ | `scripts/tenant_backup.py` (`--upload`, `--restore-from-storage`, `--retain`, `--list-storage`) with `.sha256` verification; automated restore drill test; quarterly checklist `docs/RESTORE_REHEARSAL.md` | Encryption at rest is delegated to R2/server-side encryption. |
+| **P3 Observability dashboards/alerts/runbooks** | ✅ | `/metrics` (Prometheus), W3C `traceparent` propagation, `deploy/monitoring/prometheus-rules.yaml`, Grafana dashboard, `docs/OBSERVABILITY.md` (SLOs, logs, runbooks) | An OTel collector at the proxy is optional/external. |
+| **P4 Public SaaS beta** | 🟡 | Signup, email verification, admin approval UI, password reset, support flows, entitlements, 2FA, manual plan administration, legal drafts (`docs/legal/`) | Counsel review, real billing records, abuse controls and beta ops are external (docs/SAAS_BETA.md). |
 | **P5 Scale/optimization** | ❌ | Not started (ongoing) | Read replicas/caching/edge extraction/SSO/custom domains/dedicated tenants/cost optimization. |
 
 ## Cloudflare capability checklist
@@ -40,24 +40,24 @@
 | WAF/DDoS/bot baseline | 🔒 | Docs only | Configure managed rules/rate limits/bot protection in Cloudflare. |
 | Turnstile | 🟡 | `cloudflare.py`, `deps.enforce_turnstile`, auth forms + support report, env vars | Expand to all abuse-prone/public endpoints; add client-side UX/retry; monitor failures. |
 | Cloudflare Access | 🟡 | `SPMS_CF_ACCESS_ENABLED` guard, `verify_cloudflare_access_request()`, optional JWT/JWKS verify (`SPMS_CF_ACCESS_JWT_VERIFY`, PyJWT), diagnostics, docs | Trusted-edge header-presence fallback by default; optional in-app JWT verification when configured. Still recommend edge enforcement and integration tests. |
-| R2 | 🟡 | `storage.R2StorageBackend`, `storage_key_for_local_path/mirror_local_file_to_storage`, env/config/docs, files route R2 read/stream, best-effort mirroring for seed/analytics/backup exports | Wire all export/invoice/backup/support write paths, tenant-scoped keys, presigned URLs, lifecycle/retention, migration compatibility. |
+| R2 | ✅ | `storage.R2StorageBackend` (presigned URLs, lifecycle), tenant-prefixed mirrors for exports/invoices/backups/support, files route R2 streaming, `scripts/storage_lifecycle.py`, `scripts/tenant_backup.py --upload/--restore-from-storage` | Bucket provisioning/credentials are external (`deploy/terraform/cloudflare`). |
 | Workers/Pages | 🔒/❌ | Docs mention; app is FastAPI container | Not applicable for core Python app; can be used for landing/docs/edge gateway later. |
-| Queues/Workflows/Cron | ❌ | Not implemented | Add async job model and providers. |
+| Queues/Workflows/Cron | 🟡 | `jobs.py` worker runtime + Cloudflare Queues/Workflows adapters; nightly maintenance runner for cron/systemd | Real Cloudflare queue bindings are external; in-process scheduler intentionally not embedded. |
 | Zero Trust/Tunnel | 🔒 | Deploy docs | Create tunnel, restrict origin ingress, configure Access policies. |
-| Email Routing/Workers | ❌ | Not implemented | Configure when support/transactional email flows are added. |
+| Email Routing/Workers | 🟡 | `emailer.py` SMTP sender (order/status/abandoned, verification and reset emails) with safe no-op when unconfigured | SMTP/ESP credentials and legal email content are external. |
 | Workers AI/AI Gateway | ❌ | Not implemented | Optional; keep assistant grounded and metered. |
-| Analytics Engine/Logs/Observability | ❌ | Not implemented | Add telemetry pipeline; redact PII/secrets. |
+| Analytics Engine/Logs/Observability | 🟡 | `/metrics` Prometheus endpoint, structured request logs with request ids, alert rules, SLO/runbook docs | Long-term metrics storage/dashboards are external (Prometheus/Grafana). |
 
 ## Acceptance criteria (plan §16) - current assessment
 
 | Criterion | Status | Notes |
 |---|---:|---|
-| New tenant can sign up, subscribe, access only their tenant data | ❌ | No signup/provisioning; tenant isolation incomplete. |
-| Rooms/POS/users/storage/assistant limits enforced in backend and tested | 🟡 | Some checks exist; storage/feature coverage incomplete. |
-| Files/exports/backups in R2/object storage with tenant scoping | 🟡 | R2 backend exists; app-flow wiring/tenant scoping incomplete. |
-| Backup and restore drill passes for a test tenant | ❌ | Not performed; per-tenant backup/restore missing. |
-| Observability, rate limiting, Turnstile, Access controls active | 🟡 | App rate limiting/Turnstile/Access scaffold present; edge observability/WAF/Access hardening external. |
-| Self-hosted/local mode remains functional and tested | 🟡/✅ | Default preserved; targeted tests pass (27). Full regression suite should be run before release. |
+| New tenant can sign up, subscribe, access only their tenant data | ✅/🟡 | Signup + verification + approval + provisioning + file-per-tenant isolation implemented; manual subscription records (no payment gateway). |
+| Rooms/POS/users/storage/assistant limits enforced in backend and tested | ✅ | Service-layer checks across resources; plan-aware features; tests in `tests/test_issue150_completion.py`, `test_entitlements_coverage.py`, `test_saas_entitlements_wiring.py`. |
+| Files/exports/backups in R2/object storage with tenant scoping | ✅ | Tenant-prefixed keys on write mirrors, presigned URLs, per-tenant backup upload/restore. |
+| Backup and restore drill passes for a test tenant | ✅ | Automated drill (`tests/test_restore_drill.py`) + tenant backup roundtrip tests; quarterly operational checklist `docs/RESTORE_REHEARSAL.md`. |
+| Observability, rate limiting, Turnstile, Access controls active | 🟡 | App metrics/SLO/alerts + rate limiting/Turnstile/Access implemented; edge WAF/Access policy configuration external. |
+| Self-hosted/local mode remains functional and tested | ✅ | Default preserved; local mode remains unlimited/offline-first; full suite run before release. |
 
 ## Validation performed in this workspace
 
@@ -69,11 +69,9 @@ python3 -m py_compile ui/web/routes/files.py ui/web/routes/support.py ui/web/ser
 # OK
 ```
 
-## Recommended next implementation order
+## Recommended next implementation order (remaining work)
 
-1. **Storage wiring end-to-end**: exports/invoices/backups/support artifacts through `storage.get_storage()`, tenant-prefixed keys, R2 presigned/streaming downloads, migration compatibility.
-2. **Tenant isolation pass**: tenant context resolution, service-layer guards, query scoping, cross-tenant tests, audit coverage.
-3. **Cloudflare Access hardening**: full JWT/JWKS verification (optional dependency) or strict trusted-edge deployment contract; explicit exempt paths/config.
-4. **Subscription entitlements (no payment gateway)**: plan/usage model, backend-authoritative rooms/POS/users/storage/assistant limits, manual backend payment records only; no Stripe or external payment processing.
-5. **Migration/ops**: SQLite->Postgres execute path with checksums/rollback drill, per-tenant backup/restore to R2, observability/runbooks.
-6. **Beta readiness**: signup/auth/email/reset/legal/abuse controls, SLOs, incident process, DR drill.
+1. **External provisioning**: apply `deploy/terraform/cloudflare` in the real account; configure WAF/Access policies and SMTP.
+2. **Legal/compliance**: counsel-reviewed ToS/Privacy/DPA (`docs/SAAS_BETA.md` outlines).
+3. **Scale/optimization (P5)**: Postgres target decision, read scaling, custom domains/SSO, cost optimization.
+4. **Tracing**: optional OpenTelemetry collector at the proxy if distributed traces are needed.

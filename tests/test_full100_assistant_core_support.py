@@ -19,7 +19,7 @@ from app_core.assistant import tool_registry
 from app_core.assistant import training_data_share
 
 
-def test_common_date_range_branches_and_followup_context():
+def test_common_date_range_branches_and_followup_context(clean_db):
     today = common._today()
     s, e = common._parse_date_range("from 2026-03-10 to 2026-03-01")
     assert (s, e) == ("2026-03-01", "2026-03-10")

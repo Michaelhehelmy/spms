@@ -13,10 +13,10 @@ from app_core.services import _monolith
 
 
 # ── ui.web.routes.reports_analytics R2 artifact merge ────────────────────
-def test_reports_r2_artifacts(tmp_path, monkeypatch):
+def test_reports_r2_artifacts(tmp_path, monkeypatch, clean_db):
     from ui.web.server import create_app
     export_dir = tmp_path / "exports"; invoice_dir = tmp_path / "invoices"
-    export_dir.mkdir(); invoice_dir.mkdir()
+    export_dir.mkdir(exist_ok=True); invoice_dir.mkdir(exist_ok=True)
     (export_dir / "local.txt").write_text("x")
     monkeypatch.setattr("app_core.paths.EXPORT_DIR", export_dir)
     monkeypatch.setattr("app_core.paths.INVOICE_DIR", invoice_dir)

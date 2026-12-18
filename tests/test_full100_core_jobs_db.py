@@ -67,6 +67,7 @@ def test_db_job_queue_idempotency_race_and_dequeue_none_tenant(clean_db, monkeyp
             if name == "execute":
                 return flaky_execute
             return getattr(conn, name)
+    real_connect = q._connect
     monkeypatch.setattr(q, "_connect", lambda: ConnWrap())
     got = q.enqueue("demo", {"a": 1}, tenant_id="local-default", idempotency_key="k1")
     assert got.id == j1.id
@@ -88,7 +89,8 @@ def test_db_job_queue_idempotency_race_and_dequeue_none_tenant(clean_db, monkeyp
         q.enqueue("demo2", {"b": 2}, tenant_id="local-default", idempotency_key="k-new")
 
     # 382: dequeue with tenant_id None (select across tenants)
-    monkeypatch.undo()  # restore patched connect/_get_by_idempotency
+    monkeypatch.setattr(q, "_connect", real_connect)
+    monkeypatch.setattr(q, "_get_by_idempotency", real_get)
     q2 = jobs.SQLiteJobQueue()
     q2.enqueue("t_none", {}, tenant_id="local-default")
     got2 = q2.dequeue(tenant_id=None)

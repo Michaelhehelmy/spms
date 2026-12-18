@@ -173,6 +173,7 @@ def test_pre_migration_snapshot_ok_and_never_raises(clean_db, tmp_path, monkeypa
 
     # Missing source DB: still no raise.
     monkeypatch.setattr(paths, "DB_PATH", tmp_path / "missing-source.db")
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "missing-source.db")
     missing = doctor.pre_migration_snapshot(dest_dir)
     assert missing.get("ok") is False
     assert missing.get("error")

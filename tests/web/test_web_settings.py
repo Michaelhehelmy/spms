@@ -34,7 +34,7 @@ def test_unlock_lock_recovery(client, monkeypatch):
 
     # recovery success
     monkeypatch.setattr(sbr.services, "use_recovery_code", lambda c, n, cf: None)
-    monkeypatch.setattr(deps, "unlock", lambda request, password: True)
+    monkeypatch.setattr(deps, "unlock", lambda request, password, **kwargs: True)
     monkeypatch.setattr(sbr.services, "unlock_session", lambda p: True)
     monkeypatch.setattr(sbr.services, "touch_session", lambda: None)
     page = client.get("/unlock/recovery")
@@ -46,7 +46,7 @@ def test_unlock_lock_recovery(client, monkeypatch):
     assert r.status_code == 303 and r.headers["location"] == "/settings"
 
     # next sanitization
-    monkeypatch.setattr(deps, "unlock", lambda request, password: True)
+    monkeypatch.setattr(deps, "unlock", lambda request, password, **kwargs: True)
     page = client.get("/unlock/recovery")
     csrf = get_csrf(page.text)
     r = client.post(

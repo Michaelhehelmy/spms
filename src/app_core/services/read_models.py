@@ -16,11 +16,26 @@ def _iso_today() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
+def _status_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parts = value.split(",")
+    else:
+        try:
+            parts = list(value)
+        except TypeError:
+            parts = [value]
+    return [str(p).strip() for p in parts if str(p).strip()]
+
+
 def search_reservations(
     query: str = "",
     *,
     reservation_id: int | None = None,
     status: str = "",
+    statuses: Any = None,
+    exclude_statuses: Any = None,
     source: str = "",
     market_segment: str = "",
     start: str = "",
@@ -35,6 +50,8 @@ def search_reservations(
     source = (source or "").strip()
     market_segment = (market_segment or "").strip()
     status = (status or "").strip()
+    statuses = _status_list(statuses)
+    exclude_statuses = _status_list(exclude_statuses)
     limit = max(1, min(int(limit or 30), 200))
     offset = max(0, int(offset or 0))
     where = ["1=1"]
@@ -44,6 +61,12 @@ def search_reservations(
     if reservation_id is not None:
         where.append("r.id = ?")
         params.append(int(reservation_id))
+    if statuses:
+        where.append(f"r.status IN ({','.join('?' * len(statuses))})")
+        params.extend(statuses)
+    if exclude_statuses:
+        where.append(f"r.status NOT IN ({','.join('?' * len(exclude_statuses))})")
+        params.extend(exclude_statuses)
     if q:
         like = f"%{q}%"
         where.append(
@@ -95,6 +118,8 @@ def search_reservations(
         "filters": {
             "query": q,
             "status": status,
+            "statuses": statuses,
+            "exclude_statuses": exclude_statuses,
             "source": source,
             "market_segment": market_segment,
             "start": start,
@@ -104,6 +129,23 @@ def search_reservations(
             "order": order,
         },
     }
+
+
+def get_pos_items_for_reservation(reservation_id: int) -> list[dict[str, Any]]:
+    """POS folio rows (incl. voided) for a reservation detail view, newest first.
+
+    Joined with inventory/activity display names; presentation read used by the
+    reservations web route instead of route-local SQL.
+    """
+    rows = db.connect().execute(
+        """SELECT p.*, i.item_name AS inventory_item_name, i.track_batches, a.name AS activity_name
+           FROM pos_tabs p
+           LEFT JOIN inventory i ON i.id = p.inventory_item_id
+           LEFT JOIN activities a ON a.id = p.activity_id
+           WHERE p.reservation_id=? ORDER BY p.id DESC""",
+        (int(reservation_id),),
+    ).fetchall()
+    return _rows(rows)
 
 
 def get_property_stats() -> dict[str, Any]:

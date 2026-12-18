@@ -410,7 +410,7 @@ def record_support_report(report: dict[str, Any]) -> Path:
     try:
         from app_core import storage as _storage
 
-        _storage.mirror_local_file_to_storage(path)
+        _storage.mirror_local_file_to_storage(path, tenant_prefix=True)
     except Exception:
         pass
     return path

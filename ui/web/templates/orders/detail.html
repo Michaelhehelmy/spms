@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "partials/ui.html" import page_header %}
+{% block content %}
+{{ page_header('Order ' ~ order.order_number, 'Status: ' ~ order.order_status ~ ' · Fulfillment: ' ~ order.fulfillment_type) }}
+<p><a href="/orders">← All orders</a></p>
+<div class="grid grid-2" style="align-items:start">
+  <div class="panel">
+    <h3>Customer</h3>
+    <p>{{ order.customer_name }}<br/>
+    {% if order.customer_email %}Email: {{ order.customer_email }}<br/>{% endif %}
+    {% if order.customer_phone %}Phone: {{ order.customer_phone }}{% endif %}</p>
+    {% if order.shipping_address %}<p><strong>Ship to:</strong><br/>{{ order.shipping_address }}</p>{% endif %}
+    {% if order.billing_address %}<p><strong>Billing:</strong><br/>{{ order.billing_address }}</p>{% endif %}
+    {% if order.notes %}<p><strong>Notes:</strong> {{ order.notes }}</p>{% endif %}
+    <p class="muted">Source: {{ order.source }} · Created: {{ order.created_at }}</p>
+    {% if order.status_note %}<p class="muted">Last status note: {{ order.status_note }}</p>{% endif %}
+  </div>
+  <div class="panel">
+    <h3>Items</h3>
+    <table>
+      <tr><th>Item</th><th>Type</th><th>Qty</th><th>Unit</th><th>Tax</th><th>Total</th></tr>
+      {% for it in order['items'] %}
+      <tr><td>{{ it.item_name }}</td><td>{{ it.item_type }}</td><td>{{ it.quantity }}</td><td>{{ "%.2f"|format(it.unit_price or 0) }}</td><td>{{ "%.2f"|format(it.tax or 0) }}</td><td>{{ "%.2f"|format((it.unit_price or 0) * (it.quantity or 1)) }}</td></tr>
+      {% endfor %}
+    </table>
+    <dl class="receipt-lines">
+      <div><dt>Subtotal</dt><dd>{{ "%.2f"|format(order.subtotal or 0) }} {{ order.currency }}</dd></div>
+      <div><dt>Tax</dt><dd>{{ "%.2f"|format(order.tax_total or 0) }} {{ order.currency }}</dd></div>
+      <div class="receipt-total"><dt>Total</dt><dd>{{ "%.2f"|format(order.total or 0) }} {{ order.currency }}</dd></div>
+    </dl>
+    {% if order.payment_method %}<p class="muted">Payment method: {{ order.payment_method }}</p>{% endif %}
+  </div>
+</div>
+<div class="grid grid-2" style="margin-top:14px;align-items:start">
+  <div class="panel">
+    <h3>Update status</h3>
+    <form method="post" action="/orders/{{ order.id }}/status">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>New status
+        <select name="status">
+          {% for s in statuses %}<option value="{{ s }}" {% if s == order.order_status %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Note<input name="note" placeholder="optional note"/></label>
+      <button>Apply</button>
+    </form>
+  </div>
+  <div class="panel">
+    <h3>Record payment</h3>
+    {% if order.order_status == 'pending' %}
+    <form method="post" action="/orders/{{ order.id }}/pay">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>Method
+        <select name="method"><option>Cash</option><option>Card</option><option>Bank transfer</option><option>Wallet</option></select>
+      </label>
+      <button class="ok">Mark paid</button>
+    </form>
+    {% else %}
+    <p class="muted">Payment recording is available while the order is pending.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

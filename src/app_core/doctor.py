@@ -450,8 +450,17 @@ def restore_precheck(backup_path: str | Path) -> dict[str, Any]:
 
 
 def create_backup(backup_to: str | Path | None = None) -> dict[str, Any]:
-    """Create a safe SQLite backup copy (no runtime data deletion)."""
-    src = Path(paths.DB_PATH)
+    """Create a safe SQLite backup copy (no runtime data deletion).
+
+    Backs up the *effective* DB for the current tenant context (file-per-tenant
+    routing, ADR-001), falling back to the configured DB path.
+    """
+    try:
+        from . import db as _db
+
+        src = Path(_db.effective_db_path())
+    except Exception:
+        src = Path(paths.DB_PATH)
     if not src.exists():
         return {"ok": False, "error": f"source DB not found: {src}", "source": str(src)}
     if backup_to:

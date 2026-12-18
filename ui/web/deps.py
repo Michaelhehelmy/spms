@@ -70,6 +70,64 @@ elif len(SECRET_KEY) < 32:
     logger.warning("web_session_config_warning code=short_session_key")
 
 _serializer = URLSafeSerializer(SECRET_KEY, salt="pm-session")
+_SESSION_V2_PREFIX = "v2."
+
+
+def _session_fernet():
+    """Fernet for cookie payload encryption, or None when cryptography is absent.
+
+    ``itsdangerous`` signs but does not encrypt: without encryption the session
+    JSON (unlock timestamp, cart, assistant history) is readable by the client.
+    We therefore encrypt with a key derived from SECRET_KEY when the optional
+    ``cryptography`` package is installed, and keep the signed-only format as a
+    documented fallback (HttpOnly + Secure + HTTPS remain mandatory).
+    """
+    try:
+        import base64
+        import hashlib
+
+        from cryptography.fernet import Fernet
+
+        key = base64.urlsafe_b64encode(hashlib.sha256((SECRET_KEY or "").encode("utf-8")).digest())
+        return Fernet(key)
+    except Exception:
+        return None
+
+
+_fernet = _session_fernet()
+
+
+def session_cookie_encrypted() -> bool:
+    """True when the session cookie payload is encrypted (not just signed)."""
+    return _fernet is not None
+
+
+def _encode_session(data: dict[str, Any]) -> str:
+    if _fernet is not None:
+        import json
+
+        token = _fernet.encrypt(json.dumps(data, separators=(",", ":"), default=str).encode("utf-8"))
+        return _SESSION_V2_PREFIX + token.decode("ascii")
+    return _serializer.dumps(data)
+
+
+def _decode_session(raw: str) -> dict[str, Any]:
+    if raw.startswith(_SESSION_V2_PREFIX):
+        if _fernet is None:
+            return {}
+        import json
+
+        try:
+            payload = _fernet.decrypt(raw[len(_SESSION_V2_PREFIX):].encode("ascii"))
+            data = json.loads(payload)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+    try:
+        data = _serializer.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except BadSignature:
+        return {}
 
 
 def _env_int(name: str, default: int, *, min_v: int = 1, max_v: int = 100000) -> int:
@@ -132,11 +190,7 @@ def _load_session(request: Request) -> dict[str, Any]:
     raw = request.cookies.get(SESSION_COOKIE)
     if not raw:
         return {}
-    try:
-        data = _serializer.loads(raw)
-        return data if isinstance(data, dict) else {}
-    except BadSignature:
-        return {}
+    return _decode_session(raw)
 
 
 _SESSION_COOKIE_MAX = 3600  # stay safely under the 4096-byte browser cookie limit
@@ -152,7 +206,7 @@ def _trim_session_for_cookie(data: dict[str, Any]) -> dict[str, Any]:
     of truth for full pending actions (refreshed by action_id on read).
     """
     try:
-        if len(_serializer.dumps(data)) <= _SESSION_COOKIE_MAX:
+        if len(_encode_session(data)) <= _SESSION_COOKIE_MAX:
             return data
     except Exception:
         return data
@@ -199,7 +253,7 @@ def _trim_session_for_cookie(data: dict[str, Any]) -> dict[str, Any]:
             trimmed.append(e)
         out["assistant_history"] = trimmed
     try:
-        if len(_serializer.dumps(out)) <= _SESSION_COOKIE_MAX:
+        if len(_encode_session(out)) <= _SESSION_COOKIE_MAX:
             return out
     except Exception:
         return out
@@ -211,7 +265,7 @@ def _trim_session_for_cookie(data: dict[str, Any]) -> dict[str, Any]:
         hist = hist[1:]
         out["assistant_history"] = hist
         try:
-            if len(_serializer.dumps(out)) <= _SESSION_COOKIE_MAX:
+            if len(_encode_session(out)) <= _SESSION_COOKIE_MAX:
                 return out
         except Exception:
             return out
@@ -238,7 +292,7 @@ def save_session(response, data: dict[str, Any]) -> None:
         max_age = 3600
     response.set_cookie(
         SESSION_COOKIE,
-        _serializer.dumps(_trim_session_for_cookie(data)),
+        _encode_session(_trim_session_for_cookie(data)),
         httponly=True,
         samesite=cookie_samesite(),
         secure=cookie_secure_enabled(),
@@ -722,8 +776,18 @@ def sync_backend_session_if_possible() -> None:
         pass
 
 
-def unlock(request: Request, password: str) -> bool:
+def unlock(request: Request, password: str, otp: str | None = None, skip_mfa: bool = False) -> bool:
     if services.verify_password(password):
+        if not skip_mfa:
+            try:
+                from app_core import mfa as _mfa
+
+                if _mfa.is_enabled() and not _mfa.verify_code(str(otp or "")):
+                    record_auth_failure(request, "unlock")
+                    logger.warning("web_auth_event event=unlock_mfa_failure scope=unlock")
+                    return False
+            except Exception:
+                logger.debug("web unlock: MFA check unavailable", exc_info=True)
         sess = get_session(request)
         sess[_WEB_UNLOCK_LAST] = int(time.time())
         sess.pop("unlocked", None)

@@ -39,6 +39,7 @@ from .read_models import (  # noqa: F401,E402
     get_housekeeping_summary,
     get_outstanding_balances,
     get_payments_summary,
+    get_pos_items_for_reservation,
     get_property_stats,
     get_reservation_pipeline,
     get_sales_breakdown,
@@ -48,6 +49,35 @@ from .read_models import (  # noqa: F401,E402
     list_rate_plans,
     search_reservations,
     trace_barcode,
+)
+from .pricing import (  # noqa: F401,E402
+    PRICING_RULE_TYPES,
+    add_pricing_rule,
+    delete_pricing_rule,
+    get_pricing_rule,
+    list_pricing_rules,
+    quote_product_price,
+    resolve_price,
+    set_pricing_rule_active,
+)
+from .products import (  # noqa: F401,E402
+    get_public_product,
+    list_product_categories,
+    list_public_products,
+    product_types,
+)
+from .web_orders import (  # noqa: F401,E402
+    FULFILLMENT_TYPES,
+    ORDER_STATUSES,
+    create_web_order,
+    get_order_by_number,
+    get_web_order,
+    list_abandoned_orders,
+    list_web_orders,
+    mark_order_notified,
+    order_stats,
+    set_order_payment,
+    update_order_status,
 )
 
 # Common aliases (best-effort compatibility)

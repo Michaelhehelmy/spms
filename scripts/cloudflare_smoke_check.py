@@ -91,8 +91,14 @@ def main() -> int:
         status, data, _body = fetch_json(url, timeout=args.timeout)
         ok = 200 <= status < 300
         # readyz may return 503 when not ready - treat as failure for smoke
-        if name == "saas_status" and ok and args.expect_cloudflare:
-            ok = isinstance(data, dict) and isinstance(data.get("cloudflare"), dict)
+        if name == "saas_status":
+            if status in (401, 403):
+                # Diagnostics endpoint is behind Access/app unlock in hardened
+                # deployments; without a service token the smoke check can only
+                # prove it is reachable and protected.
+                ok = True
+            elif ok and args.expect_cloudflare:
+                ok = isinstance(data, dict) and isinstance(data.get("cloudflare"), dict)
         print(f"{name}: status={status} ok={ok}")
         if not ok:
             failed = True

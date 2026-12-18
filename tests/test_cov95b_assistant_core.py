@@ -323,7 +323,7 @@ def test_engine_extract_amount_parse_exception_and_more(monkeypatch):
 # ---------------- actions ----------------
 
 
-def test_actions_branches(monkeypatch):
+def test_actions_branches(monkeypatch, clean_db):
     # _map_propose_to_execute execute passthrough and unknown (135-137)
     assert actions._map_propose_to_execute("execute_record_payment") == "execute_record_payment"
     assert actions._map_propose_to_execute("unknown_action") is None

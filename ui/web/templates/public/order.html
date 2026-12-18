@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  {% include "public/_head.html" %}
+</head>
+<body>{% include "public/_flash.html" %}
+{% include "public/_bar.html" %}
+<div class="public-wrap">
+  <section>
+    <div class="panel receipt" style="max-width:720px;margin:0 auto">
+      <div class="receipt-head">
+        <div>
+          <h1 style="margin:0;font-size:1.6rem">Order {{ order.order_number }}</h1>
+          <p class="muted" style="margin:4px 0 0">{{ order.created_at }}</p>
+        </div>
+        <span class="status status-{{ 'pending' if order.order_status == 'pending' else ('cancelled' if order.order_status == 'cancelled' else 'confirmed') }}">{{ order.order_status }}</span>
+      </div>
+      <p>Hello {{ order.customer_name }}, thanks for your order at {{ property.name }}.</p>
+      <dl class="receipt-lines">
+        {% for it in order['items'] %}
+        <div><dt>{{ it.item_name }} × {{ it.quantity }}</dt><dd>{{ "%.2f"|format((it.unit_price or 0) * (it.quantity or 1)) }}</dd></div>
+        {% endfor %}
+        <div><dt>Subtotal</dt><dd>{{ "%.2f"|format(order.subtotal or 0) }} {{ order.currency }}</dd></div>
+        <div><dt>Tax</dt><dd>{{ "%.2f"|format(order.tax_total or 0) }} {{ order.currency }}</dd></div>
+        <div class="receipt-total"><dt>Total</dt><dd>{{ "%.2f"|format(order.total or 0) }} {{ order.currency }}</dd></div>
+      </dl>
+      <p class="muted">Fulfillment: {{ order.fulfillment_type.replace('_',' ') }}{% if order.scheduled_at %} · scheduled {{ order.scheduled_at }}{% endif %}</p>
+      {% if order.shipping_address %}<p class="muted">Ship to: {{ order.shipping_address }}</p>{% endif %}
+      <p class="muted">We will contact you about payment and fulfillment. Keep this page link (with your contact) to check the status later.</p>
+      <p><a href="/public/catalog">← Continue browsing</a></p>
+    </div>
+  </section>
+</div>
+</body>
+</html>

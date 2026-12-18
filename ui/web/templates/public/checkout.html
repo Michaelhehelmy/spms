@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  {% include "public/_head.html" %}
+</head>
+<body>{% include "public/_flash.html" %}
+{% include "public/_bar.html" %}
+<div class="public-wrap">
+  <p><a href="/public/cart">← Cart</a></p>
+  <section style="padding-top:8px">
+    <h1 style="font-size:clamp(1.7rem,5vw,2.4rem)">Checkout</h1>
+    <div class="grid grid-2" style="align-items:start;gap:24px">
+      <form method="post" action="/public/checkout" class="panel">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+        <input type="text" name="website" value="" style="display:none" tabindex="-1" autocomplete="off" aria-hidden="true"/>
+        <h3>Contact</h3>
+        <label class="field">Full name<input name="customer_name" required/></label>
+        <label class="field">Email<input name="customer_email" type="email"/></label>
+        <label class="field">Phone<input name="customer_phone"/></label>
+        <h3>Fulfillment</h3>
+        <label class="field">Type
+          <select name="fulfillment_type">
+            {% for t in fulfillment_types %}<option value="{{ t }}">{{ t.replace('_',' ') }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="field">Shipping address<input name="shipping_address" placeholder="Required for delivery"/></label>
+        <label class="field">Billing address<input name="billing_address" placeholder="Same as shipping if empty"/></label>
+        <label class="field">Notes<textarea name="notes" rows="3"></textarea></label>
+        <button class="ok" style="margin-top:12px">Place order</button>
+        <p class="muted" style="margin-top:8px">Payment is arranged with the property after the order is received.</p>
+      </form>
+      <div class="panel">
+        <h3>Review</h3>
+        <table>
+          {% for l in lines %}<tr><td>{{ l.name }} × {{ l.qty }}</td><td style="text-align:right">{{ "%.2f"|format(l.gross) }}</td></tr>{% endfor %}
+        </table>
+        <dl class="receipt-lines">
+          <div><dt>Subtotal</dt><dd>{{ "%.2f"|format(totals.subtotal) }} {{ property.currency }}</dd></div>
+          <div><dt>Tax</dt><dd>{{ "%.2f"|format(totals.tax_total) }} {{ property.currency }}</dd></div>
+          <div class="receipt-total"><dt>Total</dt><dd>{{ "%.2f"|format(totals.total) }} {{ property.currency }}</dd></div>
+        </dl>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

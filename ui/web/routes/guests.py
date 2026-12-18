@@ -18,23 +18,21 @@ def _batch_map(batch_ids):
     ids = {int(b) for b in batch_ids if b}
     if not ids:
         return {}
-    ph = ",".join("?" * len(ids))
-    rows = (
-        connect()
-        .execute(
-            f"SELECT id, lot_code, received_at, expiry_date, supplier FROM inventory_batches WHERE id IN ({ph})",
-            tuple(ids),
-        )
-        .fetchall()
-    )
     warn = 7
     try:
         warn = int(read_service("get_setting", "expiry_warn_days", "7") or 7)
     except Exception:
         logger.debug("web.guests: failed to read expiry_warn_days, using default", exc_info=True)
     out = {}
-    for r in rows:
-        d = dict(r)
+    for batch_id in ids:
+        try:
+            row = read_service("get_inventory_batch", batch_id)
+        except Exception:
+            logger.debug("web.guests: failed to load batch %r", batch_id, exc_info=True)
+            continue
+        if not row:
+            continue
+        d = dict(row)
         st, days = barcodes.expiry_status(d.get("expiry_date"), warn)
         d["expiry_state"] = st
         d["days_to_expiry"] = days

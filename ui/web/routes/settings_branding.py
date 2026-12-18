@@ -25,6 +25,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _mfa_required() -> bool:
+    try:
+        from app_core import mfa
+
+        return mfa.is_enabled()
+    except Exception:
+        return False
+
+
 @router.get("/unlock")
 def unlock_page(request: Request, next: str = "/"):
     from ui.web.route_utils import safe_local_path
@@ -36,6 +45,7 @@ def unlock_page(request: Request, next: str = "/"):
             "title": "Unlock",
             "next": safe_local_path(next, "/"),
             "password_set": services.has_super_password(),
+            "mfa_enabled": _mfa_required(),
         },
     )
 
@@ -80,8 +90,15 @@ async def unlock_post(request: Request):
             "error",
         )
 
-    if deps.unlock(request, form_str(form, "password")):
+    if deps.unlock(request, form_str(form, "password"), otp=form_str(form, "otp")):
         return flash_redirect(request, nxt, "Unlocked", "success")
+    if _mfa_required():
+        return flash_redirect(
+            request,
+            "/unlock?next=" + quote(nxt, safe="/"),
+            "Invalid super password or authenticator code",
+            "error",
+        )
     return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"), "Invalid super password", "error")
 
 
@@ -109,7 +126,9 @@ async def unlock_recovery_post(request: Request):
         )
         deps.clear_auth_failures(request, "recovery")
         # Use new password to establish per-browser unlock (also best-effort backend compat).
-        if not deps.unlock(request, form_str(form, "new_password")):
+        # A recovery code is itself a strong single-use factor: it bypasses the
+        # authenticator prompt (losing the device must not brick access).
+        if not deps.unlock(request, form_str(form, "new_password"), skip_mfa=True):
             raise RuntimeError("Failed to establish unlocked session after recovery.")
         return flash_redirect(request, nxt, "Password reset with recovery code. Unlocked.", "success")
     except Exception as e:
@@ -125,6 +144,72 @@ async def lock_post(request: Request):
     form = await deps.get_form(request)
     deps.lock(request)
     return flash_redirect(request, "/", "Locked", "info")
+
+
+@router.get("/settings/mfa")
+def mfa_page(request: Request):
+    from app_core import mfa
+
+    sess = deps.get_session(request)
+    enroll = sess.pop("mfa_enroll", None)
+    backup_codes = sess.pop("mfa_backup_codes", None)
+    return render(
+        request,
+        "settings/mfa.html",
+        {
+            "title": "Two-factor authentication",
+            "mfa": mfa.status(),
+            "enroll": enroll,
+            "backup_codes": backup_codes,
+        },
+    )
+
+
+@router.post("/settings/mfa/start")
+async def mfa_start(request: Request):
+    await deps.require_unlocked_form(request, permission="settings.manage")
+    from app_core import mfa
+
+    try:
+        info = mfa.start_enrollment()
+        deps.get_session(request)["mfa_enroll"] = info
+        deps.add_flash(request, "Add the secret to your authenticator app, then confirm a code.", "info")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings/mfa")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/settings/mfa/confirm")
+async def mfa_confirm(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    from app_core import mfa
+
+    try:
+        result = mfa.confirm_enrollment(form_str(form, "code"))
+        deps.get_session(request)["mfa_backup_codes"] = result.get("backup_codes") or []
+        deps.add_flash(request, "Two-factor authentication enabled. Store your backup codes safely.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings/mfa")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/settings/mfa/disable")
+async def mfa_disable(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    from app_core import mfa
+
+    try:
+        mfa.disable(form_str(form, "password"))
+        deps.add_flash(request, "Two-factor authentication disabled.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings/mfa")
+    deps.save_session(r, deps.get_session(request))
+    return r
 
 
 def _detect_lan_ipv4s_web() -> list[str]:

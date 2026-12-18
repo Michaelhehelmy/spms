@@ -19,12 +19,16 @@ Prints exactly one JSON object to stdout.
 Examples:
   python scripts/tenant_backup.py sunrise-camp
   python scripts/tenant_backup.py sunrise-camp --out /var/backups/spms
+  python scripts/tenant_backup.py sunrise-camp --upload --retain 14
+  python scripts/tenant_backup.py sunrise-camp --list-storage
   python scripts/tenant_backup.py sunrise-camp --restore <DATA_DIR>/backups/sunrise-camp/backup-....db
+  python scripts/tenant_backup.py sunrise-camp --restore-from-storage backups/sunrise-camp/backup-....db
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -110,6 +114,90 @@ def _fresh_snapshot_path(out_dir: Path) -> Path:
     return candidate
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _storage_prefix(slug: str) -> str:
+    return f"backups/{slug}"
+
+
+def _storage_upload(snapshot: Path, slug: str) -> dict:
+    """Upload a verified snapshot + sha256 sidecar to the configured storage backend."""
+    from app_core import storage as storage_mod
+
+    backend = storage_mod.get_storage()
+    prefix = _storage_prefix(slug)
+    key = f"{prefix}/{snapshot.name}"
+    digest = _sha256_file(snapshot)
+    backend.put_bytes(key, snapshot.read_bytes())
+    backend.put_bytes(f"{key}.sha256", f"{digest}  {snapshot.name}\n".encode())
+    return {"uploaded": True, "key": key, "sha256": digest, "backend": type(backend).__name__}
+
+
+def _storage_download(key: str, dest_dir: Path) -> Path:
+    """Fetch one backup object (and verify its .sha256 sidecar when present)."""
+    from app_core import storage as storage_mod
+
+    backend = storage_mod.get_storage()
+    data = backend.get_bytes(key)
+    target = dest_dir / Path(key).name
+    target.write_bytes(data)
+    try:
+        sidecar = backend.get_bytes(f"{key}.sha256").decode(errors="replace").split()
+        expected = sidecar[0] if sidecar else ""
+    except Exception:
+        expected = ""
+    actual = _sha256_file(target)
+    if expected and expected != actual:
+        target.unlink(missing_ok=True)
+        raise ValueError(f"checksum mismatch for {key}: expected {expected}, got {actual}")
+    return target
+
+
+def _storage_list(slug: str) -> list[str]:
+    from app_core import storage as storage_mod
+
+    keys = storage_mod.get_storage().list(_storage_prefix(slug))
+    return sorted(k for k in keys if k.endswith(".db"))
+
+
+def _prune_local(prefix_dir: Path, keep: int) -> list[str]:
+    if keep <= 0 or not prefix_dir.is_dir():
+        return []
+    snapshots = sorted(prefix_dir.glob("backup-*.db"), reverse=True)
+    removed = []
+    for old in snapshots[keep:]:
+        try:
+            old.unlink()
+            for suffix in (".sha256", ".meta.json"):
+                Path(str(old) + suffix).unlink(missing_ok=True)
+            removed.append(str(old))
+        except OSError:
+            continue
+    return removed
+
+
+def _prune_remote(slug: str, keep: int) -> list[str]:
+    from app_core import storage as storage_mod
+
+    backend = storage_mod.get_storage()
+    keys = _storage_list(slug)
+    removed = []
+    for key in sorted(keys, reverse=True)[keep:]:
+        try:
+            backend.delete(key)
+            backend.delete(f"{key}.sha256")
+            removed.append(key)
+        except Exception:
+            continue
+    return removed
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Backup or restore one tenant's SQLite DB (online-safe backup; stop-the-world restore).",
@@ -131,6 +219,26 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SNAPSHOT",
         help="Restore this snapshot file instead of backing up",
     )
+    ap.add_argument(
+        "--upload",
+        action="store_true",
+        help="Upload the verified snapshot (+ .sha256) to the configured storage backend",
+    )
+    ap.add_argument(
+        "--restore-from-storage",
+        dest="restore_from_storage",
+        default=None,
+        metavar="KEY",
+        help="Download KEY from the storage backend (verifying .sha256) and restore it",
+    )
+    ap.add_argument("--list-storage", action="store_true", help="List remote snapshots for this tenant and exit")
+    ap.add_argument(
+        "--retain",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Keep only the N newest snapshots locally (and remotely with --upload)",
+    )
     args = ap.parse_args(argv)
 
     slug = str(args.slug or "")
@@ -147,7 +255,24 @@ def main(argv: list[str] | None = None) -> int:
         return fail("invalid or reserved tenant slug")
 
     data_dir = _base_data_dir(args)
+
+    if args.list_storage:
+        try:
+            keys = _storage_list(slug)
+        except Exception as exc:
+            return fail(f"storage list failed: {exc}", code=1)
+        _emit({"ok": True, "slug": slug, "storage_keys": keys, "count": len(keys)})
+        return 0
+
     db_path = _tenant_db_path(data_dir, slug)
+
+    if args.restore_from_storage and not args.restore:
+        try:
+            download_dir = data_dir / "backups" / slug / "downloads"
+            download_dir.mkdir(parents=True, exist_ok=True)
+            args.restore = str(_storage_download(str(args.restore_from_storage), download_dir))
+        except Exception as exc:
+            return fail(f"storage download failed: {exc}", code=1)
 
     # ── Restore ──────────────────────────────────────────────────────────
     if args.restore:
@@ -224,16 +349,28 @@ def main(argv: list[str] | None = None) -> int:
         return fail(str(exc), code=1, db_path=str(db_path))
 
     integrity_ok = _integrity_ok(snapshot)
-    _emit(
-        {
-            "ok": integrity_ok,
-            "slug": slug,
-            "snapshot": str(snapshot),
-            "bytes": snapshot.stat().st_size if snapshot.exists() else 0,
-            "integrity_ok": integrity_ok,
-        }
-    )
-    return 0 if integrity_ok else 1
+    payload: dict[str, object] = {
+        "ok": integrity_ok,
+        "slug": slug,
+        "snapshot": str(snapshot),
+        "bytes": snapshot.stat().st_size if snapshot.exists() else 0,
+        "integrity_ok": integrity_ok,
+    }
+    if integrity_ok and args.upload:
+        try:
+            payload["remote"] = _storage_upload(snapshot, slug)
+        except Exception as exc:
+            payload["ok"] = False
+            payload["remote_error"] = str(exc)
+    if args.retain > 0:
+        payload["pruned_local"] = _prune_local(snapshot.parent, args.retain)
+        if args.upload:
+            try:
+                payload["pruned_remote"] = _prune_remote(slug, args.retain)
+            except Exception as exc:
+                payload["prune_remote_error"] = str(exc)
+    _emit(payload)
+    return 0 if payload.get("ok") else 1
 
 
 if __name__ == "__main__":

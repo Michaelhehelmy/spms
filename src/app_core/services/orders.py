@@ -159,7 +159,8 @@ def _resolve_product(svc: Any, item: dict[str, Any], idx: int) -> dict[str, Any]
                 except (TypeError, ValueError):
                     inv_id = None
                 if resolved.get("type") == "batch":
-                    batch = resolved.get("batch") if isinstance(resolved.get("batch"), dict) else {}
+                    raw_batch = resolved.get("batch")
+                    batch = raw_batch if isinstance(raw_batch, dict) else {}
                     if batch_id is None:
                         batch_id = batch.get("id")
                     lot_code = lot_code or batch.get("lot_code")
@@ -607,6 +608,7 @@ def create_order(
                 password=password,
             )
             charged_price = spec["unit_price"] if spec["unit_price"] is not None else (spec["catalog_price"] or 0.0)
+            assert rid is not None and rsid is not None
             gross = _service_gross(svc, int(rid), int(rsid), float(spec["quantity"]) * float(charged_price))
             total += gross
             lines.append(
@@ -650,6 +652,8 @@ def create_order(
         elif kind == "package":
             assert rid is not None
             rpid = svc.apply_package_to_reservation(rid, entry["package_id"], notes=entry["notes"])
+            if rpid is None:
+                raise ValueError("package application returned no reservation-package id")
             gross = _package_gross(svc, rid, int(rpid))
             total += gross
             lines.append(

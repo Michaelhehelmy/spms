@@ -471,8 +471,9 @@ def _insert_product(conn, payload: dict) -> int:
         "legacy_id": payload.get("legacy_id"),
     }
     placeholders = ", ".join("?" for _ in _PRODUCT_COLUMNS)
+    insert_sql = f"INSERT INTO products ({', '.join(_PRODUCT_COLUMNS)}) VALUES ({placeholders})"
     cur = conn.execute(
-        f"INSERT INTO products ({', '.join(_PRODUCT_COLUMNS)}) VALUES ({placeholders})",
+        insert_sql,
         tuple(values[column] for column in _PRODUCT_COLUMNS),
     )
     return int(cur.lastrowid)
@@ -844,3 +845,82 @@ def find_product_by_legacy(conn, source, legacy_id) -> dict | None:
         "SELECT * FROM products WHERE legacy_source=? AND legacy_id=?",
         (source, legacy_id),
     )
+
+
+# --------------------------------------------------------------------------
+# Tenant-scoped public storefront reads (Phase 3.1 + 4.1)
+# --------------------------------------------------------------------------
+
+
+def _tenant_visible_clause() -> tuple[str, tuple]:
+    """Defense-in-depth row filter: current tenant plus the legacy default bucket.
+
+    File-per-tenant routing (ADR-001) is the isolation boundary; this clause
+    keeps a shared/misrouted DB from listing another tenant's catalog while
+    still surfacing legacy rows stamped 'local-default'.
+    """
+    try:
+        from ..tenant import get_current_tenant_id
+
+        tenant = get_current_tenant_id() or "local-default"
+    except Exception:
+        tenant = "local-default"
+    if tenant == "local-default":
+        return "tenant_id='local-default'", ()
+    return "tenant_id IN (?, 'local-default')", (tenant,)
+
+
+def list_public_products(
+    *, type: str | None = None, category: str | None = None, query: str = ""
+) -> list[dict]:
+    """Active+public products for the storefront, tenant-scoped, filtered in SQL."""
+    from .. import db
+
+    clause, params = _tenant_visible_clause()
+    sql = f"SELECT * FROM products WHERE {clause} AND is_active=1 AND is_public=1"
+    bound: list[Any] = list(params)
+    if type:
+        sql += " AND type=?"
+        bound.append(str(type))
+    if category:
+        sql += " AND category=?"
+        bound.append(str(category))
+    q = str(query or "").strip()
+    if q:
+        like = f"%{q}%"
+        sql += " AND (name LIKE ? OR COALESCE(description,'') LIKE ? OR COALESCE(sku,'') LIKE ? OR COALESCE(barcode,'') LIKE ?)"
+        bound.extend([like] * 4)
+    sql += " ORDER BY type ASC, name ASC, id ASC"
+    return _select_dicts(db.connect(), sql, tuple(bound))
+
+
+def get_public_product(product_id: int) -> dict | None:
+    """One active+public product by id for the storefront (tenant-scoped)."""
+    from .. import db
+
+    clause, params = _tenant_visible_clause()
+    return _select_one_dict(
+        db.connect(),
+        f"SELECT * FROM products WHERE id=? AND {clause} AND is_active=1 AND is_public=1",
+        (int(product_id),) + tuple(params),
+    )
+
+
+def list_product_categories() -> list[str]:
+    """Distinct non-empty categories among public products (for filters)."""
+    seen: list[str] = []
+    for row in list_public_products():
+        cat = str(row.get("category") or "").strip()
+        if cat and cat not in seen:
+            seen.append(cat)
+    return seen
+
+
+def product_types() -> list[str]:
+    """Product types actually present in the public catalog (for filters)."""
+    seen: list[str] = []
+    for row in list_public_products():
+        typ = str(row.get("type") or "").strip()
+        if typ and typ not in seen:
+            seen.append(typ)
+    return seen

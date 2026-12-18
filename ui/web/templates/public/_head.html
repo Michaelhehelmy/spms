@@ -1,0 +1,14 @@
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  {% include "public/_theme.html" %}
+  <meta name="description" content="{{ meta_description|default(property.tagline) }}"/>
+  <title>{{ title }}</title>
+  {% if canonical_url %}<link rel="canonical" href="{{ canonical_url }}"/>{% endif %}
+  <meta property="og:type" content="website"/>
+  <meta property="og:title" content="{{ title }}"/>
+  <meta property="og:description" content="{{ meta_description|default(property.tagline) }}"/>
+  {% if canonical_url %}<meta property="og:url" content="{{ canonical_url }}"/>{% endif %}
+  {% if hero_image and canonical_base %}<meta property="og:image" content="{{ canonical_base }}/media/{{ hero_image }}"/>{% endif %}
+  <meta name="twitter:card" content="summary_large_image"/>
+  <link rel="stylesheet" href="/static/app.css"/>
+  {% include "public/_style.html" %}

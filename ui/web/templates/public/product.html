@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  {% include "public/_head.html" %}
+</head>
+<body>{% include "public/_flash.html" %}
+{% include "public/_bar.html" %}
+<div class="public-wrap">
+  <p><a href="/public/catalog">← Catalog</a></p>
+  <section style="padding-top:8px">
+    <div class="grid grid-2" style="align-items:start;gap:24px">
+      <div>
+        <div class="public-card" style="max-width:100%">
+          <div class="media" style="aspect-ratio:16/10">
+            {% if product.image_path %}<img src="/media/{{ product.image_path }}" alt="{{ product.name }}"/>{% else %}{{ product.name }}{% endif %}
+          </div>
+        </div>
+        {% if product.description %}<p style="margin-top:14px">{{ product.description }}</p>{% endif %}
+        {% if params %}
+        <h3>Details</h3>
+        <div class="amenities">
+          {% for k, v in params.items() %}<span class="amenity">{{ k.replace('_',' ') }}: {{ v }}</span>{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      <div>
+        <h1 style="font-size:clamp(1.6rem,4.5vw,2.2rem);margin-top:0">{{ product.name }}</h1>
+        <div class="chip-row">
+          <span class="chip">{{ product.type }}</span>
+          {% if product.category %}<span class="chip">{{ product.category }}</span>{% endif %}
+          {% if product.track_stock %}<span class="chip">{{ 'In stock' if (product.stock_qty or 0) > 0 else 'Out of stock' }}</span>{% endif %}
+        </div>
+        <p class="public-price" style="font-size:1.5rem">{{ "%.2f"|format(quote.unit_price or 0) }} {{ property.currency }}</p>
+        {% if quote.rule_type and quote.rule_type != 'base_price' %}<p class="muted">Active pricing: {{ quote.rule_type.replace('_',' ') }}</p>{% endif %}
+        <form method="post" action="/public/cart/add" style="display:flex;gap:8px;align-items:end;margin:12px 0">
+          <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+          <input type="hidden" name="product_id" value="{{ product.id }}"/>
+          <label class="field">Quantity
+            <div class="stepper">
+              <button type="button" onclick="var i=this.parentNode.querySelector('input');i.stepDown()">−</button>
+              <input type="number" name="qty" value="1" min="1" max="99"/>
+              <button type="button" onclick="var i=this.parentNode.querySelector('input');i.stepUp()">+</button>
+            </div>
+          </label>
+          <button class="ok">Add to cart</button>
+        </form>
+        {% if product.type in ('room','reservable') %}
+        <p class="muted">For date-based stays use the <a href="/public#book">booking form</a> so availability is checked.</p>
+        {% endif %}
+        <p><a href="/public/cart">View cart →</a></p>
+      </div>
+    </div>
+    {% if related %}
+    <h3 style="margin-top:28px">More {{ product.type }} options</h3>
+    <div class="public-grid">
+      {% for p in related %}
+      <article class="public-card"><a class="room-link" href="/public/catalog/{{ p.id }}">
+        <div class="pad"><h3>{{ p.name }}</h3><p class="public-price">{{ "%.2f"|format(p.base_price or 0) }} {{ property.currency }}</p></div>
+      </a></article>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+</div>
+</body>
+</html>

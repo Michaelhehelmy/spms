@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars and fill in.
+# Keep cloudflare_api_token out of this file: export TF_VAR_cloudflare_api_token instead.
+
+cloudflare_account_id = "00000000000000000000000000000000"
+cloudflare_zone_id    = "00000000000000000000000000000000"
+domain                = "app.example.com"
+
+# Optional
+# tunnel_name          = "spms"
+# origin_url           = "http://127.0.0.1:8000"
+# access_allowed_emails = ["ops@example.com"]
+# r2_bucket_name       = "spms-artifacts"
+# r2_location          = "EEUR"
+# manage_dns           = true

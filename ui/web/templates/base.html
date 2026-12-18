@@ -39,10 +39,12 @@
     <a class="nav-link" href="/guests" title="Guest portfolio index and 360° profiles: all stays, POS/orders, payments, invoices, totals"><span class="nav-dot"></span>Guests</a>
     <a class="nav-link" href="/housekeeping" title="Housekeeping tasks, room readiness, and OOO/OOS room blocks"><span class="nav-dot"></span>Housekeeping</a>
     <a class="nav-link" href="/pos" title="POS & Inventory: charge items to reservations, walk-in cart, inventory/meals/recipes, register activities/trips"><span class="nav-dot"></span>POS / Inventory</a>
+    <a class="nav-link" href="/orders" title="Storefront/web orders: status lifecycle, fulfillment, manual payment recording"><span class="nav-dot"></span>Orders</a>
     <a class="nav-link" href="/accounting" title="Accounting & expenses: record/void expenses, view ledger-related entries"><span class="nav-dot"></span>Accounting</a>
     <a class="nav-link" href="/reports" title="Reports & analytics: P&L, cash flow, VAT, payments, occupancy, daily ops, comparisons"><span class="nav-dot"></span>Reports & Analytics</a>
     <a class="nav-link" href="/assistant" title="AI manager assistant: ask questions in plain English, get grounded answers from real app data"><span class="nav-dot"></span>Manager Assistant</a>
     <a class="nav-link" href="/settings" title="Settings, branding, seed config export/import, demo data presets, rooms, rate plans, backups and health"><span class="nav-dot"></span>Settings / Branding</a>
+    {% if spms_mode in ('demo', 'cloud') %}<a class="nav-link" href="/saas/tenants" title="Tenant registrations: approve/reject, email verification"><span class="nav-dot"></span>Tenants</a>{% endif %}
     <a class="nav-link" href="/support/report" title="Report an issue with sanitized diagnostics (opens GitHub issue form)"><span class="nav-dot"></span>Report issue</a>
     <div class="nav-divider"></div>
     <div class="nav-footer">

@@ -241,12 +241,14 @@ def robots_txt(request: Request):
 def sitemap_xml(request: Request):
     _require_public()
     base = _base_url(request)
-    urls = [f"{base}/public"]
+    urls = [f"{base}/public", f"{base}/public/catalog"]
     try:
         for _rt in services.public_room_types():
             _slug = _room_type_slug(str(_rt.get("room_type") or ""))
             if _slug:
                 urls.append(f"{base}/public/rooms/{_slug}")
+        for _p in services.list_public_products()[:200]:
+            urls.append(f"{base}/public/catalog/{int(_p['id'])}")
     except Exception:
         pass
     body = (
@@ -490,6 +492,20 @@ async def public_media_upload(request: Request):
     sniffed = _sniff_image_ext(bytes(data))
     if sniffed is None:
         raise HTTPException(status_code=400, detail="Only JPEG, PNG, or WebP images are supported.")
+    try:
+        from app_core import entitlements as _entitlements
+
+        for _resource, _requested in (("uploads", 1), ("storage_mb", max(1, round(len(data) / 1048576)))):
+            _ent = _entitlements.check_limit(_resource, requested=_requested)
+            if not _ent.get("allowed", True):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"{_resource} limit reached ({_ent.get('current')}/{_ent.get('limit')}).",
+                )
+    except HTTPException:
+        raise
+    except Exception:
+        pass
     ext, _mime = sniffed
     stem = uuid.uuid4().hex
     key = storage.storage_key_for_artifact("media", f"{stem}{ext}", tenant_prefix=True)
@@ -571,3 +587,344 @@ async def booking_request_reject(request: Request, reference: str):
     r = deps.redirect("/booking-requests")
     deps.save_session(r, deps.get_session(request))
     return r
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Storefront: dynamic product catalog, cart, checkout, order status
+# (issue #150 phases 4.1-4.5; orders persist in services.web_orders)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _product_params(product: dict) -> dict:
+    import json as _json
+
+    try:
+        value = _json.loads(str(product.get("parameters_json") or "{}"))
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+def _public_products(type: str = "", category: str = "", query: str = "") -> list[dict]:
+    try:
+        return services.list_public_products(
+            type=type or None, category=category or None, query=query
+        )
+    except Exception:
+        return []
+
+
+@router.get("/public/catalog")
+def public_catalog_page(request: Request, type: str = "", category: str = "", q: str = ""):
+    _require_public()
+    prop = _property_ctx()
+    products = _public_products(type, category, q)
+    ctx = {
+        "title": f"Catalog — {prop['name']}",
+        "property": prop,
+        "products": products,
+        "types": services.product_types(),
+        "categories": services.list_product_categories(),
+        "filter_type": type,
+        "filter_category": category,
+        "query": q,
+        "canonical_base": _base_url(request),
+        "canonical_url": _base_url(request) + "/public/catalog",
+        "hero_image": prop.get("hero_image_setting") or "",
+        "cart_count": sum(int(e.get("qty") or 0) for e in _cart_state(request)),
+    }
+    return _no_store(render(request, "public/catalog.html", ctx))
+
+
+@router.get("/public/catalog/{product_id}")
+def public_product_page(request: Request, product_id: int):
+    _require_public()
+    prop = _property_ctx()
+    try:
+        product = services.get_public_product(product_id)
+    except Exception:
+        product = None
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    params = _product_params(product)
+    try:
+        quote = services.resolve_price(product, qty=1)
+    except Exception:
+        quote = {"unit_price": float(product.get("base_price") or 0), "rule_type": "base_price"}
+    related = [p for p in _public_products(str(product.get("type") or "")) if p.get("id") != product.get("id")][:4]
+    ctx = {
+        "title": f"{product.get('name')} — {prop['name']}",
+        "property": prop,
+        "product": product,
+        "params": params,
+        "quote": quote,
+        "related": related,
+        "canonical_base": _base_url(request),
+        "canonical_url": f"{_base_url(request)}/public/catalog/{int(product_id)}",
+        "hero_image": str(product.get("image_path") or prop.get("hero_image_setting") or ""),
+        "cart_count": sum(int(e.get("qty") or 0) for e in _cart_state(request)),
+    }
+    return _no_store(render(request, "public/product.html", ctx))
+
+
+@router.get("/api/public/products")
+def public_products_api(request: Request, type: str = "", category: str = "", q: str = ""):
+    _require_public()
+    products = _public_products(type, category, q)
+    return _cache(
+        JSONResponse(
+            {
+                "ok": True,
+                "products": products,
+                "types": services.product_types(),
+                "categories": services.list_product_categories(),
+                "count": len(products),
+            }
+        ),
+        60,
+    )
+
+
+def _cart_state(request: Request) -> list[dict]:
+    raw = deps.get_session(request).get("public_cart")
+    cart: list[dict] = []
+    if isinstance(raw, list):
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                raw_pid = entry.get("product_id")
+                if raw_pid is None:
+                    continue
+                product_id = int(raw_pid)
+                qty = max(1, min(int(entry.get("qty") or 1), 99))
+            except (TypeError, ValueError):
+                continue
+            cart.append({"product_id": product_id, "qty": qty})
+    return cart
+
+
+def _save_cart(request: Request, cart: list[dict]) -> None:
+    deps.get_session(request)["public_cart"] = cart[:40]
+
+
+def _cart_lines(cart: list[dict]) -> tuple[list[dict], dict]:
+    lines: list[dict] = []
+    subtotal = tax_total = total = 0.0
+    for entry in cart:
+        try:
+            product = services.get_public_product(entry["product_id"])
+        except Exception:
+            product = None
+        if not product:
+            continue
+        qty = int(entry["qty"])
+        try:
+            quote = services.resolve_price(product, qty=qty)
+        except Exception:
+            quote = {"unit_price": float(product.get("base_price") or 0), "subtotal": float(product.get("base_price") or 0) * qty}
+        try:
+            tax = services.calculate_tax(quote["subtotal"], 0)
+        except Exception:
+            tax = {"service": 0, "vat": 0, "city_tax": 0, "gross": quote["subtotal"]}
+        line_tax = round(float(tax.get("service", 0)) + float(tax.get("vat", 0)) + float(tax.get("city_tax", 0)), 2)
+        lines.append(
+            {
+                "product": product,
+                "product_id": int(product["id"]),
+                "name": str(product.get("name") or ""),
+                "type": str(product.get("type") or ""),
+                "qty": qty,
+                "unit_price": float(quote.get("unit_price") or 0),
+                "line_subtotal": round(float(quote.get("subtotal") or 0), 2),
+                "tax": line_tax,
+                "gross": round(float(tax.get("gross") or 0), 2),
+                "rule_type": quote.get("rule_type"),
+            }
+        )
+        subtotal += float(quote.get("subtotal") or 0)
+        tax_total += line_tax
+        total += float(tax.get("gross") or 0)
+    totals = {
+        "subtotal": round(subtotal, 2),
+        "tax_total": round(tax_total, 2),
+        "total": round(total, 2),
+        "item_count": sum(line["qty"] for line in lines),
+    }
+    return lines, totals
+
+
+@router.get("/public/cart")
+def public_cart_page(request: Request):
+    _require_public()
+    prop = _property_ctx()
+    lines, totals = _cart_lines(_cart_state(request))
+    ctx = {
+        "title": f"Cart — {prop['name']}",
+        "property": prop,
+        "lines": lines,
+        "totals": totals,
+        "canonical_base": _base_url(request),
+        "hero_image": prop.get("hero_image_setting") or "",
+    }
+    return _no_store(render(request, "public/cart.html", ctx))
+
+
+@router.post("/public/cart/add")
+async def public_cart_add(request: Request):
+    _require_public()
+    form = await deps.get_form(request)
+    try:
+        product_id = int(str(form.get("product_id") or 0))
+        qty = max(1, min(int(str(form.get("qty") or 1)), 99))
+        if not services.get_public_product(product_id):
+            raise ValueError("Product is not available.")
+        cart = _cart_state(request)
+        existing = next((e for e in cart if e["product_id"] == product_id), None)
+        if existing:
+            existing["qty"] = min(existing["qty"] + qty, 99)
+        else:
+            cart.append({"product_id": product_id, "qty": qty})
+        _save_cart(request, cart)
+        deps.add_flash(request, "Added to cart.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/public/cart")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/public/cart/update")
+async def public_cart_update(request: Request):
+    _require_public()
+    form = await deps.get_form(request)
+    try:
+        product_id = int(str(form.get("product_id") or 0))
+        qty = int(str(form.get("qty") or 0))
+        cart = _cart_state(request)
+        if qty <= 0:
+            cart = [e for e in cart if e["product_id"] != product_id]
+        else:
+            for entry in cart:
+                if entry["product_id"] == product_id:
+                    entry["qty"] = max(1, min(qty, 99))
+        _save_cart(request, cart)
+        deps.add_flash(request, "Cart updated.", "info")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/public/cart")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/public/cart/remove")
+async def public_cart_remove(request: Request):
+    _require_public()
+    form = await deps.get_form(request)
+    try:
+        product_id = int(str(form.get("product_id") or 0))
+        _save_cart(request, [e for e in _cart_state(request) if e["product_id"] != product_id])
+        deps.add_flash(request, "Removed from cart.", "info")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/public/cart")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.get("/public/checkout")
+def public_checkout_page(request: Request):
+    _require_public()
+    prop = _property_ctx()
+    lines, totals = _cart_lines(_cart_state(request))
+    if not lines:
+        return deps.redirect("/public/cart")
+    ctx = {
+        "title": f"Checkout — {prop['name']}",
+        "property": prop,
+        "lines": lines,
+        "totals": totals,
+        "fulfillment_types": services.FULFILLMENT_TYPES,
+        "canonical_base": _base_url(request),
+        "hero_image": prop.get("hero_image_setting") or "",
+    }
+    return _no_store(render(request, "public/checkout.html", ctx))
+
+
+@router.post("/public/checkout")
+async def public_checkout_submit(request: Request):
+    _require_public()
+    form = await deps.get_form(request)
+
+    def _f(name, default=""):
+        value = form.get(name)
+        return str(value).strip() if isinstance(value, str) else default
+
+    def _fail(message: str, status_code: int = 400):
+        deps.add_flash(request, message, "error")
+        r = deps.redirect("/public/checkout")
+        deps.save_session(r, deps.get_session(request))
+        return r
+
+    try:
+        deps.enforce_auth_rate_limit(request, scope="public-checkout", limit=5, window_sec=600)
+    except HTTPException as e:
+        return _fail(str(getattr(e, "detail", "") or "Too many attempts."), status_code=429)
+    if _f("website"):
+        return _fail("Invalid submission.")
+    try:
+        deps.enforce_turnstile(request, form, action="checkout")
+    except HTTPException as e:
+        return _fail(str(getattr(e, "detail", "") or "Bot verification failed. Please try again."))
+    cart = _cart_state(request)
+    if not cart:
+        return _fail("Your cart is empty.")
+    try:
+        order = services.create_web_order(
+            {"name": _f("customer_name"), "email": _f("customer_email"), "phone": _f("customer_phone")},
+            [{"product_id": e["product_id"], "quantity": e["qty"]} for e in cart],
+            fulfillment_type=_f("fulfillment_type", "pickup") or "pickup",
+            shipping_address=_f("shipping_address"),
+            billing_address=_f("billing_address"),
+            notes=_f("notes"),
+        )
+    except ValueError as e:
+        return _fail(str(e))
+    _save_cart(request, [])
+    try:
+        from app_core import emailer
+
+        emailer.notify_order(order, event="confirmation")
+    except Exception:
+        pass
+    from urllib.parse import quote as _quote
+
+    r = deps.redirect(
+        f"/public/order/{order['order_number']}?contact={_quote(_f('customer_email') or _f('customer_phone'), safe='')}"
+    )
+    deps.add_flash(request, f"Order {order['order_number']} received.", "success")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.get("/public/order/{order_number}")
+def public_order_status(request: Request, order_number: str, contact: str = ""):
+    _require_public()
+    prop = _property_ctx()
+    try:
+        order = services.get_order_by_number(order_number)
+    except Exception:
+        order = None
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    expected = str(order.get("customer_email") or order.get("customer_phone") or "").strip().lower()
+    if expected and str(contact or "").strip().lower() != expected:
+        raise HTTPException(status_code=404, detail="Order not found")
+    ctx = {
+        "title": f"Order {order['order_number']}",
+        "property": prop,
+        "order": order,
+        "canonical_base": _base_url(request),
+        "hero_image": prop.get("hero_image_setting") or "",
+    }
+    return _no_store(render(request, "public/order.html", ctx))

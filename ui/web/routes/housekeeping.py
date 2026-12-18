@@ -15,11 +15,7 @@ router = APIRouter()
 
 
 def _rooms():
-    return (
-        connect()
-        .execute("SELECT id, room_number, room_type, housekeeping_status FROM rooms ORDER BY room_number")
-        .fetchall()
-    )
+    return read_service("get_all_rooms")
 
 
 @router.get("/housekeeping")

@@ -16,7 +16,7 @@ if not (bool(getattr(sys, "frozen", False)) or "__compiled__" in globals()):
         sys.path.insert(0, str(SRC))
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse,  JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse,  JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -308,6 +308,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         start = time.monotonic()
         request_id = str(request.headers.get("x-request-id") or uuid.uuid4().hex[:16])
         request.state.request_id = request_id
+        from app_core import tracing as _tracing
+
+        _trace_ctx, _trace_token = _tracing.start_span(request.headers.get(_tracing.TRACEPARENT_HEADER))
+        _traceparent_out = _tracing.format_traceparent(_trace_ctx)
+        request.state.trace_id = _trace_ctx.get("trace_id")
         deps.get_session(request)
         deps.csrf_token(request)
         _tenant_token = None
@@ -380,11 +385,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                             tenant.reset_current_tenant_id(_tenant_token)
                         except Exception:
                             pass
-                    if _tstatus in ("pending", "rejected") and not _is_health:
+                    if _tstatus in ("pending", "pending_verification", "rejected") and not _is_health:
                         _msg = (
                             "This tenant registration is pending approval. "
                             "The owner will receive access once it is approved."
-                            if _tstatus == "pending"
+                            if _tstatus in ("pending", "pending_verification")
                             else "This tenant registration is not available."
                         )
                         if "application/json" in (request.headers.get("accept") or ""):
@@ -633,6 +638,8 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     resp = JSONResponse({"detail": "Internal Server Error", "error_ref": error_ref}, status_code=500)
                 try:
                     resp.headers["x-request-id"] = request_id
+                    if _traceparent_out:
+                        resp.headers[_tracing.TRACEPARENT_HEADER] = _traceparent_out
                 except Exception:
                     pass
                 deps.save_session(resp, session)
@@ -640,6 +647,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         finally:
             try:
                 await request.close()
+            except Exception:
+                pass
+            try:
+                _tracing.reset_span(_trace_token)
             except Exception:
                 pass
             try:
@@ -677,18 +688,32 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             pass
         try:
             response.headers["x-request-id"] = request_id
+            if _traceparent_out:
+                response.headers[_tracing.TRACEPARENT_HEADER] = _traceparent_out
         except Exception:
             pass
         try:
             dur_ms = int((time.monotonic() - start) * 1000)
+            try:
+                from app_core import metrics as _metrics
+
+                _metrics.observe_request(
+                    request.method,
+                    request.url.path,
+                    getattr(response, "status_code", 0),
+                    time.monotonic() - start,
+                )
+            except Exception:
+                pass
             if request.url.path not in ("/health", "/healthz"):
                 logger.info(
-                    "web_request method=%s path=%s status=%s dur_ms=%s request_id=%s unlocked=%s",
+                    "web_request method=%s path=%s status=%s dur_ms=%s request_id=%s trace_id=%s unlocked=%s",
                     request.method,
                     request.url.path,
                     getattr(response, "status_code", 0),
                     dur_ms,
                     request_id,
+                    (_trace_ctx or {}).get("trace_id", ""),
                     bool(deps.is_unlocked(request)),
                 )
         except Exception:
@@ -701,6 +726,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         files,
         guests,
         housekeeping,
+        orders,
         pos_inventory,
         public_pages,
         reports_analytics,
@@ -713,6 +739,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
     app.include_router(reservations.router)
     app.include_router(guests.router)
     app.include_router(pos_inventory.router)
+    app.include_router(orders.router)
     app.include_router(housekeeping.router)
     app.include_router(accounting.router)
     app.include_router(reports_analytics.router)
@@ -755,6 +782,13 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             "service": "property-manager-web",
             "readiness": readiness,
         }
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics_endpoint():
+        # Aggregate-only counters/gauges (no identifiers or customer data).
+        from app_core import metrics as _metrics
+
+        return Response(content=_metrics.render_prometheus(), media_type="text/plain; version=0.0.4")
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
