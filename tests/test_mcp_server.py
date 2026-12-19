@@ -122,23 +122,31 @@ def test_mcp_fastapi_router_read_only(clean_db, monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.delenv("SPMS_MCP_ALLOW_WRITES", raising=False)
-    monkeypatch.delenv("SPMS_MCP_HTTP_TOKEN", raising=False)
+    monkeypatch.setenv("SPMS_MCP_HTTP_TOKEN", "readonly-secret")
     app = FastAPI()
     app.include_router(mcp_server.create_fastapi_router())
     client = TestClient(app)
 
+    # P0-12: HTTP token is required; unauthenticated requests are rejected (401).
     r = client.get("/mcp/status")
+    assert r.status_code == 401
+
+    r = client.get("/mcp/status", headers={"Authorization": "Bearer readonly-secret"})
     assert r.status_code == 200
     assert r.json()["ok"] is True
     assert r.json()["mode"] == "read_only"
 
-    r = client.get("/mcp/tools")
+    r = client.get("/mcp/tools", headers={"X-MCP-Token": "readonly-secret"})
     assert r.status_code == 200
     names = {t["name"] for t in r.json()["tools"]}
     assert "list_capabilities" in names
     assert "propose_action" not in names
 
-    r = client.post("/mcp/tools/propose_action/call", json={"arguments": {"action_type": "x"}})
+    r = client.post(
+        "/mcp/tools/propose_action/call",
+        json={"arguments": {"action_type": "x"}},
+        headers={"Authorization": "Bearer readonly-secret"},
+    )
     assert r.status_code == 200
     assert r.json()["error"] == "writes_disabled"
 

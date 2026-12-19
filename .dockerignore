@@ -39,3 +39,12 @@ docs/
 # OS cruft
 .DS_Store
 Thumbs.db
+
+# Secrets / private keys (P0-10): never ship keys or env files into container images.
+# oracle.key is a real RSA private key; it is git-ignored (.gitignore:84) but must
+# also be excluded from the Docker build context so it cannot be baked into an image layer.
+oracle.key
+*.key
+*.pem
+*.env
+.env

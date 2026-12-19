@@ -129,10 +129,10 @@ def _backup_hashes(meta: dict[str, str]) -> list[str]:
 
 
 def is_enabled() -> bool:
-    try:
-        meta = _read_meta()
-    except Exception:
-        return False
+    # P0-1: DB/metadata read failures must NOT be reported as "MFA disabled"
+    # (fail open). Let the exception propagate so callers (e.g. deps.unlock)
+    # can fail closed and deny access when MFA status cannot be determined.
+    meta = _read_meta()
     return meta.get("mfa_enabled") == "1" and bool(meta.get("mfa_totp_secret"))
 
 

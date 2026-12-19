@@ -2,7 +2,7 @@ from __future__ import annotations
 import logging
 import socket
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -23,6 +23,39 @@ from ui.web.route_utils import flash_redirect
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+_SECRET_SETTING_KEYS = frozenset(
+    {
+        "assistant_llm_api_key",
+        "assistant_llm_password",
+        "super_password",
+        "mfa_totp_secret",
+        "mfa_backup_codes",
+        "support_report_upload_url",
+        "stripe_secret_key",
+        "paypal_secret",
+        "smtp_password",
+        "cloudflare_api_token",
+        "cloudflare_api_key",
+    }
+)
+
+
+def _redact_secret_settings(values: dict[str, Any]) -> dict[str, Any]:
+    """P0-5: return a copy of settings with secret values replaced by redactions.
+
+    Secret keys are never rendered into the HTML source. The template can still
+    render a placeholder so the UI layout is preserved.
+    """
+    redacted: dict[str, Any] = {}
+    for k, v in (values or {}).items():
+        kl = str(k).lower()
+        if any(sk in kl for sk in ("api_key", "secret", "password", "token")) or k in _SECRET_SETTING_KEYS:
+            redacted[k] = "***REDACTED***"
+        else:
+            redacted[k] = v
+    return redacted
 
 
 def _mfa_required() -> bool:
@@ -235,6 +268,9 @@ def _detect_lan_ipv4s_web() -> list[str]:
 
 @router.get("/settings")
 def settings(request: Request, tab: str = "general"):
+    # P0-5: GET /settings must be gated behind unlock — it renders stored settings
+    # including secrets (assistant_llm_api_key, etc.).
+    deps.require_unlock(request)
     rooms = services.get_all_rooms()
     try:
         demo_presets = services.list_demo_data_presets()
@@ -336,7 +372,9 @@ def settings(request: Request, tab: str = "general"):
         {
             "title": "Settings / Branding",
             "catalog": services.SETTINGS_CATALOG,
-            "values": services.get_all_settings(),
+            # P0-5: redact secret values before rendering — never expose
+            # assistant_llm_api_key or other secrets in the HTML source.
+            "values": _redact_secret_settings(services.get_all_settings()),
             "rooms": rooms,
             "demo_presets": demo_presets,
             "update_local": update_local,
@@ -397,6 +435,10 @@ def setup_wizard(request: Request):
 
 @router.post("/setup")
 async def setup_wizard_post(request: Request):
+    # P0-6: POST /setup must guard against re-configuration, matching GET.
+    # Anonymous rebranding with only a CSRF token must not be possible once configured.
+    if services.is_branding_configured():
+        return flash_redirect(request, "/", "Setup already completed.", "info")
     form = await deps.get_form(request)
     try:
         name = form_str(form, "display_name", strip=True)

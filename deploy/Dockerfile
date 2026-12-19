@@ -20,7 +20,11 @@ RUN pip install --require-hashes -r /app/requirements/runtime-linux-cp312.txt
 
 # Optional cloud deps (psycopg/boto3 wheels) should also be hash-pinned if added later.
 
-COPY . /app
+# P0-10: selective copy — never ship secrets into the image.
+# Only the application source is copied; *.key, *.pem, *.env, oracle.key and any
+# other secrets are excluded from the build context by .dockerignore as a backstop.
+COPY src /app/src
+COPY ui /app/ui
 
 RUN useradd --create-home --shell /usr/sbin/nologin spms \
   && mkdir -p /app/data \

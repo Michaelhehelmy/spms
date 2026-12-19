@@ -13,6 +13,7 @@ Default safety posture:
 from __future__ import annotations
 
 import argparse
+import hmac
 import importlib
 import json
 import os
@@ -202,6 +203,33 @@ class MCPServer:
                     "ok": False,
                     "error": "not_found",
                     "message": f"Action '{action_id}' not found",
+                    "action_id": action_id,
+                }
+
+            # Ownership gate: only the actor/tenant that owns the pending action
+            # may confirm or execute it. Blocks a different MCP actor/tenant from
+            # executing an action it did not create.
+            actor = str((ctx or {}).get("actor") or "").strip()
+            tenant_id = str((ctx or {}).get("tenant_id") or "").strip()
+            row_actor = str(row.get("actor") or "").strip()
+            row_tenant = str(
+                row.get("tenant_id")
+                or row.get("tenant")
+                or ((row.get("ui_context") or {}).get("tenant_id") if isinstance(row.get("ui_context"), dict) else "")
+                or ""
+            ).strip()
+            if actor and row_actor and actor != row_actor:
+                return {
+                    "ok": False,
+                    "error": "forbidden",
+                    "message": "Actor does not own this pending action",
+                    "action_id": action_id,
+                }
+            if tenant_id and row_tenant and tenant_id != row_tenant:
+                return {
+                    "ok": False,
+                    "error": "forbidden",
+                    "message": "Tenant does not own this pending action",
                     "action_id": action_id,
                 }
 
@@ -451,14 +479,15 @@ def create_fastapi_router(*, server: MCPServer | None = None, prefix: str = "/mc
         x_mcp_token: str | None = Header(default=None, alias="X-MCP-Token"),
     ) -> dict[str, Any]:
         expected = str(os.getenv("SPMS_MCP_HTTP_TOKEN", "")).strip()
-        if expected:
-            provided = ""
-            if authorization and authorization.lower().startswith("bearer "):
-                provided = authorization.split(" ", 1)[1].strip()
-            if not provided and x_mcp_token:
-                provided = str(x_mcp_token).strip()
-            if provided != expected:
-                raise HTTPException(status_code=401, detail="Invalid MCP token")
+        if not expected:
+            raise HTTPException(status_code=401, detail="MCP HTTP token not configured")
+        provided = ""
+        if authorization and authorization.lower().startswith("bearer "):
+            provided = authorization.split(" ", 1)[1].strip()
+        if not provided and x_mcp_token:
+            provided = str(x_mcp_token).strip()
+        if not hmac.compare_digest(provided, expected):
+            raise HTTPException(status_code=401, detail="Invalid MCP token")
         return {"client": request.client.host if request.client else "", "transport": "http"}
 
     @router.get("/status")

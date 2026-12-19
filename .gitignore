@@ -82,6 +82,10 @@ syft*.json
 grype*.json
 .unlazy/
 oracle.key
+*.key
+*.pem
+*.env
+.env
 
 # Terraform runtime state (the provider lock file deploy/terraform/*/.terraform.lock.hcl stays tracked)
 .terraform/

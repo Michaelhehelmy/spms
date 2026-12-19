@@ -378,18 +378,16 @@ def service_password(request: Request, form, *, allow_session_sentinel: bool = F
     """Resolve password/proof for app_core service calls.
 
     - Prefer an explicit password supplied by the form (never weakened).
-    - When the browser session is unlocked and the target service explicitly
-      supports the "__session__" sentinel, pass "__session__" as a best-effort
-      compatibility proof for single-worker flows (with backend-session sync).
+    - P0-4: do NOT return the "__session__" sentinel as a password proof.
+      Session unlock state is handled separately by require_unlock/is_unlocked;
+      service calls must receive an actual password or None, not a session-derived
+      sentinel that caller-supplied context could fabricate.
     - Otherwise return the provided value (possibly empty) so the service enforces
       its own password requirements.
     """
     pw = str(form.get("password") or "")
     if pw:
         return pw
-    if allow_session_sentinel and is_unlocked(request):
-        sync_backend_session_if_possible()
-        return "__session__"
     return pw
 
 
@@ -787,7 +785,10 @@ def unlock(request: Request, password: str, otp: str | None = None, skip_mfa: bo
                     logger.warning("web_auth_event event=unlock_mfa_failure scope=unlock")
                     return False
             except Exception:
-                logger.debug("web unlock: MFA check unavailable", exc_info=True)
+                # P0-1: MFA check errors must fail closed — deny unlock rather than
+                # silently skipping MFA when the TOTP backend is unavailable.
+                logger.warning("web_auth_event event=unlock_mfa_error scope=unlock", exc_info=True)
+                return False
         sess = get_session(request)
         sess[_WEB_UNLOCK_LAST] = int(time.time())
         sess.pop("unlocked", None)

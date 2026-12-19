@@ -48,16 +48,16 @@ def test_pull_bundle_on_startup_bundle_resolution_fallback_and_success(monkeypat
     assert res["bundle_id"] == "b1"
     assert res["downloaded"] == []
 
-    # manifest with no files but has targets (covers 193-195)
-    manifest = {"files": [], "models": {"gguf": {"path": "models/m.gguf"}}}
+    # manifest lists files with sha256 -> downloaded and verified (apply fails, covers 239-240).
+    # A manifest entry without sha256 is now rejected outright (P0-9).
     payload = b"hello"
     good_sha = _sha(payload)
+    manifest = {"files": [{"path": "models/m.gguf", "sha256": good_sha}]}
     def fetch(url):
         if url.endswith("manifest.json"):
             return json.dumps(manifest).encode("utf-8")
         return payload
     monkeypatch.setattr(model_pull, "_fetch", fetch)
-    monkeypatch.setattr(model_pull, "_sha256", lambda p: good_sha)  # so skip path not taken first time; but file doesn't exist
     # make apply fail to cover 239-240
     monkeypatch.setattr(model_pull, "_apply_model_paths", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("apply boom")))
     res2 = model_pull.pull_bundle_on_startup(bundle_id="b2")

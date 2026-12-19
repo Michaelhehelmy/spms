@@ -183,78 +183,106 @@ def evaluate(
     at = _norm(action_type)
     role = _norm(actor_role) or "manager"
 
-    for rule in rules:
-        effect = _norm(rule.get("effect")).lower()
-        if effect not in _EFFECTS:
-            continue
-        # match conditions
-        if rule.get("intent_patterns") and not _patterns_match(list(rule.get("intent_patterns") or []), it):
-            # allow '*' to match empty intent only when explicitly '*'
-            pats = [str(p) for p in (rule.get("intent_patterns") or [])]
-            if "*" not in pats:
+    try:
+        for rule in rules:
+            effect = _norm(rule.get("effect")).lower()
+            if effect not in _EFFECTS:
                 continue
-        if rule.get("action_types") and not _patterns_match(list(rule.get("action_types") or []), at):
-            pats = [str(p) for p in (rule.get("action_types") or [])]
-            if "*" not in pats:
-                continue
-        if rule.get("message_patterns"):
-            import re
-
-            ok = False
-            for p in rule.get("message_patterns") or []:
-                try:
-                    if re.search(str(p), msg):
-                        ok = True
-                        break
-                except Exception:
+            # match conditions
+            if rule.get("intent_patterns") and not _patterns_match(list(rule.get("intent_patterns") or []), it):
+                # allow '*' to match empty intent only when explicitly '*'
+                pats = [str(p) for p in (rule.get("intent_patterns") or [])]
+                if "*" not in pats:
                     continue
-            if not ok:
+            if rule.get("action_types") and not _patterns_match(list(rule.get("action_types") or []), at):
+                pats = [str(p) for p in (rule.get("action_types") or [])]
+                if "*" not in pats:
+                    continue
+            if rule.get("message_patterns"):
+                import re
+
+                ok = False
+                for p in rule.get("message_patterns") or []:
+                    try:
+                        if re.search(str(p), msg):
+                            ok = True
+                            break
+                    except Exception:
+                        continue
+                if not ok:
+                    continue
+            if rule.get("roles"):
+                roles = [str(r).lower() for r in (rule.get("roles") or [])]
+                if "*" not in roles and role.lower() not in roles:
+                    continue
+            # requires_unlock rules are enforced even when locked; they are never
+            # skipped. A locked actor must not be silently allowed by such a rule.
+            if rule.get("requires_unlock") is True and not unlocked and effect == "allow":
+                effect = "ask"
+            # Deny always wins: a Deny rule overrides any Allow/Ask regardless of
+            # match order. Once a Deny has matched, later Allow/Ask cannot override it.
+            if effect == "deny":
+                decision["effect"] = "deny"
+                decision["matched_rule_id"] = _norm(rule.get("id"))
+                decision["reason"] = _norm(rule.get("reason")) or f"Matched policy rule {decision['matched_rule_id'] or effect}"
+                decision["matched_rule"] = {
+                    "id": decision["matched_rule_id"],
+                    "effect": "deny",
+                    "reason": decision["reason"],
+                }
+                deny_matched = True
                 continue
-        if rule.get("roles"):
-            roles = [str(r).lower() for r in (rule.get("roles") or [])]
-            if "*" not in roles and role.lower() not in roles:
+            if deny_matched:
+                # an earlier Deny keeps winning; later Allow/Ask cannot override it
                 continue
-        if rule.get("requires_unlock") is True and not unlocked:
-            # rule applies only when unlocked; skip
-            continue
-        if rule.get("requires_unlock") is False and unlocked:
-            # can still match
-            pass
-        # matched - last match wins
-        decision["effect"] = effect
-        decision["matched_rule_id"] = _norm(rule.get("id"))
-        decision["reason"] = _norm(rule.get("reason")) or f"Matched policy rule {decision['matched_rule_id'] or effect}"
-        decision["matched_rule"] = {
-            "id": decision["matched_rule_id"],
-            "effect": effect,
-            "reason": decision["reason"],
+            # matched - last match wins among Allow/Ask rules
+            decision["effect"] = effect
+            decision["matched_rule_id"] = _norm(rule.get("id"))
+            decision["reason"] = _norm(rule.get("reason")) or f"Matched policy rule {decision['matched_rule_id'] or effect}"
+            decision["matched_rule"] = {
+                "id": decision["matched_rule_id"],
+                "effect": effect,
+                "reason": decision["reason"],
+            }
+
+        # Sensitive floor: write/sensitive actions can never be silently allowed.
+        if decision["sensitive"] or at in SENSITIVE_ACTION_TYPES:
+            decision["sensitive"] = True
+            decision["requires_confirmation"] = True
+            if decision["effect"] == "allow":
+                decision["effect"] = "ask"
+                decision["reason"] = (
+                    decision["reason"] + " (elevated to ask: sensitive actions require explicit confirmation)."
+                ).strip()
+
+        # Metadata-driven safeguards (tighten only; never weaken safety/permissions).
+        if meta_requires_confirmation:
+            decision["requires_confirmation"] = True
+            if decision["effect"] == "allow":
+                decision["effect"] = "ask"
+                decision["reason"] = (decision["reason"] + " (confirmation required by action metadata).").strip()
+        if meta_requires_unlock:
+            decision["requires_unlock"] = True
+            if not unlocked and decision["effect"] == "allow":
+                decision["effect"] = "ask"
+                decision["reason"] = (decision["reason"] + " (unlock required by action metadata).").strip()
+
+        # Deny always wins over ask/allow for safety; last-match already applied, but keep deny.
+        if decision["effect"] not in _EFFECTS:
+            decision["effect"] = "ask"
+    except Exception:
+        # Policy evaluation errors fail closed: deny, never allow.
+        return {
+            "effect": "deny",
+            "matched_rule_id": "",
+            "reason": "Policy evaluation error; request denied (fail closed).",
+            "sensitive": True,
+            "requires_confirmation": True,
+            "requires_unlock": True,
+            "tier": tier,
+            "rules_evaluated": len(rules),
+            "error": "policy_evaluation_error",
         }
-
-    # Sensitive floor: write/sensitive actions can never be silently allowed.
-    if decision["sensitive"] or at in SENSITIVE_ACTION_TYPES:
-        decision["sensitive"] = True
-        decision["requires_confirmation"] = True
-        if decision["effect"] == "allow":
-            decision["effect"] = "ask"
-            decision["reason"] = (
-                decision["reason"] + " (elevated to ask: sensitive actions require explicit confirmation)."
-            ).strip()
-
-    # Metadata-driven safeguards (tighten only; never weaken safety/permissions).
-    if meta_requires_confirmation:
-        decision["requires_confirmation"] = True
-        if decision["effect"] == "allow":
-            decision["effect"] = "ask"
-            decision["reason"] = (decision["reason"] + " (confirmation required by action metadata).").strip()
-    if meta_requires_unlock:
-        decision["requires_unlock"] = True
-        if not unlocked and decision["effect"] == "allow":
-            decision["effect"] = "ask"
-            decision["reason"] = (decision["reason"] + " (unlock required by action metadata).").strip()
-
-    # Deny always wins over ask/allow for safety; last-match already applied, but keep deny.
-    if decision["effect"] not in _EFFECTS:
-        decision["effect"] = "ask"
     return decision
 
 

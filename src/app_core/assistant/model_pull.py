@@ -59,10 +59,10 @@ def _sha256(path: Path) -> str:
 
 def _fetch(url: str) -> bytes:
     parsed = urlparse(url)
-    if parsed.scheme not in ("https", "http") or not parsed.netloc:
-        raise ValueError(f"Unsupported model URL scheme: {parsed.scheme!r}")
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError(f"Model sources must use https (plain http rejected): {url!r}")
     opener = urllib.request.build_opener()
-    with opener.open(url, timeout=_FETCH_TIMEOUT) as resp:  # nosec B310 - scheme validated to https/http above
+    with opener.open(url, timeout=_FETCH_TIMEOUT) as resp:
         return resp.read()
 
 
@@ -108,7 +108,15 @@ def _model_targets(manifest: dict[str, Any]) -> dict[str, str]:
 
 
 def _apply_model_paths(manifest: dict[str, Any], targets: dict[str, str], dest_root: Path) -> None:
-    """Point assistant plug-ins at pulled models (settings + env)."""
+    """Point assistant plug-ins at pulled models (settings + env).
+
+    Only called after every artifact has been downloaded and its sha256
+    verified (atomic all-or-nothing pull). Do NOT load artifacts here with
+    joblib.load / llama_cpp from an unverified source: an attacker who
+    compromises the model repo could otherwise achieve RCE via a malicious
+    pickle (joblib) or GGUF. Verified file paths are exposed via settings/env
+    only; consumption remains the responsibility of the loading plug-in.
+    """
     env_names = manifest.get("env") or {}
 
     def _apply(name: str, setting_key: str, default_env: str) -> None:
@@ -210,6 +218,10 @@ def pull_bundle_on_startup(bundle_id: str | None = None, repo_url: str | None = 
         if not rel:
             continue
         expected = (entry.get("sha256") or "").strip().lower()
+        if not expected:
+            summary["failed"].append(rel)
+            logger.warning("assistant models: manifest entry missing sha256 for %r", rel)
+            continue
         try:
             rel = _validate_rel(rel)
         except ValueError as exc:
@@ -219,23 +231,25 @@ def pull_bundle_on_startup(bundle_id: str | None = None, repo_url: str | None = 
         dest = dest_root / rel
         url = f"{repo}/raw/main/{rel}"
         try:
-            if dest.exists() and expected and _sha256(dest).lower() == expected:
+            if dest.exists() and _sha256(dest).lower() == expected:
                 summary["skipped"].append(rel)
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             data = _fetch(url)
-            if expected:
-                digest = hashlib.sha256(data).hexdigest()
-                if digest != expected:
-                    raise ValueError(
-                        f"checksum mismatch for {rel} from {url}: expected {expected[:12]}…, got {digest[:12]}…"
-                    )
+            digest = hashlib.sha256(data).hexdigest()
+            if digest != expected:
+                raise ValueError(
+                    f"checksum mismatch for {rel} from {url}: expected {expected[:12]}…, got {digest[:12]}…"
+                )
             dest.write_bytes(data)
             summary["downloaded"].append(rel)
         except Exception as exc:
             summary["failed"].append(rel)
             logger.warning("assistant models: download failed for %s: %s", rel, exc)
-    if summary["downloaded"] or summary["skipped"]:
+    # Atomic: apply model paths only when every artifact downloaded/verified.
+    # If any download/verification failed, refuse to apply partial paths so an
+    # attacker cannot point the assistant at unverified/missing artifacts.
+    if not summary["failed"] and (summary["downloaded"] or summary["skipped"]):
         try:
             _apply_model_paths(manifest, targets, dest_root)
             summary["applied"] = True
@@ -290,6 +304,10 @@ def pull_models_on_startup(repo_url: str | None = None) -> dict:
         if not rel:
             continue
         expected = (entry.get("sha256") or "").strip().lower()
+        if not expected:
+            summary["failed"].append(rel)
+            logger.warning("assistant models: manifest entry missing sha256 for %r", rel)
+            continue
         try:
             rel = _validate_rel(rel)
         except ValueError as exc:
@@ -299,23 +317,25 @@ def pull_models_on_startup(repo_url: str | None = None) -> dict:
         dest = dest_root / rel
         url = f"{repo}/raw/main/{rel}"
         try:
-            if dest.exists() and expected and _sha256(dest).lower() == expected:
+            if dest.exists() and _sha256(dest).lower() == expected:
                 summary["skipped"].append(rel)
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             data = _fetch(url)
-            if expected:
-                digest = hashlib.sha256(data).hexdigest()
-                if digest != expected:
-                    raise ValueError(
-                        f"checksum mismatch for {rel} from {url}: expected {expected[:12]}…, got {digest[:12]}…"
-                    )
+            digest = hashlib.sha256(data).hexdigest()
+            if digest != expected:
+                raise ValueError(
+                    f"checksum mismatch for {rel} from {url}: expected {expected[:12]}…, got {digest[:12]}…"
+                )
             dest.write_bytes(data)
             summary["downloaded"].append(rel)
         except Exception as exc:
             summary["failed"].append(rel)
             logger.warning("assistant models: download failed for %s: %s", rel, exc)
-    if summary["downloaded"] or summary["skipped"]:
+    # Atomic: apply model paths only when every artifact downloaded/verified.
+    # If any download/verification failed, refuse to apply partial paths so an
+    # attacker cannot point the assistant at unverified/missing artifacts.
+    if not summary["failed"] and (summary["downloaded"] or summary["skipped"]):
         try:
             _apply_model_paths(manifest, targets, dest_root)
             summary["applied"] = True

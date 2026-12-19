@@ -1128,11 +1128,14 @@ async def assistant_action_confirm(request: Request):
             request, partial_template="assistant/_messages.html", partial_context=ctx, redirect_url="/assistant"
         )
 
-    # Best-effort proof resolution: prefer explicit password, else session sentinel when unlocked.
+    # Best-effort proof resolution: prefer explicit password, else None when locked.
+    # P0-4: never pass service_password="" (empty) as a substitute proof — pass None
+    # so the service layer enforces its own password requirements.
     proof = fields.get("proof") or fields.get("proof_password") or None
     if proof is None and form is not None:
         try:
-            proof = deps.service_password(request, form, allow_session_sentinel=True)
+            pw = deps.service_password(request, form, allow_session_sentinel=False)
+            proof = pw or None
         except Exception:
             proof = fields.get("password") or None
     if proof is None:

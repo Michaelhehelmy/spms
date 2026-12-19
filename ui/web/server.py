@@ -267,13 +267,16 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             logger.exception("web_startup_warning_failed error=%s", _safe_detail(exc))
         services.init_db()
         services.set_language(services.get_setting("language", "en"))
-        # Best-effort: auto-pull Co-Camp assistant models from the models repo (non-blocking).
-        try:
-            from app_core.assistant import model_pull
+        # P0-9: assistant model auto-pull is opt-in only (SPMS_ASSISTANT_MODEL_PULL=1).
+        # Plain http sources, missing sha256, and partial-path application are rejected
+        # in model_pull.py; here we additionally avoid starting it unconditionally.
+        if os.environ.get("SPMS_ASSISTANT_MODEL_PULL", "").lower() in ("1", "true", "yes", "on"):
+            try:
+                from app_core.assistant import model_pull
 
-            model_pull.start_pull_on_startup()
-        except Exception:
-            logger.debug("assistant model pull startup failed", exc_info=True)
+                model_pull.start_pull_on_startup()
+            except Exception:
+                logger.debug("assistant model pull startup failed", exc_info=True)
         # Best-effort: opt-in monthly sanitized training-data share (non-blocking).
         try:
             from app_core.assistant import training_data_share
@@ -449,25 +452,24 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             pass
         # Single-password gate mode (SPMS_REQUIRE_UNLOCK_FOR_APP=1): the
         # per-browser super-password unlock is the only gate for app pages.
-        try:
-            if deps.require_unlock_for_app_enabled() and not _app_unlock_exempt(str(request.url.path or "/")):
-                try:
-                    deps.require_unlock(request)
-                except HTTPException as _unlock_exc:
-                    if _tenant_token is not None:
-                        try:
-                            tenant.reset_current_tenant_id(_tenant_token)
-                        except Exception:
-                            pass
-                    if "application/json" in (request.headers.get("accept") or ""):
-                        return JSONResponse({"detail": "Unlock required"}, status_code=401)
-                    _hdrs = _unlock_exc.headers or {}
-                    _loc = _hdrs.get("Location") or _hdrs.get("location") or "/unlock"
-                    return RedirectResponse(
-                        url=_loc, status_code=int(getattr(_unlock_exc, "status_code", 303) or 303)
-                    )
-        except Exception:
-            pass
+        # P0-2: do NOT swallow non-HTTP exceptions — a gate error must fail closed,
+        # not silently pass the request through unlocked.
+        if deps.require_unlock_for_app_enabled() and not _app_unlock_exempt(str(request.url.path or "/")):
+            try:
+                deps.require_unlock(request)
+            except HTTPException as _unlock_exc:
+                if _tenant_token is not None:
+                    try:
+                        tenant.reset_current_tenant_id(_tenant_token)
+                    except Exception:
+                        pass
+                if "application/json" in (request.headers.get("accept") or ""):
+                    return JSONResponse({"detail": "Unlock required"}, status_code=401)
+                _hdrs = _unlock_exc.headers or {}
+                _loc = _hdrs.get("Location") or _hdrs.get("location") or "/unlock"
+                return RedirectResponse(
+                    url=_loc, status_code=int(getattr(_unlock_exc, "status_code", 303) or 303)
+                )
         # Evaluate per-browser unlock expiry and slide activity for unlocked sessions.
         if deps.is_unlocked(request):
             deps.touch_web_unlock(request)
@@ -718,6 +720,36 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 )
         except Exception:
             logger.debug("web_request_log_failed", exc_info=True)
+        return response
+
+    # ---------------------------------------------------------------------------
+    # P0-11 — Security headers middleware (clickjacking / CSP / HSTS / referrer / MIME-sniff)
+    # ---------------------------------------------------------------------------
+    # Inserted after session_middleware so it wraps every response from call_next.
+    # CSP default-src 'self' is a baseline; tune SECURITY_HEADERS["Content-Security-Policy"]
+    # after testing the UI if inline scripts/styles or third-party assets are needed.
+    _SECURITY_HEADERS: dict[str, str] = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+    }
+
+
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+
+        def _set_once(name: str, value: str) -> None:
+            if response.headers.get(name) is None:
+                response.headers[name] = value
+
+        for _name, _value in _SECURITY_HEADERS.items():
+            _set_once(_name, _value)
+
+        if request.url.scheme == "https" or (request.headers.get("x-forwarded-proto") or "").lower() == "https":
+            _set_once("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
         return response
 
     from ui.web.routes import (

@@ -746,7 +746,22 @@ def create_proposal(
                 "policy": pol,
             }
     except Exception:
-        pass
+        logger.debug("policy evaluation failed at propose", exc_info=True)
+        pol = {"effect": "deny", "reason": "Policy evaluation failed; proposal denied (fail closed).", "matched_rule_id": "", "sensitive": True, "requires_confirmation": True, "requires_unlock": True}
+
+    if pol.get("effect") == "deny":
+        return {
+            "ok": False,
+            "status": "denied",
+            "action_type": action_type,
+            "errors": [f"Policy denied: {pol.get('reason') or 'denied'}"],
+            "warnings": prechecks.get("warnings") or [],
+            "checks": prechecks.get("checks") or [],
+            "resolved": prechecks.get("resolved") or {},
+            "preview": prechecks.get("preview") or {},
+            "prechecks": prechecks,
+            "policy": pol,
+        }
 
     action_id = _generate_action_id()
     expires_at = av._expires_at(ttl_seconds if ttl_seconds is not None else av.DEFAULT_TTL_SECONDS)
@@ -844,7 +859,10 @@ def _command_context(resolved: Mapping[str, Any]) -> Any:
         tenant_id=str(ui.get("tenant_id") or "local-default"),
         session_id=str(ui.get("session_id") or ""),
         unlocked=bool(ui.get("unlocked")),
-        confirmed=True,  # execute_pending_action has already checked durable proofs
+        # P0-4: do NOT hard-code confirmed=True. Derive from the server-verified
+        # ui_context proof state; caller-supplied confirmation must not substitute
+        # for a durable server-issued unlock/proof.
+        confirmed=bool(ui.get("confirmed")),
         proofs=dict(proofs or {}),
         request_id=str(ui.get("request_id") or ""),
         idempotency_key=str(ui.get("idempotency_key") or ""),
@@ -1801,8 +1819,9 @@ def execute_pending_action(
     # Backward-compat: routes may pass password/proof/request kwargs
     if form_proofs is None and isinstance(kwargs.get("proof"), Mapping):
         form_proofs = kwargs.get("proof")
-    elif form_proofs is None and kwargs.get("proof") is not None:
-        form_proofs = {"confirmed": True, "proof": kwargs.get("proof")}
+    # P0-4: do NOT fabricate {"confirmed": True} from a caller-supplied proof value.
+    # A non-Mapping proof must not auto-grant confirmation; leave form_proofs None
+    # so the service layer enforces its own proof requirements.
     if isinstance(kwargs.get("password"), str) and kwargs.get("password"):
         fp = dict(form_proofs or {})
         fp.setdefault("password", kwargs.get("password"))
@@ -2005,7 +2024,21 @@ def execute_pending_action(
             }
     except Exception:
         logger.debug("policy evaluation failed at execute", exc_info=True)
-        pol = pol or {}
+        pol = {"effect": "deny", "reason": "Policy evaluation failed; execution denied (fail closed).", "matched_rule_id": "", "sensitive": True, "requires_confirmation": True, "requires_unlock": True}
+
+    if pol.get("effect") == "deny":
+        return {
+            "ok": False,
+            "status": "denied",
+            "result": None,
+            "affected_ids": {},
+            "message": f"Action denied by policy: {pol.get('reason') or 'denied'}",
+            "prechecks": prechecks,
+            "policy": pol,
+            "action_id": pending_action.get("action_id"),
+            "action_type": action_type,
+            "execute_action_type": execute_type,
+        }
 
     resolved = prechecks.get("resolved") or {}
 

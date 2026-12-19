@@ -24,6 +24,7 @@ CF_ACCESS_JWT_VERIFY_ENV = "SPMS_CF_ACCESS_JWT_VERIFY"
 CF_ACCESS_TEAM_DOMAIN_ENV = "SPMS_CF_ACCESS_TEAM_DOMAIN"
 CF_ACCESS_AUD_ENV = "SPMS_CF_ACCESS_AUD"
 CF_ACCESS_JWKS_URL_ENV = "SPMS_CF_ACCESS_JWKS_URL"
+CF_ACCESS_ALLOW_HEADER_FALLBACK_ENV = "SPMS_CF_ACCESS_ALLOW_HEADER_FALLBACK"
 CF_ACCESS_AUTHENTICATED_USER_EMAIL_HEADER = "Cf-Access-Authenticated-User-Email"
 CF_ACCESS_JWT_ASSERTION_HEADER = "Cf-Access-Jwt-Assertion"
 CF_ACCESS_TENANT_GROUP_PREFIX_ENV = "SPMS_CF_ACCESS_TENANT_GROUP_PREFIX"
@@ -339,7 +340,10 @@ def verify_cloudflare_access_request(headers: Any) -> tuple[bool, str, dict[str,
     Modes:
     - disabled: allow
     - enabled + JWT verify configured + PyJWT available: verify JWT signature/aud/iss
-    - enabled fallback: require trusted-edge identity/assertion header presence
+    - enabled + JWT verify expected but AUD/JWKS incomplete: deny (fail closed)
+    - enabled fallback: header-based trust only with explicit opt-in
+      (SPMS_CF_ACCESS_ALLOW_HEADER_FALLBACK=1) when JWT verify is expected;
+      otherwise trusted-edge identity/assertion header presence
     """
     if not cloudflare_access_enabled():
         return True, "disabled", {"disabled": True}
@@ -356,7 +360,18 @@ def verify_cloudflare_access_request(headers: Any) -> tuple[bool, str, dict[str,
     # serving many tenant hostnames validates any of them).
     auds = [a.strip() for a in str(os.environ.get(CF_ACCESS_AUD_ENV, "") or "").split(",") if a.strip()]
     jwks_url = _cloudflare_access_jwks_url()
-    if wants_jwt_verify and jwt_assertion and auds and jwks_url:
+    jwt_configured = bool(auds and jwks_url)
+
+    # P0-7: When JWT verification is expected but AUD/JWKS config is incomplete,
+    # fail closed instead of silently trusting Cf-Access-* headers. Header-based
+    # trust cannot substitute for missing JWT verification config.
+    if wants_jwt_verify and not jwt_configured:
+        return False, "jwt_config_incomplete", {
+            "error": "jwt_config_incomplete",
+            "detail": "Cloudflare Access JWT verification is enabled but AUD/JWKS config is incomplete (set SPMS_CF_ACCESS_AUD and SPMS_CF_ACCESS_TEAM_DOMAIN/SPMS_CF_ACCESS_JWKS_URL).",
+        }
+
+    if wants_jwt_verify and jwt_configured and jwt_assertion:
         try:
             import jwt  # PyJWT (runtime dep, hash-pinned)
 
@@ -398,7 +413,11 @@ def verify_cloudflare_access_request(headers: Any) -> tuple[bool, str, dict[str,
         except Exception as e:
             return False, "jwt_verification_failed", {"error": "jwt_verification_failed", "detail": str(e)}
 
-    if email or jwt_assertion:
+    # Header-based trusted-edge fallback. When JWT verification is expected it
+    # requires explicit opt-in (SPMS_CF_ACCESS_ALLOW_HEADER_FALLBACK=1); when
+    # JWT verification is not expected it is the default fallback mode.
+    allow_header_fallback = (not wants_jwt_verify) or _env_bool(CF_ACCESS_ALLOW_HEADER_FALLBACK_ENV, False)
+    if allow_header_fallback and (email or jwt_assertion):
         # Trusted-edge header-presence fallback. Full JWT verification recommended.
         return True, "header_present", {"email": email, "mode": "header_presence"}
 

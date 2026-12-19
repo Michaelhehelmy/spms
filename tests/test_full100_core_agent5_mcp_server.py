@@ -23,14 +23,19 @@ def _make_client():
     return TestClient(app), srv
 
 
-def test_http_call_tool_invalid_json_falls_back_to_empty_body():
+def test_http_call_tool_invalid_json_falls_back_to_empty_body(monkeypatch):
+    monkeypatch.setenv("SPMS_MCP_HTTP_TOKEN", "agent5-secret")
     client, _srv = _make_client()
 
     # /status is a no-arg tool; invalid JSON should be treated as empty args.
+    # P0-12: HTTP token is required.
     resp = client.post(
         "/tools/mcp_status/call",
         content="{not-json",
-        headers={"content-type": "application/json"},
+        headers={
+            "content-type": "application/json",
+            "Authorization": "Bearer agent5-secret",
+        },
     )
 
     assert resp.status_code == 200
@@ -40,10 +45,16 @@ def test_http_call_tool_invalid_json_falls_back_to_empty_body():
     assert payload["tool"] == "mcp_status"
 
 
-def test_http_call_tool_unknown_tool_returns_404():
+def test_http_call_tool_unknown_tool_returns_404(monkeypatch):
+    monkeypatch.setenv("SPMS_MCP_HTTP_TOKEN", "agent5-secret")
     client, _srv = _make_client()
 
-    resp = client.post("/tools/no_such_tool/call", json={"arguments": {}})
+    # P0-12: HTTP token is required.
+    resp = client.post(
+        "/tools/no_such_tool/call",
+        json={"arguments": {}},
+        headers={"Authorization": "Bearer agent5-secret"},
+    )
 
     assert resp.status_code == 404
     detail = resp.json()["detail"]

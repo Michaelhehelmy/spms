@@ -52,7 +52,7 @@ _PROOF_ALIASES: dict[str, tuple[str, ...]] = {
         "auth_context",
     ),
     PROOF_SERVICE_PASSWORD: ("service_password", "password", "proof_password", "service_password_proof"),
-    PROOF_UNLOCK: ("unlock", "unlocked", "unlock_proof", "service_password", "password", "proof_password"),
+    PROOF_UNLOCK: ("unlock", "unlocked", "unlock_proof", "proof_password"),
 }
 
 # Actors that are not an authenticated identity; never satisfy auth proofs.
@@ -1310,10 +1310,9 @@ def _service_password_verified(ctx: ActionContext, proofs: Mapping[str, Any]) ->
 def _unlock_satisfied(ctx: ActionContext, proofs: Mapping[str, Any]) -> bool:
     if ctx.unlocked:
         return True
-    # Confirmation for this specific action is itself an unlock-grade signal in
-    # legacy app flows (transport already verified auth before setting it).
-    if ctx.confirmed:
-        return True
+    # ctx.confirmed alone must NOT satisfy unlock: confirmation is a transport-level
+    # signal that can be caller-supplied; unlock requires a server-issued unlock proof
+    # (PROOF_UNLOCK aliases) or a verified service password.
     if _session_unlocked():
         return True
     if _service_password_verified(ctx, proofs):

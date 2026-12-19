@@ -816,7 +816,7 @@ def chat(message: str, history: list[dict] | None = None, ui_context: dict | Non
             action_type=str((ui_context or {}).get("action_type") or ""), args=slots, outcome="evaluated",
         )
     except Exception:
-        policy_decision = {"effect": "allow", "reason": "", "matched_rule_id": "", "sensitive": False, "requires_confirmation": False}
+        policy_decision = {"effect": "deny", "reason": "Policy evaluation failed; request denied (fail closed).", "matched_rule_id": "", "sensitive": True, "requires_confirmation": True, "requires_unlock": True}
 
     if policy_decision.get("effect") == "deny":
         core = {
