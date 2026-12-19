@@ -16,6 +16,12 @@
           </div>
         </div>
         {% if product.description %}<p style="margin-top:14px">{{ product.description }}</p>{% endif %}
+        {% if product.gallery %}
+        <h3>Gallery</h3>
+        <div class="public-grid" style="grid-template-columns:repeat(auto-fill,minmax(140px,1fr))">
+          {% for key in product.gallery %}<img src="/media/{{ key }}" alt="{{ product.name }} photo {{ loop.index }}" loading="lazy" style="width:100%;border-radius:12px;object-fit:cover;aspect-ratio:4/3"/>{% endfor %}
+        </div>
+        {% endif %}
         {% if params %}
         <h3>Details</h3>
         <div class="amenities">

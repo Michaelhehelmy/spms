@@ -666,6 +666,19 @@ def _sync_room_types(conn) -> int:
             if str(room.get("image_path") or "").strip():
                 config["image_path"] = str(room["image_path"]).strip()
                 break
+        if "gallery_json" in columns:
+            gallery: list[str] = []
+            for room in group_rows:
+                try:
+                    parsed = json.loads(str(room.get("gallery_json") or "[]"))
+                except (TypeError, ValueError):
+                    parsed = []
+                for key in parsed if isinstance(parsed, list) else []:
+                    cleaned = str(key or "").strip()
+                    if cleaned and cleaned not in gallery:
+                        gallery.append(cleaned)
+            if gallery:
+                config["gallery"] = gallery
         room_numbers = [str(r["room_number"]) for r in group_rows if r.get("room_number") not in (None, "")]
         if room_numbers:
             config["room_numbers"] = room_numbers
@@ -909,6 +922,33 @@ def _tenant_visible_clause() -> tuple[str, tuple]:
     return "tenant_id IN (?, 'local-default')", (tenant,)
 
 
+def _product_config(row: dict) -> dict:
+    try:
+        config = json.loads(row.get("configuration_json") or "{}")
+        return config if isinstance(config, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def with_media_fields(row: dict | None) -> dict | None:
+    """Expose configuration_json media as top-level keys for presentation.
+
+    Products keep UI/display config (image_path, gallery, color, ...) in
+    ``configuration_json``; templates should not have to parse JSON, so public
+    reads surface ``image_path`` and ``gallery`` alongside the raw config.
+    """
+    if not row:
+        return row
+    out = dict(row)
+    config = _product_config(row)
+    out["image_path"] = str(config.get("image_path") or "")
+    gallery = config.get("gallery")
+    out["gallery"] = (
+        [str(g) for g in gallery if str(g or "").strip()] if isinstance(gallery, list) else []
+    )
+    return out
+
+
 def list_public_products(
     *, type: str | None = None, category: str | None = None, query: str = ""
 ) -> list[dict]:
@@ -930,7 +970,17 @@ def list_public_products(
         sql += " AND (name LIKE ? OR COALESCE(description,'') LIKE ? OR COALESCE(sku,'') LIKE ? OR COALESCE(barcode,'') LIKE ?)"
         bound.extend([like] * 4)
     sql += " ORDER BY type ASC, name ASC, id ASC"
-    return _select_dicts(db.connect(), sql, tuple(bound))
+    rows = _select_dicts(db.connect(), sql, tuple(bound))
+    # Purely operational inventory (ingredients never sold directly) is never
+    # part of the public selling catalog, even if an is_public flag is set.
+    operational = operational_inventory_ids(db.connect())
+    if operational:
+        rows = [
+            row
+            for row in rows
+            if not (row.get("legacy_source") == "inventory" and row.get("legacy_id") in operational)
+        ]
+    return [with_media_fields(row) or {} for row in rows]
 
 
 def get_public_product(product_id: int) -> dict | None:
@@ -938,11 +988,14 @@ def get_public_product(product_id: int) -> dict | None:
     from .. import db
 
     clause, params = _tenant_visible_clause()
-    return _select_one_dict(
+    row = _select_one_dict(
         db.connect(),
         f"SELECT * FROM products WHERE id=? AND {clause} AND is_active=1 AND is_public=1",
         (int(product_id),) + tuple(params),
     )
+    if row and row.get("legacy_source") == "inventory" and row.get("legacy_id") in operational_inventory_ids():
+        return None
+    return with_media_fields(row)
 
 
 def list_product_categories() -> list[str]:
@@ -985,3 +1038,39 @@ def product_type_counts(conn=None) -> dict[str, int]:
         except Exception:
             continue
     return counts
+
+
+def operational_inventory_ids(conn=None) -> set[int]:
+    """Inventory rows that are purely operational (ingredients, not sellable).
+
+    An item is operational when it is used as a recipe ingredient, is not a
+    meal's own linked sellable row, and has never been sold directly as a POS
+    line. Such rows stay fully usable internally (POS, stock, recipes) but must
+    never surface on the public catalog even if an is_public flag was set.
+    """
+    from .. import db
+
+    target = conn if conn is not None else db.connect()
+    try:
+        rows = target.execute(
+            """
+            SELECT DISTINCT rc.ingredient_item_id AS id
+            FROM recipe_components rc
+            WHERE rc.ingredient_item_id IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM pos_tabs p WHERE p.inventory_item_id = rc.ingredient_item_id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM meals m WHERE m.linked_inventory_id = rc.ingredient_item_id
+              )
+            """
+        ).fetchall()
+    except Exception:
+        return set()
+    out: set[int] = set()
+    for row in rows:
+        try:
+            out.add(int(row[0]))
+        except Exception:
+            continue
+    return out

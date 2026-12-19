@@ -131,3 +131,28 @@ def test_traceparent_propagates_through_web(client):
     out = r.headers.get("traceparent", "")
     assert out.startswith("00-4bf92f3577b34da6a3ce929d0e0e4736-")
     assert r.headers.get("x-request-id")
+
+
+def test_catalog_renders_product_images(client):
+    services.set_setting("public_page_enabled", "true")
+    conn = db.connect()
+    pid = products._insert_product(
+        conn,
+        {
+            "type": "product",
+            "name": "Photo Item",
+            "base_price": 5,
+            "is_public": 1,
+            "is_active": 1,
+            "configuration": {
+                "image_path": "tenants/local-default/media/pic.webp",
+                "gallery": ["tenants/local-default/media/g1.webp", "tenants/local-default/media/g2.webp"],
+            },
+        },
+    )
+    conn.commit()
+    listing = client.get("/public/catalog")
+    assert listing.status_code == 200
+    assert 'src="/media/tenants/local-default/media/pic.webp"' in listing.text
+    detail = client.get(f"/public/catalog/{pid}")
+    assert "g1.webp" in detail.text and "g2.webp" in detail.text

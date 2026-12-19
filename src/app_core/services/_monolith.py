@@ -2084,6 +2084,22 @@ def list_public_menu():
         )
         .fetchall()
     ]
+    # A meal's own linked inventory row is represented by the meal itself
+    # (avoids duplicates), and purely operational ingredients never surface
+    # publicly even if flagged.
+    hidden: set[int] = set()
+    try:
+        for r in db.connect().execute("SELECT linked_inventory_id FROM meals WHERE linked_inventory_id IS NOT NULL"):
+            hidden.add(int(r[0]))
+    except Exception:
+        pass
+    try:
+        from app_core.services.products import operational_inventory_ids
+
+        hidden |= operational_inventory_ids()
+    except Exception:
+        pass
+    items = [i for i in items if int(i["id"]) not in hidden]
     for item in items:
         item["available"] = float(item.pop("stock_qty") or 0) > 0
     return {"meals": meals, "items": items}

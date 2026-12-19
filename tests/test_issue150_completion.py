@@ -508,3 +508,13 @@ def test_assistant_grounding_includes_business_profile(clean_db):
     grounding = runtime._assistant_grounding_context("what can you do")
     assert "Business profile" in grounding
     assert services.get_business_profile()["business_type"] in grounding
+
+
+def test_with_media_fields_exposes_configuration(clean_db):
+    pid = _insert_product(configuration={"image_path": "media/a.webp", "gallery": ["g1", ""]})
+    row = products.get_product(db.connect(), pid)
+    view = products.with_media_fields(row)
+    assert view["image_path"] == "media/a.webp"
+    assert view["gallery"] == ["g1"]
+    assert view["configuration_json"] == row["configuration_json"]  # raw config preserved
+    assert products.with_media_fields(None) is None
