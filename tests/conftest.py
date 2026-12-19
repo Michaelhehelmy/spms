@@ -83,6 +83,32 @@ def unlocked(clean_db):
     services.lock_session()
 
 
+@pytest.fixture(autouse=True)
+def _restore_global_tool_registry():
+    """Restore the shared assistant tool registry after each test.
+
+    Several tests clear or re-register entries on the global REGISTRY directly;
+    without restoration a later test sees a half-populated registry (missing
+    tools, failing MCP/contract checks) depending on test order.
+    """
+    saved = None
+    try:
+        from app_core.assistant import tool_registry
+
+        saved = dict(tool_registry.REGISTRY._handlers)
+    except Exception:
+        saved = None
+    yield
+    if saved is not None:
+        try:
+            from app_core.assistant import tool_registry
+
+            tool_registry.REGISTRY._handlers.clear()
+            tool_registry.REGISTRY._handlers.update(saved)
+        except Exception:
+            pass
+
+
 @pytest.fixture
 def tenant_switch():
     """Run code inside another tenant's context.

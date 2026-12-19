@@ -148,12 +148,16 @@ def products_schema_sql() -> list[str]:
 
 
 def apply_products_schema(conn) -> None:
-    """Create the ``products`` table and indexes if missing (idempotent)."""
-    statements = []
+    """Create the ``products`` table and indexes if missing (idempotent).
+
+    Executes statements one by one instead of ``executescript`` so the DDL
+    joins the caller's open transaction (``executescript`` force-commits and
+    would break atomic migration steps).
+    """
     for sql in products_schema_sql():
         stmt = sql.strip()
-        statements.append(stmt if stmt.endswith(";") else stmt + ";")
-    conn.executescript("\n".join(statements))
+        if stmt:
+            conn.execute(stmt)
 
 
 # --------------------------------------------------------------------------

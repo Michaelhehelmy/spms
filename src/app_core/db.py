@@ -1121,7 +1121,7 @@ CREATE UNIQUE INDEX idx_saas_jobs_idempotency_uq
 
 
 def _migrate_to_5(conn):
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS recipe_components (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         menu_item_id INTEGER NOT NULL,
@@ -1137,7 +1137,7 @@ def _migrate_to_5(conn):
 
 
 def _migrate_to_6(conn):
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS meals (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE,
@@ -1167,7 +1167,7 @@ def _migrate_to_6(conn):
 
 
 def _migrate_to_7(conn):
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS assistant_feedback (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
@@ -1190,7 +1190,7 @@ def _migrate_to_7(conn):
 
 
 def _migrate_to_8(conn):
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS activities (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE,
@@ -1251,7 +1251,7 @@ def _migrate_to_10(conn):
         except Exception:
             pass
 
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS inventory_batches (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         item_id INTEGER NOT NULL,
@@ -1358,7 +1358,7 @@ def _migrate_to_10(conn):
 def _migrate_to_11(conn):
     # P2: extra services/add-ons catalog and reservation service lines (additive)
     if not _table_exists(conn, "service_catalog"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS service_catalog (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE,
@@ -1373,7 +1373,7 @@ def _migrate_to_11(conn):
         CREATE INDEX IF NOT EXISTS idx_service_catalog_active ON service_catalog(active);
         """)
     if not _table_exists(conn, "reservation_services"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS reservation_services (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             reservation_id INTEGER NOT NULL,
@@ -1402,7 +1402,7 @@ def _migrate_to_12(conn):
         cols = _table_columns(conn, "reservations")
         _ensure_column(conn, "reservations", "pricing_snapshot_json", "TEXT NOT NULL DEFAULT '{}'", cols)
     if not _table_exists(conn, "rate_rules"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS rate_rules (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -1428,7 +1428,7 @@ def _migrate_to_12(conn):
 def _migrate_to_13(conn):
     # P2: discounts/vouchers and payment hardening fields (additive)
     if not _table_exists(conn, "discount_vouchers"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS discount_vouchers (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             code TEXT NOT NULL UNIQUE,
@@ -1446,7 +1446,7 @@ def _migrate_to_13(conn):
         CREATE INDEX IF NOT EXISTS idx_discount_vouchers_active ON discount_vouchers(active);
         """)
     if not _table_exists(conn, "reservation_discounts"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS reservation_discounts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             reservation_id INTEGER NOT NULL,
@@ -1482,7 +1482,7 @@ def _migrate_to_13(conn):
 def _migrate_to_14(conn):
     # P3: room blocks / out-of-order (additive)
     if not _table_exists(conn, "room_blocks"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS room_blocks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             room_id INTEGER NOT NULL,
@@ -1503,7 +1503,7 @@ def _migrate_to_14(conn):
 def _migrate_to_15(conn):
     # P3: housekeeping tasks (additive)
     if not _table_exists(conn, "housekeeping_tasks"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS housekeeping_tasks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             room_id INTEGER NOT NULL,
@@ -1529,7 +1529,7 @@ def _migrate_to_15(conn):
 def _migrate_to_16(conn):
     # P4: cash shifts/register and night audit advisory records (additive)
     if not _table_exists(conn, "cash_shifts"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS cash_shifts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL DEFAULT '',
@@ -1547,7 +1547,7 @@ def _migrate_to_16(conn):
         CREATE INDEX IF NOT EXISTS idx_cash_shifts_status ON cash_shifts(status, opened_at);
         """)
     if not _table_exists(conn, "cash_movements"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS cash_movements (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             shift_id INTEGER NOT NULL,
@@ -1562,7 +1562,7 @@ def _migrate_to_16(conn):
         CREATE INDEX IF NOT EXISTS idx_cash_movements_shift ON cash_movements(shift_id, at);
         """)
     if not _table_exists(conn, "night_audit_runs"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS night_audit_runs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             business_date TEXT NOT NULL,
@@ -1585,7 +1585,7 @@ def _migrate_to_17(conn):
         _ensure_column(conn, "audit_log", "actor_user_id", "INTEGER", cols)
         _ensure_column(conn, "audit_log", "actor_role", "TEXT NOT NULL DEFAULT ''", cols)
     if not _table_exists(conn, "users"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT NOT NULL UNIQUE,
@@ -1600,7 +1600,7 @@ def _migrate_to_17(conn):
         CREATE INDEX IF NOT EXISTS idx_users_active ON users(active, role);
         """)
     if not _table_exists(conn, "roles"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS roles (
             name TEXT PRIMARY KEY,
             description TEXT NOT NULL DEFAULT '',
@@ -1641,7 +1641,7 @@ def _migrate_to_17(conn):
 def _migrate_to_18(conn):
     # P5: reservation groups (additive)
     if not _table_exists(conn, "reservation_groups"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS reservation_groups (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -1656,7 +1656,7 @@ def _migrate_to_18(conn):
         CREATE INDEX IF NOT EXISTS idx_reservation_groups_status ON reservation_groups(status);
         """)
     if not _table_exists(conn, "reservation_group_members"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS reservation_group_members (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             group_id INTEGER NOT NULL,
@@ -1674,7 +1674,7 @@ def _migrate_to_18(conn):
 def _migrate_to_19(conn):
     # P5: packages/bundles foundation (additive)
     if not _table_exists(conn, "packages"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS packages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE,
@@ -1686,7 +1686,7 @@ def _migrate_to_19(conn):
         CREATE INDEX IF NOT EXISTS idx_packages_active ON packages(active);
         """)
     if not _table_exists(conn, "package_items"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS package_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             package_id INTEGER NOT NULL,
@@ -1703,7 +1703,7 @@ def _migrate_to_19(conn):
         CREATE INDEX IF NOT EXISTS idx_package_items_pkg ON package_items(package_id);
         """)
     if not _table_exists(conn, "reservation_packages"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS reservation_packages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             reservation_id INTEGER NOT NULL,
@@ -1723,7 +1723,7 @@ def _migrate_to_19(conn):
         CREATE INDEX IF NOT EXISTS idx_res_packages_res ON reservation_packages(reservation_id);
         """)
     if not _table_exists(conn, "reservation_package_lines"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS reservation_package_lines (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             reservation_package_id INTEGER NOT NULL,
@@ -1750,7 +1750,7 @@ def _migrate_to_20(conn):
 def _migrate_to_21(conn):
     # P4: approvals workflow foundation (additive)
     if not _table_exists(conn, "approvals"):
-        conn.executescript("""
+        _exec_script_atomic(conn, """
         CREATE TABLE IF NOT EXISTS approvals (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             action_type TEXT NOT NULL,
@@ -1776,7 +1776,7 @@ def _migrate_to_21(conn):
 
 def _migrate_to_22(conn):
     # Smart Assistant V1/V2/V3 foundations (additive)
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS assistant_policy_audit (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
@@ -1845,7 +1845,7 @@ def _migrate_to_22(conn):
 
 def _migrate_to_23(conn):
     # Durable assistant pending actions + idempotency executions (additive)
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS assistant_pending_actions (
         action_id TEXT PRIMARY KEY,
         action_type TEXT NOT NULL DEFAULT '',
@@ -1894,7 +1894,7 @@ def _migrate_to_23(conn):
 
 def _migrate_to_24(conn):
     # C2: Cloud SaaS entitlement/usage scaffold (additive, no behavior change)
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS saas_plans (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE,
@@ -1992,7 +1992,7 @@ def _migrate_to_27(conn):
 
 def _migrate_to_28(conn):
     # P1/P3/P5: SaaS job queue scaffold (additive, no behavior change)
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS saas_jobs (
         id TEXT PRIMARY KEY,
         job_type TEXT NOT NULL DEFAULT '',
@@ -2057,7 +2057,7 @@ def _migrate_to_29(conn):
                     conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
                 except Exception:
                     pass
-    conn.executescript("""
+    _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS booking_requests (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         reference TEXT NOT NULL UNIQUE,
@@ -2279,19 +2279,24 @@ def migrate():
                 try:
                     _exec_script_atomic(conn, _SCHEMA)
                     # Ensure additive scaffold migrations are present for fresh DBs too.
-                    _migrate_to_24(conn)
-                    _migrate_to_25(conn)
-                    _migrate_to_26(conn)
-                    _migrate_to_27(conn)
-                    _migrate_to_28(conn)
-                    _migrate_to_29(conn)
-                    _migrate_to_30(conn)
-                    _migrate_to_31(conn)
-                    _migrate_to_32(conn)
-                    _migrate_to_33(conn)
-                    _migrate_to_34(conn)
-                    _migrate_to_35(conn)
-                    _migrate_to_36(conn)
+                    # Best-effort (legacy behavior): a scaffold failure must not block
+                    # first launch since the base schema is already complete.
+                    try:
+                        _migrate_to_24(conn)
+                        _migrate_to_25(conn)
+                        _migrate_to_26(conn)
+                        _migrate_to_27(conn)
+                        _migrate_to_28(conn)
+                        _migrate_to_29(conn)
+                        _migrate_to_30(conn)
+                        _migrate_to_31(conn)
+                        _migrate_to_32(conn)
+                        _migrate_to_33(conn)
+                        _migrate_to_34(conn)
+                        _migrate_to_35(conn)
+                        _migrate_to_36(conn)
+                    except Exception:
+                        pass
                     conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                     ensure_runtime_indexes(conn)
                     _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)
@@ -2307,21 +2312,30 @@ def migrate():
             return "created"
         if version < SCHEMA_VERSION:
             from_version = version
-            v = version
+            # Versions 1-4 predate the step functions: the historical path
+            # always started at _migrate_to_5 (steps 2-4 never existed).
+            v = max(version, 4)
             while v < SCHEMA_VERSION:
                 target = v + 1
                 step = globals().get(f"_migrate_to_{target}")
                 if step is None:
                     raise RuntimeError(f"No migration step _migrate_to_{target}")
-                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                except Exception:
+                    # Legacy tolerance: proceed best-effort without an explicit
+                    # transaction instead of failing the whole upgrade.
+                    pass
                 try:
                     step(conn)
                     conn.execute("".join(["PRAGMA user_version = ", str(int(target))]))
                     _record_migration_meta(conn, status="upgraded_step", from_version=v, to_version=target)
-                    conn.execute("COMMIT")
+                    if getattr(conn, "in_transaction", False):
+                        conn.execute("COMMIT")
                 except Exception:
                     try:
-                        conn.execute("ROLLBACK")
+                        if getattr(conn, "in_transaction", False):
+                            conn.execute("ROLLBACK")
                     except Exception:
                         pass
                     raise

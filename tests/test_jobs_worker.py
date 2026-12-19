@@ -157,9 +157,8 @@ def test_sqlite_worker_once_success_and_failure_exhaustion(clean_db):
     done = q.get_status(ok_job.id)
     assert done.status == JobStatus.DONE and done.result == {"echo": 1}
 
-    # Current saas_jobs schema has no available_at column: retries are
-    # immediate (documented ALTER-free limitation), so three once-runs
-    # with the default backoff still exhaust the job.
+    # saas_jobs has an available_at column now, so a retry is hidden until its
+    # backoff expires; make it due to exercise the exhaustion path.
     bad_job = q.enqueue("sqlite.bad", {}, tenant_id="local-default", max_attempts=2)
 
     def bad_handler(claimed):
@@ -168,6 +167,9 @@ def test_sqlite_worker_once_success_and_failure_exhaustion(clean_db):
     handlers = {"sqlite.bad": bad_handler}
     s1 = jobs.run_job_worker(q, handlers, once=True)
     assert s1["retried"] == 1 and q.get_status(bad_job.id).status == JobStatus.PENDING
+    conn = q._connect()
+    conn.execute("UPDATE saas_jobs SET available_at='2000-01-01T00:00:00Z' WHERE id=?", (bad_job.id,))
+    conn.commit()
     s2 = jobs.run_job_worker(q, handlers, once=True)
     assert s2["failed"] == 1
     dead = q.get_status(bad_job.id)

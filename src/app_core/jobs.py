@@ -203,7 +203,6 @@ class JobQueue(Protocol):
         error: str = "",
         claim_token: str | None = None,
     ) -> Job | None: ...
-
     def get_status(self, job_id: str) -> Job | None: ...
 
     # Optional worker-runtime extension (not required by this protocol):
@@ -338,6 +337,7 @@ class InMemoryJobQueue:
         result: dict[str, Any] | None = None,
         error: str = "",
         claim_token: str | None = None,
+        delay_seconds: float = 0.0,
     ) -> Job | None:
         with self._lock:
             job = self._jobs.get(str(job_id))
@@ -362,6 +362,8 @@ class InMemoryJobQueue:
                     job.status = JobStatus.PENDING  # requeue
                     job.finished_at = None
                     job.last_error = str(error or "")
+                    if float(delay_seconds or 0) > 0:
+                        job.available_at = _iso_after(float(delay_seconds))
                 else:
                     job.status = JobStatus.DEAD
             else:  # TERMINAL
@@ -375,7 +377,10 @@ class InMemoryJobQueue:
         self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
     ) -> Job | None:
         return self.complete_job(
-            job_id, JobOutcome.RETRYABLE if retry else JobOutcome.TERMINAL, error=error
+            job_id,
+            JobOutcome.RETRYABLE if retry else JobOutcome.TERMINAL,
+            error=error,
+            delay_seconds=delay_seconds,
         )
 
     def get_status(self, job_id: str) -> Job | None:
@@ -660,6 +665,7 @@ class SQLiteJobQueue:
         result: dict[str, Any] | None = None,
         error: str = "",
         claim_token: str | None = None,
+        delay_seconds: float = 0.0,
     ) -> Job | None:
         conn = self._connect()
         lock = self._lock()
@@ -673,44 +679,37 @@ class SQLiteJobQueue:
                 return None
             now = _utc_now_iso()
             cols = self._cols(conn)
-            clear_claim = ", claimed_by='', claim_token=''"
+            sets: list[str] = ["updated_at=?"]
+            vals: list[Any] = [now]
+            # Release the claim/lease (columns exist on current schema; guard
+            # anyway for older files).
+            if "claimed_by" in cols:
+                sets.append("claimed_by=''")
+            if "claim_token" in cols:
+                sets.append("claim_token=''")
             if "claimed_at" in cols:
-                clear_claim += ", claimed_at=NULL"
-            clear_lease = ""
+                sets.append("claimed_at=NULL")
             if "lease_expires_at" in cols:
-                clear_lease += ", lease_expires_at=NULL"
-            sets = ["updated_at=?", "finished_at=?"] + [clear_claim, clear_lease]
-            vals: list[Any] = [now, now]
+                sets.append("lease_expires_at=NULL")
             if outcome == JobOutcome.SUCCESS:
-                sets.append("status=?")
-                vals.append(JobStatus.DONE)
-                sets.append("result_json=?")
-                vals.append(_json_dumps(dict(result or {})))
-                sets.append("last_error=''")
+                sets.extend(["status=?", "finished_at=?", "result_json=?", "last_error=''"])
+                vals.extend([JobStatus.DONE, now, _json_dumps(dict(result or {}))])
             elif outcome == JobOutcome.RETRYABLE:
                 can_retry = int(job.attempts) < int(job.max_attempts)
                 if can_retry:
-                    sets.append("status=?")
-                    vals.append(JobStatus.PENDING)
-                    sets.append("finished_at=NULL")
+                    sets.extend(["status=?", "finished_at=NULL", "last_error=?"])
+                    vals.extend([JobStatus.PENDING, str(error or "")])
+                    if float(delay_seconds or 0) > 0 and "available_at" in cols:
+                        sets.append("available_at=?")
+                        vals.append(_iso_after(float(delay_seconds)))
                 else:
-                    sets.append("status=?")
-                    vals.append(JobStatus.DEAD)
-                sets.append("last_error=?")
-                vals.append(str(error or ""))
+                    sets.extend(["status=?", "finished_at=?", "last_error=?"])
+                    vals.extend([JobStatus.DEAD, now, str(error or "")])
             else:  # TERMINAL
-                sets.append("status=?")
-                vals.append(JobStatus.DEAD)
-                sets.append("last_error=?")
-                vals.append(str(error or ""))
-            sets.append("result_json=?")
-            vals.append(
-                _json_dumps(dict(result or {}))
-                if outcome == JobOutcome.SUCCESS
-                else (job.result_json or "{}")
-            )
+                sets.extend(["status=?", "finished_at=?", "last_error=?"])
+                vals.extend([JobStatus.DEAD, now, str(error or "")])
             vals.append(str(job.id))
-            sql = "UPDATE saas_jobs SET " + ", ".join(s for s in sets if s) + " WHERE id=?"
+            sql = "UPDATE saas_jobs SET " + ", ".join(sets) + " WHERE id=?"
             conn.execute(sql, tuple(vals))
             if not getattr(conn, "in_transaction", False):
                 conn.commit()
@@ -720,7 +719,10 @@ class SQLiteJobQueue:
         self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
     ) -> Job | None:
         return self.complete_job(
-            job_id, JobOutcome.RETRYABLE if retry else JobOutcome.TERMINAL, error=error
+            job_id,
+            JobOutcome.RETRYABLE if retry else JobOutcome.TERMINAL,
+            error=error,
+            delay_seconds=delay_seconds,
         )
 
     def get_status(self, job_id: str) -> Job | None:

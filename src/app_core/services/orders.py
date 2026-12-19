@@ -670,7 +670,7 @@ def create_order(
     if walkin_lines:
         if not str(method or "").strip():
             raise ValueError("method is required for walk-in product items.")
-        walkin_result = svc.complete_walkin_sale(walkin_lines, method, notes=str(notes or ""))
+        walkin_result = svc.complete_walkin_sale(walkin_lines, method, notes=str(notes or "")) or {}
         payment_id = walkin_result.get("payment_id")
         walkin_pos_ids = _pos_ids_from(walkin_result)
         pos_ids.extend(walkin_pos_ids)

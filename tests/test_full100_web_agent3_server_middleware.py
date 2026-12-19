@@ -173,9 +173,10 @@ def test_create_app_startup_and_router_import_fallbacks(web_env, monkeypatch):
         return real_import(name, *a, **k)
 
     monkeypatch.setattr("builtins.__import__", fake_import)
-    # also ensure modules not cached
-    sys.modules.pop("ui.web.routes.assistant", None)
-    sys.modules.pop("ui.web.routes.saas", None)
+    # also ensure modules not cached (monkeypatch restores them after the test,
+    # so later apps/imports keep using the same module objects)
+    monkeypatch.delitem(sys.modules, "ui.web.routes.assistant", raising=False)
+    monkeypatch.delitem(sys.modules, "ui.web.routes.saas", raising=False)
 
     app = server.create_app(init_db=False, run_startup=True)
     # app created despite failures

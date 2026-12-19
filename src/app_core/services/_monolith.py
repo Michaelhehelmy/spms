@@ -3895,15 +3895,13 @@ def calculate_charge_tax(charge_type, net, nights=0, taxable=True):
         return {"net": net, "service": 0.0, "vat": 0.0, "city_tax": 0.0, "gross": net, "charge_type": charge_type}
     if charge_type in ("accommodation", "room", "stay"):
         t = calculate_tax(net, nights or 0)
-        t["charge_type"] = charge_type
-        return t
+        return {**t, "charge_type": charge_type}
     if charge_type in ("pos", "fnb", "food", "beverage", "activity", "pos_item"):
         t = calculate_tax(net, 0)
         # no per-night city tax for POS/F&B lines
         t["city_tax"] = 0.0
         t["gross"] = round(t["net"] + t["service"] + t["vat"], 2)
-        t["charge_type"] = charge_type
-        return t
+        return {**t, "charge_type": charge_type}
     # services/add-ons/packages/custom taxable charges: VAT-only by current policy
     cfg = get_tax_config()
     vat = round(net * cfg["vat_rate"], 2)
@@ -4065,13 +4063,15 @@ def add_reservation_service(
         unit_price = float(svc["unit_price"] or 0)
     from ..domain.money import ZERO, to_decimal, quantize_money
 
-    unit_price_dec = to_decimal(unit_price, ZERO) or ZERO
+    unit_price_dec = to_decimal(unit_price, None) if unit_price is not None else ZERO
+    if unit_price_dec is None:
+        raise ValueError("Invalid unit price.")
     if unit_price_dec < 0:
         raise ValueError("Unit price cannot be negative.")
     unit_price = float(quantize_money(unit_price_dec))
     if svc is not None:
         taxable = bool(svc["taxable"])
-    line_net = float(unit_price_dec * qty)
+    line_net = float(unit_price_dec * (to_decimal(qty, ZERO) or ZERO))
     tax = _calc_service_line_tax(line_net, taxable=bool(taxable))
     with db.transaction() as conn:
         cur = conn.execute(
@@ -8502,14 +8502,12 @@ def backup_now():
     In strict mode (SPMS_TENANT_STRICT=1), requires a resolved non-default
     tenant; refuses to back up the default property's DB for a hosted tenant.
     """
-    from . import tenant as _tenant
-    from .db import TenantResolutionError
+    from .. import tenant as _tenant
+    from ..db import TenantResolutionError
 
     tenant_id = _tenant.get_current_tenant_id()
-    try:
-        eff = db.effective_db_path()
-    except TenantResolutionError:
-        raise
+    # Raises TenantResolutionError in strict mode when no tenant resolves.
+    db.effective_db_path()
     if _tenant._truthy_env("SPMS_TENANT_STRICT") and tenant_id == _tenant.DEFAULT_TENANT_ID:
         raise TenantResolutionError(
             "Refusing to back up the default database for a hosted tenant; "
