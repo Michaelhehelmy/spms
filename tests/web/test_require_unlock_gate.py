@@ -35,8 +35,15 @@ def test_unlocked_session_passes_gate(client, gate_on):
 
 def test_gate_off_by_default_serves_pages(client, monkeypatch):
     monkeypatch.delenv("SPMS_REQUIRE_UNLOCK_FOR_APP", raising=False)
-    r = client.get("/settings", follow_redirects=False)
+    # The app-wide gate is off by default: public pages are served...
+    r = client.get("/", follow_redirects=False)
     assert r.status_code == 200
+    # ...but handler-level gates still apply (/settings renders stored settings).
+    r = client.get("/settings", follow_redirects=False)
+    assert r.status_code == 303
+    assert "/unlock" in r.headers.get("location", "")
+    set_session(client, unlocked=True)
+    assert client.get("/settings", follow_redirects=False).status_code == 200
 
 
 def test_public_paths_exempt_from_gate(client, gate_on):

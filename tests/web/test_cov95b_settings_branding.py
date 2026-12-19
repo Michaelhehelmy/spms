@@ -112,6 +112,7 @@ def test_detect_lan_ipv4s_and_settings_exception_branches(client, monkeypatch):
     monkeypatch.setattr(sb.services, "is_branding_configured", lambda: True)
     monkeypatch.setattr(sb.services, "get_gift_attribution", lambda: "")
     monkeypatch.setattr(sb.deps, "get_session", lambda r: {})
+    monkeypatch.setattr(sb.deps, "require_unlock", lambda r: None)
     monkeypatch.setattr(sb, "_detect_lan_ipv4s_web", lambda: [])
     resp = sb.settings(req, tab="general")
     assert resp.status_code == 200

@@ -126,7 +126,7 @@ def test_reservation_deposit_folio_invoice_taxes_workflow(client, web_env):
     ci, co = _future_range(40, nights=2)
 
     # create reservation with deposit (real service behavior: deposit posted consistently)
-    csrf = set_session(client, unlocked=False)
+    csrf = set_session(client, unlocked=True)
     r = client.post(
         "/reservations/create",
         data={
@@ -224,7 +224,7 @@ def test_partial_payments_refunds_voids_idempotency_allocations(client):
     alloc1 = json.dumps({"accommodation": first})
 
     # partial payment with allocation + idempotency key
-    csrf = set_session(client, unlocked=False)
+    csrf = set_session(client, unlocked=True)
     r = client.post(
         f"/reservations/{rid}/pay",
         data={
@@ -244,7 +244,7 @@ def test_partial_payments_refunds_voids_idempotency_allocations(client):
     assert paid_after_first == pytest.approx(first, abs=0.02)
 
     # duplicate submit with same idempotency key should not duplicate amount
-    csrf = set_session(client, unlocked=False)
+    csrf = set_session(client, unlocked=True)
     r2 = client.post(
         f"/reservations/{rid}/pay",
         data={
@@ -265,7 +265,7 @@ def test_partial_payments_refunds_voids_idempotency_allocations(client):
     )
 
     # second payment to fully settle
-    csrf = set_session(client, unlocked=False)
+    csrf = set_session(client, unlocked=True)
     client.post(
         f"/reservations/{rid}/pay",
         data={

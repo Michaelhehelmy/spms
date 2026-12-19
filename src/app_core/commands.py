@@ -1223,9 +1223,9 @@ def _check_policy(name: str, spec: ActionSpec, ctx: ActionContext) -> None:
     if requires_confirmation and not _confirmation_satisfied(ctx, proofs):
         raise ActionError("confirmation is required", code="proof_required", details={"proof": PROOF_UI_CONFIRMATION})
 
-    # 3) Unlock.  Canonical ``requires_unlock``; satisfied by trusted unlocked
-    #    session, already-given confirmation, in-process session unlock, or a
-    #    *verified* service-password proof.  Never by raw model input.
+    # 3) Unlock.  Canonical ``requires_unlock``; satisfied by a trusted unlocked
+    #    session, in-process session unlock, or a *verified* service-password proof.
+    #    Never by confirmation alone or raw model input.
     requires_unlock = canonical.requires_unlock or ctx.enforce_unlock
     if requires_unlock and not _unlock_satisfied(ctx, proofs):
         raise ActionError("unlock is required", code="proof_required", details={"proof": PROOF_UNLOCK})

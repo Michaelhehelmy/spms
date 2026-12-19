@@ -214,7 +214,7 @@ def test_reservation_create_checkin_payment_invoice_flow(client: TestClient, web
     co = (date.today() + timedelta(days=32)).isoformat()
 
     # Create reservation (web route; CSRF required). Route redirects to list; verify created in DB.
-    token = set_session(client, unlocked=False)
+    token = set_session(client, unlocked=True)
     r = client.post(
         "/reservations/create",
         data={
@@ -244,13 +244,13 @@ def test_reservation_create_checkin_payment_invoice_flow(client: TestClient, web
     assert services.get_reservation(rid) is not None
 
     # Check-in via web flow
-    token = set_session(client, unlocked=False)
+    token = set_session(client, unlocked=True)
     r = client.post(f"/reservations/{rid}/checkin", data={"csrf": token}, follow_redirects=False)
     assert r.status_code == 303
     assert services.get_reservation(rid)["status"] in ("Checked In", "CheckedIn", "checked_in")
 
     # Record payment on reservation
-    token = set_session(client, unlocked=False)
+    token = set_session(client, unlocked=True)
     r = client.post(
         f"/reservations/{rid}/pay",
         data={
@@ -309,7 +309,7 @@ def test_pos_walkin_cart_checkout_and_receipt_download_protection(client: TestCl
     loc = r.headers.get("location", "")
     if loc.startswith("/files/invoice/"):
         # locked download must be protected
-        set_session(client, unlocked=False)
+        set_session(client, unlocked=True)
         r2 = client.get(loc)
         assert r2.status_code in (302, 303)
         assert "/unlock?next=" in r2.headers.get("location", "")

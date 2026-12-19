@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+_REDACTED_VALUE = "***REDACTED***"
+
 _SECRET_SETTING_KEYS = frozenset(
     {
         "assistant_llm_api_key",
@@ -52,7 +54,7 @@ def _redact_secret_settings(values: dict[str, Any]) -> dict[str, Any]:
     for k, v in (values or {}).items():
         kl = str(k).lower()
         if any(sk in kl for sk in ("api_key", "secret", "password", "token")) or k in _SECRET_SETTING_KEYS:
-            redacted[k] = "***REDACTED***"
+            redacted[k] = _REDACTED_VALUE
         else:
             redacted[k] = v
     return redacted
@@ -513,7 +515,12 @@ async def save_settings(request: Request):
     changes = {}
     for k in services.SETTINGS_CATALOG.keys():
         if k in form and k != "schema_version":
-            changes[k] = form.get(k)
+            value = form.get(k)
+            # P0-5: the GET page renders secrets as a redaction placeholder; never
+            # write the placeholder back over the real stored secret.
+            if value == _REDACTED_VALUE:
+                continue
+            changes[k] = value
     try:
         count, errs = services.save_settings(changes, deps.service_password(request, form))
         if errs:

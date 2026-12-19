@@ -2041,6 +2041,19 @@ def execute_pending_action(
         }
 
     resolved = prechecks.get("resolved") or {}
+    # P0-4: propagate the proofs actually supplied for this execution into the
+    # resolved context so the canonical command layer can evaluate them. Proofs
+    # are only merged, never fabricated: an empty proof set stays empty.
+    if isinstance(resolved, Mapping):
+        resolved = dict(resolved)
+        _ui_ctx = resolved.get("ui_context")
+        _ui_ctx = dict(_ui_ctx) if isinstance(_ui_ctx, Mapping) else {}
+        _merged_proofs = dict(_ui_ctx.get("proofs") or {}) if isinstance(_ui_ctx.get("proofs"), Mapping) else {}
+        _merged_proofs.update(proofs)
+        _ui_ctx["proofs"] = _merged_proofs
+        if (_merged_proofs.get("confirmed") or _merged_proofs.get("ui_confirmed")) and not _ui_ctx.get("confirmed"):
+            _ui_ctx["confirmed"] = True
+        resolved["ui_context"] = _ui_ctx
 
     # Reserve idempotency before execution to prevent double-execution on replay/race.
     if idem_key:

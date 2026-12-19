@@ -88,7 +88,7 @@ def test_pos_cart_and_walkin(client, monkeypatch):
     assert r.status_code == 200
 
     # walkin empty cart
-    token = set_session(client, unlocked=False, extra={"walkin_cart": []})
+    token = set_session(client, unlocked=True, extra={"walkin_cart": []})
     r = client.post("/pos/walkin", data={"csrf": token, "method": "Cash"}, follow_redirects=True)
     assert r.status_code == 200
 
@@ -98,7 +98,7 @@ def test_pos_cart_and_walkin(client, monkeypatch):
         "complete_walkin_sale",
         lambda cart, method, notes, ptype: {"pos_ids": [1], "total_gross": 10.0, "receipt_name": ""},
     )
-    token = set_session(client, unlocked=False, extra={"walkin_cart": []})
+    token = set_session(client, unlocked=True, extra={"walkin_cart": []})
     r = client.post(
         "/pos/walkin",
         data={
@@ -122,7 +122,7 @@ def test_pos_cart_and_walkin(client, monkeypatch):
         lambda *a, **k: {"pos_ids": [1, 2], "total_gross": 20.0, "receipt_name": "walkin.txt"},
     )
     token = set_session(
-        client, unlocked=False, extra={"walkin_cart": [{"desc": "A", "qty": 1, "price": 20, "inv_id": None}]}
+        client, unlocked=True, extra={"walkin_cart": [{"desc": "A", "qty": 1, "price": 20, "inv_id": None}]}
     )
     r = client.post("/pos/walkin", data={"csrf": token, "method": "Cash"})
     assert r.status_code == 303 and r.headers["location"] == "/files/invoice/walkin.txt"
@@ -130,7 +130,7 @@ def test_pos_cart_and_walkin(client, monkeypatch):
     # error
     monkeypatch.setattr(pr.services, "complete_walkin_sale", lambda *a, **k: (_ for _ in ()).throw(ValueError("fail")))
     token = set_session(
-        client, unlocked=False, extra={"walkin_cart": [{"desc": "A", "qty": 1, "price": 20, "inv_id": None}]}
+        client, unlocked=True, extra={"walkin_cart": [{"desc": "A", "qty": 1, "price": 20, "inv_id": None}]}
     )
     r = client.post("/pos/walkin", data={"csrf": token, "method": "Cash"}, follow_redirects=True)
     assert r.status_code == 200

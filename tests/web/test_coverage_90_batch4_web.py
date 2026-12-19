@@ -129,6 +129,7 @@ def test_settings_routes_coverage_edges(client, monkeypatch):
     # settings page exception branches for demo_presets and update_local
     monkeypatch.setattr(sbr.services, "list_demo_data_presets", lambda: (_ for _ in ()).throw(RuntimeError("x")))
     monkeypatch.setattr(sbr.updater, "get_local_state", lambda: (_ for _ in ()).throw(RuntimeError("x")))
+    set_session(client, unlocked=True)
     r = client.get("/settings?tab=invalid")
     assert r.status_code == 200
 

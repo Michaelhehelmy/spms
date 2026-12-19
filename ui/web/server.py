@@ -732,7 +732,18 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "strict-origin-when-cross-origin",
-        "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+        # Inline <script>/<style> blocks and style attributes are used throughout the
+        # templates, so 'unsafe-inline' is required for now; the directives that matter
+        # most for this app (frame-ancestors, object-src, base-uri, form-action) stay strict.
+        "Content-Security-Policy": (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: https:; "
+            "font-src 'self' data:; "
+            "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com; "
+            "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        ),
     }
 
 

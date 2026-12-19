@@ -378,16 +378,22 @@ def service_password(request: Request, form, *, allow_session_sentinel: bool = F
     """Resolve password/proof for app_core service calls.
 
     - Prefer an explicit password supplied by the form (never weakened).
-    - P0-4: do NOT return the "__session__" sentinel as a password proof.
-      Session unlock state is handled separately by require_unlock/is_unlocked;
-      service calls must receive an actual password or None, not a session-derived
-      sentinel that caller-supplied context could fabricate.
+    - P0-4: a client-supplied "__session__" is always stripped. The sentinel is
+      only issued server-side, and only when the per-browser session is unlocked
+      and the caller opts in via ``allow_session_sentinel``.
     - Otherwise return the provided value (possibly empty) so the service enforces
       its own password requirements.
     """
     pw = str(form.get("password") or "")
+    # A client-submitted "__session__" is never trusted: the sentinel may only be
+    # issued below, server-side, when the per-browser session is actually unlocked.
+    if pw == "__session__":
+        pw = ""
     if pw:
         return pw
+    if allow_session_sentinel and is_unlocked(request):
+        sync_backend_session_if_possible()
+        return "__session__"
     return pw
 
 

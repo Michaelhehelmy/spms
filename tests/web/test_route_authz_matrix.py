@@ -49,7 +49,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/housekeeping"): "public",
     ("GET", "/accounting"): "public",
     ("GET", "/reports"): "public",
-    ("GET", "/settings"): "public",
+    ("GET", "/settings"): "unlock",
     ("GET", "/settings/mfa"): "public",
     ("GET", "/settings/rate-plans"): "public",
     ("GET", "/settings/vouchers"): "public",

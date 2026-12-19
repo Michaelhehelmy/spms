@@ -110,6 +110,8 @@ def test_dashboard_and_core_pages_render_smoke(client):
     assert r.status_code == 200
     assert "dashboard" in r.text.lower() or "setup" in r.text.lower() or "welcome" in r.text.lower()
 
+    # /settings is unlock-gated (renders stored settings); other core pages are public.
+    set_session(client, unlocked=True)
     for path, marker in [
         ("/reservations", "reservation"),
         ("/pos", "pos"),
@@ -168,7 +170,7 @@ def test_reservation_create_smoke_journey(client):
     room_id = _seed_room_id()
     ci = (date.today() + timedelta(days=60)).isoformat()
     co = (date.today() + timedelta(days=62)).isoformat()
-    token = set_session(client, unlocked=False)
+    token = set_session(client, unlocked=True)
     r = client.post(
         "/reservations/create",
         data={

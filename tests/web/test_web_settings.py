@@ -76,6 +76,7 @@ def test_unlock_lock_recovery(client, monkeypatch):
 
 
 def test_settings_pages_and_actions(client, monkeypatch):
+    set_session(client, unlocked=True)
     r = client.get("/settings")
     assert r.status_code == 200
 

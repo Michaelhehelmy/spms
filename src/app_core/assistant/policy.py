@@ -184,6 +184,7 @@ def evaluate(
     role = _norm(actor_role) or "manager"
 
     try:
+        deny_matched = False
         for rule in rules:
             effect = _norm(rule.get("effect")).lower()
             if effect not in _EFFECTS:
