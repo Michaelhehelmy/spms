@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         TrainingArguments,
     )
 
-    tokenizer = AutoTokenizer.from_pretrained(args.base_model, use_fast=True)
+    tokenizer = AutoTokenizer.from_pretrained(args.base_model, use_fast=True)  # nosec B615 - operator-supplied model id; offline training script
 
     class IntentDataset(Dataset):
         def __init__(self, data: list[dict]):
@@ -89,14 +90,14 @@ def main(argv: list[str] | None = None) -> int:
         preds = np.argmax(logits, axis=-1)
         return {"accuracy": float((preds == y_true).mean())}
 
-    model = AutoModelForSequenceClassification.from_pretrained(
+    model = AutoModelForSequenceClassification.from_pretrained(  # nosec B615 - operator-supplied model id; offline training script
         args.base_model,
         num_labels=len(labels),
         id2label={i: label for label, i in label2id.items()},
         label2id=label2id,
     )
     training_args = TrainingArguments(
-        output_dir="/tmp/spms-deberta-train",
+        output_dir=tempfile.mkdtemp(prefix="spms-deberta-train-"),
         num_train_epochs=args.epochs,
         per_device_train_batch_size=args.batch_size,
         per_device_eval_batch_size=args.batch_size,

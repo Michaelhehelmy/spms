@@ -48,8 +48,8 @@ def main(argv: list[str] | None = None) -> int:
     import torch
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
-    model = AutoModelForSeq2SeqLM.from_pretrained(args.model)
+    tokenizer = AutoTokenizer.from_pretrained(args.model)  # nosec B615 - operator-supplied model id; offline training script
+    model = AutoModelForSeq2SeqLM.from_pretrained(args.model)  # nosec B615 - operator-supplied model id; offline training script
     model.eval()
 
     generated: list[dict] = []
