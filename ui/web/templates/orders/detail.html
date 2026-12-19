@@ -28,7 +28,7 @@
       <div><dt>Tax</dt><dd>{{ "%.2f"|format(order.tax_total or 0) }} {{ order.currency }}</dd></div>
       <div class="receipt-total"><dt>Total</dt><dd>{{ "%.2f"|format(order.total or 0) }} {{ order.currency }}</dd></div>
     </dl>
-    {% if order.payment_method %}<p class="muted">Payment method: {{ order.payment_method }}</p>{% endif %}
+    {% if order.payment_method %}<p class="muted">Payment: {{ order.payment_method }}{% if order.payment_amount %} · {{ "%.2f"|format(order.payment_amount) }} {{ order.payment_currency or order.currency }}{% endif %}{% if order.payment_staff %} · by {{ order.payment_staff }}{% endif %}{% if order.paid_at %} · {{ order.paid_at }}{% endif %}</p>{% endif %}
   </div>
 </div>
 <div class="grid grid-2" style="margin-top:14px;align-items:start">

@@ -242,11 +242,14 @@ def resolve_price(
             chosen = rule
             break
     unit = _apply_rule(chosen, product, quantity, moment, ctx) if chosen else base
-    unit_price = round(float(unit), 2)
+    from ..domain.money import quantize_money
+
+    unit_price = quantize_money(unit)
+    subtotal = quantize_money(unit_price * quantity)
     return {
-        "unit_price": unit_price,
+        "unit_price": float(unit_price),
         "quantity": quantity,
-        "subtotal": round(unit_price * quantity, 2),
+        "subtotal": float(subtotal),
         "rule_id": chosen.get("id") if chosen else None,
         "rule_type": chosen.get("rule_type") if chosen else "base_price",
         "currency": product.get("currency") or "",

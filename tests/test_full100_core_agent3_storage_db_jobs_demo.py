@@ -27,8 +27,9 @@ def test_storage_s3_get_bytes_error_code_access_exception(monkeypatch):
         store.get_bytes("x.txt")
 
 
-def test_db_fresh_schema_migration_exception_swallowed(tmp_path, monkeypatch):
-    # covers 1926-1927: inner try around scaffold migrations on fresh DB swallows exceptions
+def test_db_fresh_schema_migration_failure_rolls_back_and_retries(tmp_path, monkeypatch):
+    # A scaffold failure on a fresh DB must surface, not commit a partial schema
+    # with an advanced user_version; a retry afterwards must succeed.
     db_path = tmp_path / "fresh.db"
     monkeypatch.setattr(db, "DB_PATH", db_path)
     try:
@@ -37,12 +38,18 @@ def test_db_fresh_schema_migration_exception_swallowed(tmp_path, monkeypatch):
         pass
     monkeypatch.setattr(db, "_conn", None)
 
+    real_step = db._migrate_to_28
     monkeypatch.setattr(db, "_migrate_to_28", lambda conn: (_ for _ in ()).throw(RuntimeError("mig fail")))
-    status = db.migrate()
-    assert status == "created"
+    with pytest.raises(RuntimeError, match="mig fail"):
+        db.migrate()
     with db.connect() as conn:
-        v = conn.execute("PRAGMA user_version").fetchone()[0]
-    assert int(v) == db.SCHEMA_VERSION
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 0
+
+    # Retry with the real step succeeds from scratch.
+    monkeypatch.setattr(db, "_migrate_to_28", real_step)
+    assert db.migrate() == "created"
+    with db.connect() as conn:
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == db.SCHEMA_VERSION
 
 
 def test_jobs_enqueue_idempotency_race_returns_existing(tmp_path, monkeypatch):

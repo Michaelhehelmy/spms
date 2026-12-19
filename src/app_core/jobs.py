@@ -189,10 +189,18 @@ class JobQueue(Protocol):
 
     def dequeue(self, *, tenant_id: str | None = None) -> Job | None: ...
 
-    def mark_done(self, job_id: str, result: dict[str, Any] | None = None) -> Job | None: ...
+    def mark_done(
+        self, job_id: str, result: dict[str, Any] | None = None, claim_token: str | None = None
+    ) -> Job | None: ...
 
     def mark_failed(
-        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+        self,
+        job_id: str,
+        error: str = "",
+        *,
+        retry: bool = True,
+        delay_seconds: float = 0.0,
+        claim_token: str | None = None,
     ) -> Job | None: ...
 
     def complete_job(
@@ -319,16 +327,23 @@ class InMemoryJobQueue:
                 job.updated_at = now
                 job.started_at = now
                 job.lease_expires_at = _iso_after(lease_seconds)
+                job.claimed_by = str(tenant_id or "worker")
+                job.claim_token = uuid.uuid4().hex
+                job.claimed_at = now
                 return self._clone(job)
             return None
 
-    def mark_done(self, job_id: str, result: dict[str, Any] | None = None) -> Job | None:
+    def mark_done(
+        self, job_id: str, result: dict[str, Any] | None = None, claim_token: str | None = None
+    ) -> Job | None:
         """Backward-compatible completion. Inspects ``result``: a dict with
         ``ok is False`` is treated as RETRYABLE (not DONE) so a handler that
         returns a failure result is never silently marked successful."""
         if isinstance(result, dict) and result.get("ok") is False:
-            return self.complete_job(job_id, JobOutcome.RETRYABLE, error=str(result.get("error", "")))
-        return self.complete_job(job_id, JobOutcome.SUCCESS, result=result)
+            return self.complete_job(
+                job_id, JobOutcome.RETRYABLE, error=str(result.get("error", "")), claim_token=claim_token
+            )
+        return self.complete_job(job_id, JobOutcome.SUCCESS, result=result, claim_token=claim_token)
 
     def complete_job(
         self,
@@ -374,13 +389,20 @@ class InMemoryJobQueue:
             return self._clone(job)
 
     def mark_failed(
-        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+        self,
+        job_id: str,
+        error: str = "",
+        *,
+        retry: bool = True,
+        delay_seconds: float = 0.0,
+        claim_token: str | None = None,
     ) -> Job | None:
         return self.complete_job(
             job_id,
             JobOutcome.RETRYABLE if retry else JobOutcome.TERMINAL,
             error=error,
             delay_seconds=delay_seconds,
+            claim_token=claim_token,
         )
 
     def get_status(self, job_id: str) -> Job | None:
@@ -457,6 +479,9 @@ class SQLiteJobQueue:
             lease_expires_at=(
                 str(d["lease_expires_at"]) if d.get("lease_expires_at") not in (None, "") else None
             ),
+            claimed_by=str(d.get("claimed_by") or ""),
+            claim_token=str(d.get("claim_token") or ""),
+            claimed_at=(str(d["claimed_at"]) if d.get("claimed_at") not in (None, "") else None),
         )
 
     def _cols(self, conn) -> set[str]:
@@ -631,8 +656,18 @@ class SQLiteJobQueue:
                 return None
             job = self._row_to_job(row)
             attempts = int(job.attempts) + 1
+            token = uuid.uuid4().hex
             set_sql = "status=?, attempts=?, started_at=?, updated_at=?"
             set_params: list[Any] = [JobStatus.RUNNING, attempts, now, now]
+            if "claimed_by" in cols:
+                set_sql += ", claimed_by=?"
+                set_params.append(str(tenant_id or "worker"))
+            if "claim_token" in cols:
+                set_sql += ", claim_token=?"
+                set_params.append(token)
+            if "claimed_at" in cols:
+                set_sql += ", claimed_at=?"
+                set_params.append(now)
             if "lease_expires_at" in cols:
                 set_sql += ", lease_expires_at=?"
                 set_params.append(_iso_after(lease_seconds))
@@ -650,13 +685,17 @@ class SQLiteJobQueue:
                 return None
             return updated
 
-    def mark_done(self, job_id: str, result: dict[str, Any] | None = None) -> Job | None:
+    def mark_done(
+        self, job_id: str, result: dict[str, Any] | None = None, claim_token: str | None = None
+    ) -> Job | None:
         """Backward-compatible completion. Inspects ``result``: a dict with
         ``ok is False`` is treated as RETRYABLE (not DONE) so a handler that
         returns a failure result is never silently marked successful."""
         if isinstance(result, dict) and result.get("ok") is False:
-            return self.complete_job(job_id, JobOutcome.RETRYABLE, error=str(result.get("error", "")))
-        return self.complete_job(job_id, JobOutcome.SUCCESS, result=result)
+            return self.complete_job(
+                job_id, JobOutcome.RETRYABLE, error=str(result.get("error", "")), claim_token=claim_token
+            )
+        return self.complete_job(job_id, JobOutcome.SUCCESS, result=result, claim_token=claim_token)
 
     def complete_job(
         self,
@@ -716,13 +755,20 @@ class SQLiteJobQueue:
             return self._get(conn, job.id)
 
     def mark_failed(
-        self, job_id: str, error: str = "", *, retry: bool = True, delay_seconds: float = 0.0
+        self,
+        job_id: str,
+        error: str = "",
+        *,
+        retry: bool = True,
+        delay_seconds: float = 0.0,
+        claim_token: str | None = None,
     ) -> Job | None:
         return self.complete_job(
             job_id,
             JobOutcome.RETRYABLE if retry else JobOutcome.TERMINAL,
             error=error,
             delay_seconds=delay_seconds,
+            claim_token=claim_token,
         )
 
     def get_status(self, job_id: str) -> Job | None:
@@ -857,13 +903,35 @@ def _claim_next(queue: Any, *, tenant_id: str | None, lease_seconds: float) -> J
 
 
 def _queue_mark_failed(
-    queue: Any, job_id: str, error: str, *, retry: bool, delay_seconds: float = 0.0
+    queue: Any,
+    job_id: str,
+    error: str,
+    *,
+    retry: bool,
+    delay_seconds: float = 0.0,
+    claim_token: str | None = None,
 ) -> Job | None:
+    kwargs: dict[str, Any] = {"retry": retry, "delay_seconds": delay_seconds}
+    if claim_token:
+        kwargs["claim_token"] = claim_token
     try:
-        return queue.mark_failed(job_id, error, retry=retry, delay_seconds=delay_seconds)
+        return queue.mark_failed(job_id, error, **kwargs)
     except TypeError:
-        # Queue predates the delay_seconds kwarg: retry immediately.
-        return queue.mark_failed(job_id, error, retry=retry)
+        # Queue predates delay_seconds/claim_token kwargs: retry immediately.
+        try:
+            return queue.mark_failed(job_id, error, retry=retry)
+        except TypeError:
+            return queue.mark_failed(job_id, error)
+
+
+def _queue_mark_done(queue: Any, job: Any, result: dict[str, Any] | None) -> Job | None:
+    token = getattr(job, "claim_token", None) or None
+    if token:
+        try:
+            return queue.mark_done(job.id, result, claim_token=token)
+        except TypeError:
+            pass
+    return queue.mark_done(job.id, result)
 
 
 def run_job_worker(
@@ -939,7 +1007,14 @@ def run_job_worker(
                     effective_max = job_max if max_attempts is None else min(job_max, int(max_attempts))
                     retry = int(job.attempts) < effective_max
                     delay = float(backoff_base or 0) * (2 ** max(int(job.attempts) - 1, 0)) if retry else 0.0
-                    updated = _queue_mark_failed(queue, job.id, error, retry=retry, delay_seconds=delay)
+                    updated = _queue_mark_failed(
+                        queue,
+                        job.id,
+                        error,
+                        retry=retry,
+                        delay_seconds=delay,
+                        claim_token=getattr(job, "claim_token", None),
+                    )
                     if updated is not None:
                         if updated.status == JobStatus.PENDING:
                             stats["retried"] += 1
@@ -950,8 +1025,16 @@ def run_job_worker(
                     else:
                         stats["failed"] += 1
                 else:
-                    queue.mark_done(job.id, _normalize_result(result))
-                    stats["succeeded"] += 1
+                    completed = _queue_mark_done(queue, job, _normalize_result(result))
+                    completed_status = getattr(completed, "status", None)
+                    # A handler that returns a failure result is retried/dead
+                    # by the queue, never counted as a success.
+                    if completed_status == JobStatus.PENDING:
+                        stats["retried"] += 1
+                    elif completed_status == JobStatus.DEAD:
+                        stats["failed"] += 1
+                    else:
+                        stats["succeeded"] += 1
         if once:
             break
         if max_jobs is not None and stats["processed"] >= int(max_jobs):
@@ -1173,12 +1256,18 @@ def default_job_handlers() -> dict[str, Callable[[Job], Any]]:
         from . import emailer
 
         payload = dict(job.payload or {})
-        return emailer.send_email(
+        result = emailer.send_email(
             str(payload.get("to") or ""),
             str(payload.get("subject") or ""),
             str(payload.get("text") or ""),
             payload.get("html"),
         )
+        # A handler returning normally is treated as success by the worker:
+        # raise for real send failures so the job is retried, but keep the
+        # benign no-ops (no SMTP configured, no recipient) successful.
+        if not result.get("sent") and result.get("reason") not in ("not_configured", "missing_recipient"):
+            raise RuntimeError(f"email send failed: {result.get('reason')}: {result.get('error', '')}")
+        return result
 
     def _abandoned_orders(job: Job) -> dict[str, Any]:
         from . import emailer

@@ -455,12 +455,11 @@ def create_backup(backup_to: str | Path | None = None) -> dict[str, Any]:
     Backs up the *effective* DB for the current tenant context (file-per-tenant
     routing, ADR-001), falling back to the configured DB path.
     """
-    try:
-        from . import db as _db
+    # A tenant-resolution failure must fail the backup loudly (never silently
+    # back up the default database for a hosted tenant).
+    from . import db as _db
 
-        src = Path(_db.effective_db_path())
-    except Exception:
-        src = Path(paths.DB_PATH)
+    src = Path(_db.effective_db_path())
     if not src.exists():
         return {"ok": False, "error": f"source DB not found: {src}", "source": str(src)}
     if backup_to:

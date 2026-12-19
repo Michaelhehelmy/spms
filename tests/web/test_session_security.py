@@ -73,7 +73,10 @@ def _assert_locked(client) -> None:
 
 def test_tampered_cookie_is_rejected(client):
     good = make_session_cookie(unlocked=True)
-    tampered = good[:-1] + ("A" if good[-1] != "A" else "B")
+    # Flip a char in the middle: altering the last base64 char can decode to
+    # the same bytes and leave the signature valid.
+    mid = len(good) // 2
+    tampered = good[:mid] + ("A" if good[mid] != "A" else "B") + good[mid + 1 :]
     assert tampered != good
     client.cookies.set(deps.SESSION_COOKIE, tampered)
     _assert_locked(client)

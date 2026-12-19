@@ -55,6 +55,15 @@ groups:
           summary: "No SPMS backup newer than 48h"
           runbook: "docs/BACKUP_RESTORE.md"
 
+      - alert: SPMSDeadJobs
+        expr: sum(spms_jobs{status="dead"}) > 20
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 20 dead jobs (backups/emails may be failing)"
+          runbook: "docs/TROUBLESHOOTING.md"
+
       - alert: SPMSOrderBacklog
         expr: sum(spms_orders{status="pending"}) > 100
         for: 1h

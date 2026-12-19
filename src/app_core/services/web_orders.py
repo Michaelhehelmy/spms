@@ -56,6 +56,13 @@ def _select_one(conn, sql: str, params: tuple = ()) -> dict | None:
     return {k: row[k] for k in row.keys()} if row else None
 
 
+def _table_exists(conn, name: str) -> bool:
+    return (
+        conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+        is not None
+    )
+
+
 def apply_orders_schema(conn) -> None:
     """Create the additive orders/order_items tables (idempotent)."""
     conn.execute(
@@ -112,6 +119,51 @@ def apply_orders_schema(conn) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id)")
 
 
+def apply_orders_payment_fields(conn) -> None:
+    """v37: payment breakdown + integer minor-unit totals on orders (idempotent).
+
+    Adds the columns when missing and backfills the cents columns from the
+    legacy REAL totals exactly once per upgrade.
+    """
+    if not _table_exists(conn, "orders"):
+        return
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
+    additions = (
+        ("payment_amount", "REAL NOT NULL DEFAULT 0"),
+        ("payment_currency", "TEXT NOT NULL DEFAULT ''"),
+        ("payment_staff", "TEXT NOT NULL DEFAULT ''"),
+        ("paid_at", "TEXT"),
+        ("subtotal_cents", "INTEGER NOT NULL DEFAULT 0"),
+        ("tax_total_cents", "INTEGER NOT NULL DEFAULT 0"),
+        ("total_cents", "INTEGER NOT NULL DEFAULT 0"),
+    )
+    added: list[str] = []
+    for name, ddl in additions:
+        if name in columns:
+            continue
+        try:
+            alter_sql = f"ALTER TABLE orders ADD COLUMN {name} {ddl}"
+            conn.execute(alter_sql)
+            added.append(name)
+        except Exception:
+            continue
+    if "total_cents" in added:
+        from ..domain.money import to_minor_units
+
+        rows = conn.execute("SELECT id, currency, subtotal, tax_total, total FROM orders").fetchall()
+        for row in rows:
+            currency = str(row["currency"] or "")
+            conn.execute(
+                "UPDATE orders SET subtotal_cents=?, tax_total_cents=?, total_cents=? WHERE id=?",
+                (
+                    to_minor_units(row["subtotal"], currency),
+                    to_minor_units(row["tax_total"], currency),
+                    to_minor_units(row["total"], currency),
+                    int(row["id"]),
+                ),
+            )
+
+
 def _order_number() -> str:
     return f"WEB-{datetime.now().strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
 
@@ -126,7 +178,8 @@ def _product(conn, product_id: int) -> dict | None:
     return _select_one(conn, "SELECT * FROM products WHERE id=?", (int(product_id),))
 
 
-def _price_line(conn, item: dict, idx: int) -> dict:
+def _price_line(conn, item: dict, idx: int, currency: str = "") -> dict:
+    from ..domain.money import ZERO, quantize_money, to_decimal, to_minor_units
     from . import pricing
 
     raw_pid = item.get("product_id")
@@ -161,16 +214,30 @@ def _price_line(conn, item: dict, idx: int) -> dict:
             nights = int(raw_nights or 0)
         except (TypeError, ValueError):
             nights = 0
-    tax = _services().calculate_tax(quote["subtotal"], nights)
+    # Currency-aware Decimal policy: the unit price is quantized once, line
+    # totals are unit*qty quantized, and finalized amounts are stored as
+    # integer minor units so orders, taxes and payments reconcile exactly.
+    unit_price_dec = quantize_money(quote["unit_price"])
+    line_total_dec = quantize_money(unit_price_dec * qty)
+    tax = _services().calculate_tax(float(line_total_dec), nights)
+    tax_dec = quantize_money(
+        (to_decimal(tax.get("service"), ZERO) or ZERO)
+        + (to_decimal(tax.get("vat"), ZERO) or ZERO)
+        + (to_decimal(tax.get("city_tax"), ZERO) or ZERO)
+    )
+    gross_dec = quantize_money(line_total_dec + tax_dec)
     return {
         "product_id": product_id,
         "item_name": str(product.get("name") or ""),
         "item_type": str(product.get("type") or "product"),
         "quantity": qty,
-        "unit_price": float(quote["unit_price"]),
-        "tax": round(float(tax.get("service", 0)) + float(tax.get("vat", 0)) + float(tax.get("city_tax", 0)), 2),
-        "line_total": round(float(quote["subtotal"]), 2),
-        "gross": float(tax.get("gross") or quote["subtotal"]),
+        "unit_price": float(unit_price_dec),
+        "tax": float(tax_dec),
+        "line_total": float(line_total_dec),
+        "gross": float(gross_dec),
+        "line_total_cents": to_minor_units(line_total_dec, currency),
+        "tax_cents": to_minor_units(tax_dec, currency),
+        "gross_cents": to_minor_units(gross_dec, currency),
         "dynamic_parameters_json": json.dumps(item.get("dynamic_parameters") or context, sort_keys=True),
         "pricing": quote,
     }
@@ -207,17 +274,24 @@ def create_web_order(
     cur = currency or _services().get_setting("currency", "EGP") or "EGP"
     order_number = _order_number()
     with db.transaction() as conn:
-        lines = [_price_line(conn, item, idx) for idx, item in enumerate(items)]
-        subtotal = round(sum(line["line_total"] for line in lines), 2)
-        tax_total = round(sum(line["tax"] for line in lines), 2)
-        total = round(sum(line["gross"] for line in lines), 2)
+        lines = [_price_line(conn, item, idx, currency=cur) for idx, item in enumerate(items)]
+        # Finalized amounts in integer minor units; the REAL columns are the
+        # exact display values of those cents (never independently rounded).
+        subtotal_cents = sum(int(line["line_total_cents"]) for line in lines)
+        tax_total_cents = sum(int(line["tax_cents"]) for line in lines)
+        total_cents = subtotal_cents + tax_total_cents
+        from ..domain.money import from_minor_units
+
+        subtotal = float(from_minor_units(subtotal_cents, cur))
+        tax_total = float(from_minor_units(tax_total_cents, cur))
+        total = float(from_minor_units(total_cents, cur))
         cur_row = conn.execute(
             """INSERT INTO orders
                (order_number, tenant_id, customer_id, customer_name, customer_email, customer_phone,
                 order_status, fulfillment_type, shipping_address, billing_address, scheduled_at,
                 check_in_date, check_out_date, currency, subtotal, tax_total, total, payment_method,
-                notes, source)
-               VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                notes, source, subtotal_cents, tax_total_cents, total_cents)
+               VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 order_number,
                 _tenant_id(),
@@ -238,6 +312,9 @@ def create_web_order(
                 str(payment_method or ""),
                 str(notes or ""),
                 str(source or "web"),
+                subtotal_cents,
+                tax_total_cents,
+                total_cents,
             ),
         )
         order_id = int(cur_row.lastrowid or 0)
@@ -321,29 +398,91 @@ def update_order_status(order_id: int, new_status: str, note: str = "") -> dict:
     return get_web_order(int(order_id)) or {}
 
 
-def set_order_payment(order_id: int, method: str, amount: float | None = None) -> dict:
-    """Record payment details and mark the order paid (manual/manager flow)."""
+_COLLECTED_STATUSES = ("paid", "fulfilled", "shipped", "delivered", "completed")
+
+
+def set_order_payment(
+    order_id: int,
+    method: str,
+    amount: float | None = None,
+    *,
+    staff: str = "",
+    currency: str = "",
+) -> dict:
+    """Record a payment and move pending -> paid (manual/manager flow).
+
+    Enforces the lifecycle (only ``pending`` orders can be paid; completed,
+    cancelled, etc. raise), stores amount/currency/method/staff in one
+    transaction, and is safe to retry: paying an already-paid order is a
+    no-op that returns the current order.
+    """
+    from ..domain.money import from_minor_units, to_minor_units
+
     with db.transaction() as conn:
         row = _select_one(conn, "SELECT * FROM orders WHERE id=?", (int(order_id),))
         if not row:
             raise ValueError(f"order not found: {order_id}")
-        conn.execute(
-            "UPDATE orders SET payment_method=?, order_status='paid', updated_at=datetime('now','localtime') WHERE id=?",
-            (str(method or "Cash"), int(order_id)),
+        status = str(row.get("order_status") or "pending")
+        if status == "paid":
+            return get_web_order(int(order_id)) or {}  # idempotent retry
+        if status != "pending":
+            raise ValueError(f"cannot record payment for an order in state {status!r}")
+        order_currency = currency or str(row.get("currency") or "")
+        total_cents = int(row.get("total_cents") or 0)
+        if total_cents <= 0:
+            total_cents = to_minor_units(row.get("total"), order_currency)
+        amount_cents = total_cents if amount is None else to_minor_units(amount, order_currency)
+        if amount_cents < 0:
+            raise ValueError("Payment amount cannot be negative.")
+        cur = conn.execute(
+            """UPDATE orders
+               SET order_status='paid', payment_method=?, payment_amount=?,
+                   payment_currency=?, payment_staff=?, paid_at=datetime('now','localtime'),
+                   updated_at=datetime('now','localtime')
+               WHERE id=? AND order_status='pending'""",
+            (
+                str(method or "Cash"),
+                float(from_minor_units(amount_cents, order_currency)),
+                order_currency,
+                str(staff or ""),
+                int(order_id),
+            ),
         )
+        if cur.rowcount != 1:
+            raise ValueError("order changed while recording payment; retry")
     return get_web_order(int(order_id)) or {}
 
 
 def order_stats() -> dict[str, Any]:
+    """Order/payment reporting: placed orders and collected payments separately.
+
+    Pending (unpaid) orders are never counted as revenue.
+    """
     conn = db.connect()
     rows = conn.execute(
-        "SELECT order_status, COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM orders GROUP BY order_status"
+        "SELECT order_status, COUNT(*) AS n, COALESCE(SUM(total),0) AS total, "
+        "COALESCE(SUM(total_cents),0) AS total_cents FROM orders GROUP BY order_status"
     ).fetchall()
-    by_status = {str(r["order_status"]): {"count": int(r["n"]), "total": float(r["total"] or 0)} for r in rows}
+    by_status = {
+        str(r["order_status"]): {
+            "count": int(r["n"]),
+            "total": float(r["total"] or 0),
+            "total_cents": int(r["total_cents"] or 0),
+        }
+        for r in rows
+    }
+    collected_cents = sum(
+        int(info["total_cents"]) for status, info in by_status.items() if status in _COLLECTED_STATUSES
+    )
+    placed = sum(info["count"] for info in by_status.values())
     return {
         "by_status": by_status,
-        "order_count": sum(v["count"] for v in by_status.values()),
-        "revenue": round(sum(v["total"] for k, v in by_status.items() if k != "cancelled"), 2),
+        "order_count": placed,
+        "orders_placed": placed,
+        "payments_collected_cents": collected_cents,
+        "payments_collected": round(collected_cents / 100.0, 2),
+        "revenue": round(collected_cents / 100.0, 2),
+        "pending_count": int((by_status.get("pending") or {}).get("count", 0)),
     }
 
 

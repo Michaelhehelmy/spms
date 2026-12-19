@@ -119,6 +119,14 @@ def _business_gauges() -> list[str]:
             gauge("spms_backup_age_hours", max((time.time() - newest) / 3600.0, 0.0))
     except Exception:
         pass
+    try:
+        from . import db
+
+        rows = db.connect().execute("SELECT status, COUNT(*) AS n FROM saas_jobs GROUP BY status").fetchall()
+        for row in rows:
+            gauge("spms_jobs", int(row["n"]), '{status="%s"}' % _escape(row["status"]))
+    except Exception:
+        pass
     return lines
 
 

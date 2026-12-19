@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 37
 
 
 class TenantResolutionError(RuntimeError):
@@ -83,7 +83,14 @@ def effective_db_path() -> Any:
         if key == _tenant.DEFAULT_TENANT_ID:
             return DB_PATH
         tenant_path = paths.tenant_db_path(key)
-    except Exception:
+    except Exception as exc:
+        if _tenant_fallback_strict():
+            # A resolution failure must never silently select the default DB
+            # for a hosted request/job (cross-tenant leak).
+            raise RuntimeError(
+                "Tenant resolution failed; refusing to fall back to the default database "
+                f"(cross-tenant safety): {exc}"
+            ) from exc
         return DB_PATH
     if tenant_path.exists() or tenant_path.parent.exists():
         return tenant_path
@@ -2252,6 +2259,16 @@ def _migrate_to_36(conn):
                     pass
 
 
+def _migrate_to_37(conn):
+    """v37: order payment breakdown + integer minor-unit totals (idempotent)."""
+    try:
+        from app_core.services import web_orders
+
+        web_orders.apply_orders_payment_fields(conn)
+    except Exception:
+        logger.debug("orders payment fields migration failed", exc_info=True)
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 
@@ -2279,24 +2296,22 @@ def migrate():
                 try:
                     _exec_script_atomic(conn, _SCHEMA)
                     # Ensure additive scaffold migrations are present for fresh DBs too.
-                    # Best-effort (legacy behavior): a scaffold failure must not block
-                    # first launch since the base schema is already complete.
-                    try:
-                        _migrate_to_24(conn)
-                        _migrate_to_25(conn)
-                        _migrate_to_26(conn)
-                        _migrate_to_27(conn)
-                        _migrate_to_28(conn)
-                        _migrate_to_29(conn)
-                        _migrate_to_30(conn)
-                        _migrate_to_31(conn)
-                        _migrate_to_32(conn)
-                        _migrate_to_33(conn)
-                        _migrate_to_34(conn)
-                        _migrate_to_35(conn)
-                        _migrate_to_36(conn)
-                    except Exception:
-                        pass
+                    # Failures surface: a partial schema must never be committed with
+                    # an advanced user_version (the whole transaction rolls back).
+                    _migrate_to_24(conn)
+                    _migrate_to_25(conn)
+                    _migrate_to_26(conn)
+                    _migrate_to_27(conn)
+                    _migrate_to_28(conn)
+                    _migrate_to_29(conn)
+                    _migrate_to_30(conn)
+                    _migrate_to_31(conn)
+                    _migrate_to_32(conn)
+                    _migrate_to_33(conn)
+                    _migrate_to_34(conn)
+                    _migrate_to_35(conn)
+                    _migrate_to_36(conn)
+                    _migrate_to_37(conn)
                     conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                     ensure_runtime_indexes(conn)
                     _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)

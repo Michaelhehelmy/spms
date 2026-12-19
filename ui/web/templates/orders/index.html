@@ -3,9 +3,9 @@
 {% block content %}
 {{ page_header('Orders', 'Storefront/web orders with status lifecycle, fulfillment, and manual payment recording.') }}
 <div class="grid grid-4" style="margin-bottom:14px">
-  <div class="panel"><h3>Total orders</h3><p style="font-size:1.4rem;margin:0">{{ stats.order_count or 0 }}</p></div>
-  <div class="panel"><h3>Revenue (non-cancelled)</h3><p style="font-size:1.4rem;margin:0">{{ stats.revenue or 0 }}</p></div>
-  <div class="panel"><h3>Pending</h3><p style="font-size:1.4rem;margin:0">{{ (stats.by_status or {}).get('pending', {}).get('count', 0) }}</p></div>
+  <div class="panel"><h3>Orders placed</h3><p style="font-size:1.4rem;margin:0">{{ stats.orders_placed or 0 }}</p></div>
+  <div class="panel"><h3>Payments collected</h3><p style="font-size:1.4rem;margin:0">{{ stats.payments_collected or 0 }}</p></div>
+  <div class="panel"><h3>Pending (unpaid)</h3><p style="font-size:1.4rem;margin:0">{{ stats.pending_count or 0 }}</p></div>
   <div class="panel"><h3>Paid</h3><p style="font-size:1.4rem;margin:0">{{ (stats.by_status or {}).get('paid', {}).get('count', 0) }}</p></div>
 </div>
 <div class="panel">
