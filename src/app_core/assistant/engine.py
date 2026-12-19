@@ -108,7 +108,7 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
     m = re.search(r"\b(?:for|guest)\s{1,8}([A-Za-z][A-Za-z .'-]{1,60})\b", t, re.I)
     if m and not args.get("guest_name"):
         gn = m.group(1).strip().strip(".,")
-        if gn.lower() not in {"reservation", "room", "item", "product", "activity"}:
+        if gn.lower() not in {"reservation", "room", "item", "product", "activity", "order"}:
             args["guest_name"] = gn
     # room id
     m = re.search(r"\broom[ \t]{0,8}#?[ \t]{0,8}(\d{1,9})\b", t, re.I)
@@ -139,6 +139,44 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
             name = re.sub(r"^(?:pos\s+item|item|product)\s+", "", name, flags=re.I).strip()
             if 1 <= len(name) <= 80:
                 args["item_name"] = name
+    # unified order flow: order id, target status, customer contact details
+    m = re.search(r"\border[ \t]{0,8}(?:#|id[ \t]{0,8}[:=]?)?[ \t]{0,8}(\d{1,9})\b", t, re.I)
+    if m:
+        args["order_id"] = int(m.group(1))
+    if re.search(r"\border\b", tl):
+        for st in ("pending", "paid", "fulfilled", "shipped", "delivered", "completed", "cancelled", "canceled"):
+            if re.search(rf"\b{st}\b", tl):
+                args["status"] = "cancelled" if st == "canceled" else st
+                break
+    m = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", t)
+    if m:
+        args["customer_email"] = m.group(0)
+    m = re.search(r"\bcustomer[ \t]{1,8}([A-Za-z][A-Za-z .'-]{1,60})", t, re.I)
+    if m:
+        customer = re.sub(r"^(?:name|named|called)[ \t]+", "", m.group(1).strip().strip(".,"), flags=re.I)
+        if customer:
+            args["customer_name"] = customer
+    if slots.get("order_id"):
+        oid = _safe_int(slots.get("order_id"))
+        if oid:
+            args["order_id"] = oid
+    if slots.get("items") and "items" not in args:
+        args["items"] = slots.get("items")
+    # Slot hints from NLU fill anything the text heuristics did not capture.
+    for slot_name in (
+        "method",
+        "amount",
+        "status",
+        "order_id",
+        "customer_name",
+        "customer_email",
+        "customer_phone",
+        "items",
+    ):
+        if args.get(slot_name) in (None, "", []):
+            value = slots.get(slot_name)
+            if value not in (None, "", []):
+                args[slot_name] = value
     return args
 
 
@@ -148,8 +186,58 @@ def _maybe_propose_action(intent, text, slots, ui_context=None):
     args = _extract_write_args(text, slots, ui_context=ui_context)
     action_type = None
 
-    # add/sell/charge POS item to reservation
+    # create order (unified orders)
     if (
+        re.search(r"\border\b", tl)
+        and re.search(r"\b(create|place|new|make)\b", tl)
+        and not re.search(r"\b(reservation|booking|folio|payment|status)\b", tl)
+    ) or intent in {"propose_create_order", "create_order"}:
+        action_type = "propose_create_order"
+        if not args.get("customer_name"):
+            args["customer_name"] = args.get("guest_name")
+        missing = [k for k in ("customer_name", "items") if not args.get(k)]
+        if missing:
+            return {
+                "ok": True,
+                "intent": "action_needs_info",
+                "tools_used": [],
+                "data": {"action": "propose_create_order", "missing": missing, "args": args, "write_draft": {"action_type": "propose_create_order", "args": args, "ui_context": ui_context or {}}},
+                "answer": "To create an order, I need the **customer name** and at least one **item** (product ID + quantity). I can also take email/phone, fulfillment type (pickup/delivery/on-site/service), addresses, and notes.",
+            }
+    # record order payment
+    elif (
+        re.search(r"\border\b", tl)
+        and re.search(r"\b(record|receive|take|add|register|apply)\b", tl)
+        and re.search(r"\bpayment\b", tl)
+    ) or intent in {"propose_record_order_payment", "record_order_payment"}:
+        action_type = "propose_record_order_payment"
+        missing = [k for k in ("order_id", "method") if not args.get(k)]
+        if missing:
+            return {
+                "ok": True,
+                "intent": "action_needs_info",
+                "tools_used": [],
+                "data": {"action": "propose_record_order_payment", "missing": missing, "args": args, "write_draft": {"action_type": "propose_record_order_payment", "args": args, "ui_context": ui_context or {}}},
+                "answer": "To record an order payment, I need the **order ID** and the **payment method** (Cash/Card/etc.); the amount defaults to the order total.",
+            }
+    # update order status
+    elif (
+        re.search(r"\border\b", tl)
+        and re.search(r"\b(status|mark|advance|update|move|set)\b", tl)
+        and args.get("status")
+    ) or intent in {"propose_update_order_status", "update_order_status"}:
+        action_type = "propose_update_order_status"
+        missing = [k for k in ("order_id", "status") if not args.get(k)]
+        if missing:
+            return {
+                "ok": True,
+                "intent": "action_needs_info",
+                "tools_used": [],
+                "data": {"action": "propose_update_order_status", "missing": missing, "args": args, "write_draft": {"action_type": "propose_update_order_status", "args": args, "ui_context": ui_context or {}}},
+                "answer": "To update an order status, I need the **order ID** and the **new status** (pending/paid/fulfilled/shipped/delivered/completed/cancelled).",
+            }
+    # add/sell/charge POS item to reservation
+    elif (
         re.search(r"\b(add|sell|charge|post)\b", tl)
         and re.search(r"\b(reservation|booking|folio)\b", tl)
         and re.search(r"\b(item|product|pos|meal|drink|food|inventory)\b", tl)

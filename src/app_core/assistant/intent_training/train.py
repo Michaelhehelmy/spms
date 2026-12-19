@@ -8,6 +8,9 @@ from typing import Any
 from .build import load_jsonl, rows_from_record, dedupe_rows, split_rows
 
 
+# sklearn accepts 0 here; its stub types the param as str.
+_ZERO_DIVISION: Any = 0
+
 DEFAULT_DATA_REL = [
     "data/assistant_nlu/intents_seed.jsonl",
     "data/assistant_nlu/feedback.jsonl",
@@ -58,7 +61,7 @@ def train_intent_model(rows: list[dict[str, Any]], *, backend: str = "sklearn", 
         if Xte:
             pred = clf.predict(vec.transform(Xte))
             metrics["accuracy"] = float(accuracy_score(yte, pred))
-            metrics["report"] = classification_report(yte, pred, zero_division=0, output_dict=True)
+            metrics["report"] = classification_report(yte, pred, zero_division=_ZERO_DIVISION, output_dict=True)
         if out_file is None:
             raise ValueError("out_file required for sklearn")
         out_file.parent.mkdir(parents=True, exist_ok=True)
@@ -79,7 +82,7 @@ def train_intent_model(rows: list[dict[str, Any]], *, backend: str = "sklearn", 
         preds = model.predict([r["text"] for r in test])
         yte = [r["label"] for r in test]
         metrics["accuracy"] = float(accuracy_score(yte, preds))
-        metrics["report"] = classification_report(yte, preds, zero_division=0, output_dict=True)
+        metrics["report"] = classification_report(yte, preds, zero_division=_ZERO_DIVISION, output_dict=True)
     if out_dir is None:
         raise ValueError("out_dir required for setfit")
     out_dir.mkdir(parents=True, exist_ok=True)

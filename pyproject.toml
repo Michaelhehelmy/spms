@@ -48,6 +48,12 @@ assistant-ml = [
   "setfit>=1.0",
   "sentence-transformers>=2.2",
 ]
+# Optional ONNX intent router (DeBERTa export) - light enough for 1 GB ARM boxes:
+# inference needs no torch, only onnxruntime + tokenizers.
+assistant-onnx = [
+  "onnxruntime>=1.17",
+  "tokenizers>=0.15",
+]
 # Optional local "talking" LLM runtime (GGUF via llama.cpp). Model files are not bundled.
 assistant-llm = [
   "llama-cpp-python>=0.2",

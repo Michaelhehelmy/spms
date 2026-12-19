@@ -621,6 +621,151 @@ def _create_reservation(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str,
     return {"result": rid, "effects": effects}
 
 
+def _order_items(raw: Mapping[str, Any], *, action: str) -> list[dict[str, Any]]:
+    """Strictly validate canonical order lines ({product_id, quantity})."""
+    items_in = _get(raw, *_keys(action, "items", "items"), default=None)
+    if not isinstance(items_in, (list, tuple)) or not items_in:
+        raise ActionError("items must be a non-empty list")
+    out: list[dict[str, Any]] = []
+    for idx, item in enumerate(items_in):
+        data = _mapping(item, field_name=f"items[{idx}]")
+        product_id = _int(
+            _get(data, "product_id", "item_id", "inv_id", "inventory_item_id"),
+            field_name=f"items[{idx}].product_id",
+            required=True,
+        )
+        quantity = _int(_get(data, "quantity", "qty"), field_name=f"items[{idx}].quantity", required=True)
+        assert product_id is not None and quantity is not None
+        if quantity < 1:
+            raise ActionError(f"items[{idx}].quantity must be a positive integer")
+        line: dict[str, Any] = {"product_id": product_id, "quantity": quantity}
+        context = data.get("context")
+        if context is None:
+            context = data.get("dynamic_parameters")
+        if context is not None:
+            line["context"] = _mapping(context, field_name=f"items[{idx}].context")
+        out.append(line)
+    return out
+
+
+def _create_order(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, Any]:
+    action = "create_order"
+    customer_name = _text(
+        _get(raw, *_keys(action, "customer_name", "name", "customer"), default=""),
+        field_name="customer_name",
+        required=True,
+    )
+    customer_email = _text(
+        _get(raw, *_keys(action, "customer_email", "email"), default=""), field_name="customer_email"
+    )
+    customer_phone = _text(
+        _get(raw, *_keys(action, "customer_phone", "phone"), default=""), field_name="customer_phone"
+    )
+    customer_id = _int(
+        _get(raw, *_keys(action, "customer_id"), default=None), field_name="customer_id", default=None
+    )
+    items = _order_items(raw, action=action)
+    fulfillment_types = tuple(getattr(services, "FULFILLMENT_TYPES", ()) or ())
+    fulfillment_type = (
+        _text(
+            _get(raw, *_keys(action, "fulfillment_type", "fulfillment"), default=None),
+            field_name="fulfillment_type",
+            default=_default(action, "fulfillment_type", "pickup"),
+        )
+        or "pickup"
+    ).lower()
+    if fulfillment_types and fulfillment_type not in fulfillment_types:
+        raise ActionError(
+            f"unknown fulfillment_type '{fulfillment_type}'; expected one of {', '.join(fulfillment_types)}"
+        )
+    shipping_address = _text(
+        _get(raw, *_keys(action, "shipping_address"), default=""), field_name="shipping_address"
+    )
+    billing_address = _text(_get(raw, *_keys(action, "billing_address"), default=""), field_name="billing_address")
+    scheduled_at = _text(_get(raw, *_keys(action, "scheduled_at"), default=""), field_name="scheduled_at")
+    check_in_date = _text(_get(raw, *_keys(action, "check_in_date"), default=""), field_name="check_in_date")
+    check_out_date = _text(_get(raw, *_keys(action, "check_out_date"), default=""), field_name="check_out_date")
+    notes = _text(_get(raw, *_keys(action, "notes"), default=""), field_name="notes")
+    currency = _text(_get(raw, *_keys(action, "currency"), default=""), field_name="currency")
+    payment_method = _text(
+        _get(raw, *_keys(action, "payment_method", "method"), default=""), field_name="payment_method"
+    )
+    source = _text(
+        _get(raw, *_keys(action, "source"), default=None),
+        field_name="source",
+        default=_default(action, "source", "web"),
+    ) or _default(action, "source", "web")
+    customer: dict[str, Any] = {"name": customer_name, "email": customer_email, "phone": customer_phone}
+    if customer_id is not None:
+        customer["id"] = customer_id
+    order = services.create_web_order(
+        customer,
+        items,
+        fulfillment_type=fulfillment_type,
+        shipping_address=shipping_address,
+        billing_address=billing_address,
+        scheduled_at=scheduled_at or None,
+        check_in_date=check_in_date or None,
+        check_out_date=check_out_date or None,
+        notes=notes,
+        currency=currency,
+        source=source,
+        payment_method=payment_method,
+    )
+    order_data = order if isinstance(order, Mapping) else {}
+    effects: dict[str, Any] = {
+        "order_id": order_data.get("id"),
+        "order_number": order_data.get("order_number"),
+        "total": order_data.get("total"),
+    }
+    return {"result": order, "effects": effects}
+
+
+def _record_order_payment(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, Any]:
+    action = "record_order_payment"
+    order_id = _int(
+        _get(raw, *_keys(action, "order_id", "order"), default=None), field_name="order_id", required=True
+    )
+    method = _text(
+        _get(raw, *_keys(action, "method", "payment_method"), default=""), field_name="method", required=True
+    )
+    amount = _float(_get(raw, *_keys(action, "amount"), default=None), field_name="amount", default=None)
+    if amount is not None and amount < 0:
+        raise ActionError("amount cannot be negative")
+    staff = _text(_get(raw, *_keys(action, "staff"), default=""), field_name="staff") or (ctx.actor or "")
+    currency = _text(_get(raw, *_keys(action, "currency"), default=""), field_name="currency")
+    assert order_id is not None
+    order = services.set_order_payment(order_id, method, amount, staff=staff, currency=currency)
+    order_data = order if isinstance(order, Mapping) else {}
+    effects: dict[str, Any] = {
+        "order_id": order_id,
+        "order_status": order_data.get("order_status"),
+        "payment_amount": order_data.get("payment_amount"),
+    }
+    return {"result": order, "effects": effects}
+
+
+def _update_order_status(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, Any]:
+    action = "update_order_status"
+    order_id = _int(
+        _get(raw, *_keys(action, "order_id", "order"), default=None), field_name="order_id", required=True
+    )
+    status = _text(
+        _get(raw, *_keys(action, "status", "order_status", "new_status"), default=""),
+        field_name="status",
+        required=True,
+    ).lower()
+    order_statuses = tuple(getattr(services, "ORDER_STATUSES", ()) or ())
+    if order_statuses and status not in order_statuses:
+        raise ActionError(f"unknown order status '{status}'; expected one of {', '.join(order_statuses)}")
+    note = _text(_get(raw, *_keys(action, "note", "status_note"), default=""), field_name="note")
+    assert order_id is not None
+    order = services.update_order_status(order_id, status, note=note)
+    order_data = order if isinstance(order, Mapping) else {}
+    effects: dict[str, Any] = {"order_id": order_id, "order_status": order_data.get("order_status")}
+    return {"result": order, "effects": effects}
+
+
 def _get_app_update_status(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, Any]:
     from . import updater
 
@@ -949,6 +1094,9 @@ _WRITE_HANDLERS: dict[str, Callable[[Mapping[str, Any], ActionContext], Any]] = 
     "record_payment": _record_payment,
     "book_activity": _book_activity,
     "create_reservation": _create_reservation,
+    "create_order": _create_order,
+    "record_order_payment": _record_order_payment,
+    "update_order_status": _update_order_status,
 }
 
 

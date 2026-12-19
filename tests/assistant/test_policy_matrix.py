@@ -30,8 +30,11 @@ _WRITE_SERVICE = {
     "add_pos_item": "add_pos_item",
     "book_activity": "book_activity",
     "complete_walkin_sale": "complete_walkin_sale",
+    "create_order": "create_web_order",
     "create_reservation": "create_reservation",
+    "record_order_payment": "set_order_payment",
     "record_payment": "record_payment",
+    "update_order_status": "update_order_status",
 }
 
 _DATA_TABLES = ("guests", "reservations", "payments", "pos_tabs", "rooms", "reservation_services")

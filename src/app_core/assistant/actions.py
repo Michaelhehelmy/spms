@@ -155,6 +155,22 @@ def _summary_for(action_type: str, prechecks: Mapping[str, Any], args: Mapping[s
         ci = preview.get("check_in") or args.get("check_in")
         co = preview.get("check_out") or args.get("check_out")
         return f"Create reservation for {guest} in room {room} ({ci} to {co})"
+    if ptype in {"preview_create_order", "propose_create_order"}:
+        name = preview.get("customer_name") or args.get("customer_name") or args.get("name") or "customer"
+        count = preview.get("item_count")
+        if count is None and isinstance(args.get("items"), list):
+            count = len(args.get("items") or [])
+        total = preview.get("estimated_total")
+        return f"Create order for {name} ({count or 0} item(s), est total {total})"
+    if ptype in {"preview_record_order_payment", "propose_record_order_payment"}:
+        oid = preview.get("order_id") or args.get("order_id")
+        amt = preview.get("amount") or args.get("amount")
+        method = preview.get("method") or args.get("method")
+        return f"Record payment {amt} via {method} for order #{oid}"
+    if ptype in {"preview_update_order_status", "propose_update_order_status"}:
+        oid = preview.get("order_id") or args.get("order_id")
+        status = preview.get("status") or args.get("status")
+        return f"Update order #{oid} status to {status}"
     return f"Proposed action: {action_type}"
 
 
@@ -1037,6 +1053,64 @@ def _exec_create_reservation(args: Mapping[str, Any], resolved: Mapping[str, Any
     return {"result": rid, "affected_ids": outcome.effects, "message": f"Created reservation #{rid}"}
 
 
+def _exec_create_order(args: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
+    """Thin assistant adapter over canonical order creation."""
+    from ..commands import execute_action
+
+    canonical = dict(args)
+    outcome = execute_action("create_order", canonical, _command_context(resolved))
+    if not outcome.ok:
+        raise ValueError(str(outcome.error))
+    result = outcome.data if isinstance(outcome.data, Mapping) else {}
+    oid = result.get("id")
+    return {
+        "result": outcome.data,
+        "affected_ids": outcome.effects,
+        "message": f"Created order #{oid}" if oid is not None else "Created order",
+    }
+
+
+def _exec_record_order_payment(args: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
+    """Thin assistant adapter over canonical order payment recording."""
+    from ..commands import execute_action
+
+    canonical = dict(args)
+    order = _dict_or_empty(resolved.get("order"))
+    canonical.setdefault(
+        "order_id", _pick(args, _ar_keys("execute_record_order_payment", "order_id")) or order.get("id")
+    )
+    outcome = execute_action("record_order_payment", canonical, _command_context(resolved))
+    if not outcome.ok:
+        raise ValueError(str(outcome.error))
+    oid = canonical.get("order_id") or order.get("id")
+    return {
+        "result": outcome.data,
+        "affected_ids": outcome.effects,
+        "message": f"Recorded payment for order #{oid}" if oid is not None else "Recorded order payment",
+    }
+
+
+def _exec_update_order_status(args: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
+    """Thin assistant adapter over canonical order status updates."""
+    from ..commands import execute_action
+
+    canonical = dict(args)
+    order = _dict_or_empty(resolved.get("order"))
+    canonical.setdefault(
+        "order_id", _pick(args, _ar_keys("execute_update_order_status", "order_id")) or order.get("id")
+    )
+    outcome = execute_action("update_order_status", canonical, _command_context(resolved))
+    if not outcome.ok:
+        raise ValueError(str(outcome.error))
+    oid = canonical.get("order_id") or order.get("id")
+    status = canonical.get("status") or canonical.get("order_status")
+    return {
+        "result": outcome.data,
+        "affected_ids": outcome.effects,
+        "message": f"Updated order #{oid} to {status}",
+    }
+
+
 # _EXECUTORS is a generated view over canonical write specs (executor mapping).
 # Executor keys come from canonical `execute_*` workflow names; values are the
 # thin `_exec_*` adapters over `execute_action`.  The dict stays mutable for
@@ -1617,6 +1691,84 @@ def _best_effort_verification(
                 out["message"] = "No reservation_id returned for verification"
                 _unverified("reservation_exists", "No reservation_id returned for verification.")
                 _unverified("reservation_ledger_charge", "No reservation_id returned for ledger verification.")
+        elif execute_type in {
+            "execute_create_order",
+            "execute_record_order_payment",
+            "execute_update_order_status",
+        }:
+            order_id = _int(affected.get("order_id"), default=None)
+            if order_id is None:
+                order_id = _int(raw_args.get("order_id") or raw_args.get("order"), default=None)
+            if order_id is None and isinstance(result_map, Mapping):
+                order_id = _int(result_map.get("id"), default=None)
+            if not order_id:
+                out["message"] = "No order_id returned for verification"
+                _unverified("order_exists", "No order_id returned for verification.")
+            else:
+                order = _row_to_dict(services.get_web_order(order_id))
+                out["checked"] = True
+                _check("order_exists", bool(order), f"order_id={order_id}")
+                if order:
+                    committed_status = _norm_str(order.get("order_status"))
+                    if execute_type == "execute_create_order":
+                        _check("order_status_pending", committed_status == "pending", committed_status)
+                        name = _norm_str(raw_args.get("customer_name") or raw_args.get("name"))
+                        if name:
+                            _check(
+                                "order_customer_name",
+                                _norm_str(order.get("customer_name")) == name,
+                                f"customer_name={order.get('customer_name')}",
+                            )
+                        raw_items = raw_args.get("items")
+                        requested_items = raw_items if isinstance(raw_items, list) else []
+                        requested_qty = 0
+                        for item in requested_items:
+                            if isinstance(item, Mapping):
+                                requested_qty += _safe_int(item.get("quantity") or item.get("qty")) or 0
+                        committed_qty = sum(_safe_int(it.get("quantity")) or 0 for it in (order.get("items") or []))
+                        _check(
+                            "order_items_quantity",
+                            committed_qty == requested_qty,
+                            f"expected={requested_qty} actual={committed_qty}",
+                        )
+                        _check(
+                            "order_total_consistent",
+                            _money_eq(
+                                order.get("total"),
+                                (_num_or_none(order.get("subtotal")) or 0.0) + (_num_or_none(order.get("tax_total")) or 0.0),
+                            ),
+                            f"total={order.get('total')}",
+                        )
+                    elif execute_type == "execute_record_order_payment":
+                        _check("order_paid", committed_status == "paid", committed_status)
+                        method = _norm_str(raw_args.get("method") or raw_args.get("payment_method"))
+                        if method:
+                            _check(
+                                "order_payment_method",
+                                _norm_str(order.get("payment_method")) == method,
+                                f"method={order.get('payment_method')}",
+                            )
+                        amount = _num_or_none(raw_args.get("amount"))
+                        if amount is not None:
+                            _check(
+                                "order_payment_amount",
+                                _money_eq(order.get("payment_amount"), amount),
+                                f"expected={amount} actual={order.get('payment_amount')}",
+                            )
+                        else:
+                            _unverified(
+                                "order_payment_amount",
+                                "No amount supplied; the service records the order total.",
+                            )
+                    else:
+                        requested = _norm_str(
+                            raw_args.get("status") or raw_args.get("order_status") or raw_args.get("new_status")
+                        ).lower()
+                        _check(
+                            "order_status",
+                            committed_status == requested,
+                            f"expected={requested} actual={committed_status}",
+                        )
 
         if out["checked"] and not out["message"]:
             if out["ok"] and not out["unverified"]:

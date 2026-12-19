@@ -23,6 +23,7 @@ SEED_INTENTS_PATH = INTENT_DATA_DIR / "intents_seed.jsonl"
 FEEDBACK_JSONL = INTENT_DATA_DIR / "feedback.jsonl"
 DEFAULT_SETFIT_MODEL_DIR = BASE_DIR / "models" / "assistant_intent_setfit"
 DEFAULT_SKLEARN_MODEL_PATH = BASE_DIR / "models" / "assistant_intent_sklearn.joblib"
+DEFAULT_ONNX_MODEL_DIR = BASE_DIR / "models" / "assistant_intent_deberta"
 
 INTENT_LABELS = [
     "capabilities_help",

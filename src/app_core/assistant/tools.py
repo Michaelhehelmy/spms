@@ -1168,6 +1168,102 @@ def tool_verify_reservation_financials(args=None):
         return {"error": str(e)}
 
 
+# ── Unified business model: products, orders, pricing ───────────────────────
+
+
+def tool_list_products(args=None):
+    """List public storefront products, optionally filtered by type/category."""
+    try:
+        args = args or {}
+        return _read(
+            "list_public_products",
+            type=(args.get("type") or None),
+            category=(args.get("category") or None),
+        )
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def tool_get_product_details(args=None):
+    """Get one public product by id."""
+    try:
+        pid = _safe_int((args or {}).get("product_id") or (args or {}).get("id"))
+        if not pid:
+            return {"error": "product_id is required"}
+        product = _read("get_public_product", pid)
+        if not product:
+            return {"error": f"Product #{pid} not found"}
+        return product
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def tool_list_orders(args=None):
+    """List web/storefront orders, optionally filtered by status."""
+    try:
+        status = ((args or {}).get("status") or "").strip() or None
+        return _read("list_web_orders", status=status)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def tool_get_order_details(args=None):
+    """Get one web order (with line items) by id."""
+    try:
+        oid = _safe_int((args or {}).get("order_id") or (args or {}).get("id"))
+        if not oid:
+            return {"error": "order_id is required"}
+        order = _read("get_web_order", oid)
+        if not order:
+            return {"error": f"Order #{oid} not found"}
+        return order
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def tool_get_order_by_number(args=None):
+    """Get one web order (with line items) by order number."""
+    try:
+        number = str((args or {}).get("order_number") or "").strip()
+        if not number:
+            return {"error": "order_number is required"}
+        order = _read("get_order_by_number", number)
+        if not order:
+            return {"error": f"Order {number} not found"}
+        return order
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def tool_get_order_stats(args=None):
+    """Order counts and collected payments by status."""
+    try:
+        return _read("order_stats")
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def tool_list_pricing_rules(args=None):
+    """List active pricing rules, optionally for one product."""
+    try:
+        pid = _safe_int((args or {}).get("product_id"))
+        return _read("list_pricing_rules", product_id=pid)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def tool_quote_product_price(args=None):
+    """Quote a product price (unit/subtotal/rule) for a quantity."""
+    try:
+        pid = _safe_int((args or {}).get("product_id") or (args or {}).get("id"))
+        if not pid:
+            return {"error": "product_id is required"}
+        qty = _safe_int((args or {}).get("qty")) or 1
+        return _read("quote_product_price", pid, qty=qty)
+    except Exception as e:
+        return {"error": str(e)}
+
+
 _READ_TOOL_SPECS = {
     "list_capabilities": {
         "fn": tool_list_capabilities,
@@ -1703,6 +1799,78 @@ _READ_TOOL_SPECS = {
             "type": "object",
             "properties": {"group_id": {"type": "integer"}},
             "required": ["group_id"],
+            "additionalProperties": False,
+        },
+    },
+    "list_products": {
+        "fn": tool_list_products,
+        "description": "List public storefront products; filter by type or category.",
+        "parameters": {
+            "type": "object",
+            "properties": {"type": {"type": "string"}, "category": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    },
+    "get_product_details": {
+        "fn": tool_get_product_details,
+        "description": "Get public product details by product id.",
+        "parameters": {
+            "type": "object",
+            "properties": {"product_id": {"type": "integer"}},
+            "required": ["product_id"],
+            "additionalProperties": False,
+        },
+    },
+    "list_orders": {
+        "fn": tool_list_orders,
+        "description": "List web orders, optionally filtered by status.",
+        "parameters": {
+            "type": "object",
+            "properties": {"status": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    },
+    "get_order_details": {
+        "fn": tool_get_order_details,
+        "description": "Get a web order with its line items by order id.",
+        "parameters": {
+            "type": "object",
+            "properties": {"order_id": {"type": "integer"}},
+            "required": ["order_id"],
+            "additionalProperties": False,
+        },
+    },
+    "get_order_by_number": {
+        "fn": tool_get_order_by_number,
+        "description": "Get a web order with line items by order number.",
+        "parameters": {
+            "type": "object",
+            "properties": {"order_number": {"type": "string"}},
+            "required": ["order_number"],
+            "additionalProperties": False,
+        },
+    },
+    "get_order_stats": {
+        "fn": tool_get_order_stats,
+        "description": "Order counts and collected payments by status.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    "list_pricing_rules": {
+        "fn": tool_list_pricing_rules,
+        "description": "List active pricing rules, optionally for one product.",
+        "parameters": {
+            "type": "object",
+            "properties": {"product_id": {"type": "integer"}},
+            "additionalProperties": False,
+        },
+    },
+    "quote_product_price": {
+        "fn": tool_quote_product_price,
+        "description": "Quote a product price (unit, subtotal, rule) for a quantity.",
+        "parameters": {
+            "type": "object",
+            "properties": {"product_id": {"type": "integer"}, "qty": {"type": "integer"}},
+            "required": ["product_id"],
             "additionalProperties": False,
         },
     },

@@ -10,6 +10,7 @@ from pathlib import Path
 from .common import (
     FEEDBACK_JSONL,
     INTENT_DATA_DIR,
+    DEFAULT_ONNX_MODEL_DIR,
     DEFAULT_SETFIT_MODEL_DIR,
     DEFAULT_SKLEARN_MODEL_PATH,
     _norm_text,
@@ -212,6 +213,8 @@ _SKLEARN_CACHE = None
 _SKLEARN_CACHE_PATH = None
 _SETFIT_CACHE = None
 _SETFIT_CACHE_PATH = None
+_ONNX_CACHE = None
+_ONNX_CACHE_PATH = None
 
 
 def _bundle_model_paths() -> dict[str, str]:
@@ -224,11 +227,13 @@ def _bundle_model_paths() -> dict[str, str]:
 
 
 def clear_ml_caches() -> None:
-    global _SKLEARN_CACHE, _SKLEARN_CACHE_PATH, _SETFIT_CACHE, _SETFIT_CACHE_PATH
+    global _SKLEARN_CACHE, _SKLEARN_CACHE_PATH, _SETFIT_CACHE, _SETFIT_CACHE_PATH, _ONNX_CACHE, _ONNX_CACHE_PATH
     _SKLEARN_CACHE = None
     _SKLEARN_CACHE_PATH = None
     _SETFIT_CACHE = None
     _SETFIT_CACHE_PATH = None
+    _ONNX_CACHE = None
+    _ONNX_CACHE_PATH = None
 
 
 def _load_sklearn_router():
@@ -285,6 +290,57 @@ def _load_setfit_router():
         return None
 
 
+def _safe_setting(key: str, default: str = "") -> str:
+    """Read a setting without letting an unavailable DB break model loading."""
+    try:
+        return str(services.get_setting(key, default) or default)
+    except Exception:
+        return default
+
+
+def _load_onnx_router():
+    """ONNX DeBERTa intent router (onnxruntime + tokenizers, artifact dir).
+
+    Artifact layout (produced by scripts/train_assistant_router_deberta.py):
+    ``<dir>/model.onnx``, ``<dir>/tokenizer.json``, ``<dir>/labels.json``.
+    Fully optional: returns None when the runtime or artifact is absent.
+    """
+    global _ONNX_CACHE, _ONNX_CACHE_PATH
+    try:
+        import onnxruntime  # type: ignore
+        from tokenizers import Tokenizer  # type: ignore
+
+        path = Path(
+            _safe_setting("assistant_onnx_model_dir", "")
+            or os.environ.get("ASSISTANT_ONNX_MODEL_DIR", "")
+            or str(DEFAULT_ONNX_MODEL_DIR)
+        )
+        pstr = str(path)
+        if _ONNX_CACHE is not None and _ONNX_CACHE_PATH == pstr:
+            return _ONNX_CACHE or None
+        _ONNX_CACHE_PATH = pstr
+        model_file = path if path.is_file() else path / "model.onnx"
+        base = model_file.parent
+        tokenizer_file = base / "tokenizer.json"
+        labels_file = base / "labels.json"
+        if not (model_file.exists() and tokenizer_file.exists() and labels_file.exists()):
+            _ONNX_CACHE = False
+            return None
+        session = onnxruntime.InferenceSession(
+            str(model_file), providers=["CPUExecutionProvider"]
+        )
+        labels = json.loads(labels_file.read_text(encoding="utf-8"))
+        _ONNX_CACHE = {
+            "session": session,
+            "tokenizer": Tokenizer.from_file(str(tokenizer_file)),
+            "labels": labels,
+        }
+        return _ONNX_CACHE
+    except Exception:
+        _ONNX_CACHE = False
+        return None
+
+
 def _first_prediction(labels):
     """Extract the single predicted label from a SetFitModel.predict() result.
 
@@ -317,6 +373,33 @@ def _first_prediction(labels):
 
 def _predict_intent_ml(text: str):
     mode = (os.environ.get("ASSISTANT_NLU") or "auto").strip().lower()
+    if mode in ("auto", "onnx"):
+        router = _load_onnx_router()
+        if router is not None:
+            try:
+                import numpy as np
+
+                encoded = router["tokenizer"].encode(text)
+                ids = list(encoded.ids)[:64] or [0]
+                expected = {i.name for i in router["session"].get_inputs()}
+                feed = {}
+                if "input_ids" in expected:
+                    feed["input_ids"] = np.array([ids], dtype=np.int64)
+                if "attention_mask" in expected:
+                    feed["attention_mask"] = np.ones((1, len(ids)), dtype=np.int64)
+                if "token_type_ids" in expected:
+                    feed["token_type_ids"] = np.zeros((1, len(ids)), dtype=np.int64)
+                logits = np.asarray(router["session"].run(None, feed)[0])[0]
+                shifted = logits - logits.max()
+                probs = np.exp(shifted) / np.exp(shifted).sum()
+                idx = int(probs.argmax())
+                labels = router["labels"]
+                if idx < len(labels):
+                    return {"intent": str(labels[idx]), "confidence": float(probs[idx]), "router": "onnx"}
+            except Exception:
+                logger.debug("assistant._predict_intent_ml: onnx prediction failed", exc_info=True)
+        if mode == "onnx":
+            return None
     if mode in ("auto", "setfit"):
         model = _load_setfit_router()
         if model is not None:

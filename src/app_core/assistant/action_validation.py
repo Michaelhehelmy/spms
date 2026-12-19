@@ -970,6 +970,239 @@ def preview_create_reservation(args: Mapping[str, Any] | None) -> dict[str, Any]
     return out
 
 
+# ── Unified order flow previews (read-only) ──────────────────────────────────
+
+
+def _order_statuses() -> tuple[str, ...]:
+    return tuple(getattr(services, "ORDER_STATUSES", ()) or ())
+
+
+def _fulfillment_types() -> tuple[str, ...]:
+    return tuple(getattr(services, "FULFILLMENT_TYPES", ()) or ())
+
+
+def _allowed_order_transitions(current: str) -> set[str]:
+    """Read-only view of the service lifecycle map (single source of truth)."""
+    try:
+        from ..services.web_orders import _ALLOWED_TRANSITIONS
+
+        return set(_ALLOWED_TRANSITIONS.get(current, set()))
+    except Exception:
+        return set()
+
+
+def _resolve_order(out: dict[str, Any], order_id: int | None) -> dict[str, Any] | None:
+    if not order_id or order_id <= 0:
+        _add_error(out, "order_id is required")
+        _check(out, "order_id_present", False)
+        return None
+    _check(out, "order_id_present", True, str(order_id))
+    try:
+        order = _row_to_dict(_read("get_web_order", order_id))
+    except Exception as e:
+        _add_error(out, f"Unable to load order #{order_id}: {e}")
+        _check(out, "order_exists", False)
+        return None
+    if not order:
+        _add_error(out, f"Order #{order_id} not found")
+        _check(out, "order_exists", False)
+        return None
+    out["resolved"]["order"] = order
+    _check(out, "order_exists", True, _norm_str(order.get("order_status")))
+    return order
+
+
+def preview_create_order(args: Mapping[str, Any] | None) -> dict[str, Any]:
+    args = dict(args or {})
+    out = _ok_base("preview_create_order", args)
+    _at = "preview_create_order"
+    customer_name = _norm_str(_get(args, *_keys(_at, "customer_name")))
+    customer_email = _norm_str(_get(args, *_keys(_at, "customer_email")))
+    customer_phone = _norm_str(_get(args, *_keys(_at, "customer_phone")))
+    fulfillment = _norm_str(_get(args, *_keys(_at, "fulfillment_type"))) or _action_registry.input_default(
+        _at, "fulfillment_type", "pickup"
+    )
+    shipping_address = _norm_str(_get(args, *_keys(_at, "shipping_address")))
+    items = _get(args, *_keys(_at, "items"))
+
+    if not customer_name:
+        _add_error(out, "customer_name is required")
+        _check(out, "customer_name_present", False)
+    else:
+        _check(out, "customer_name_present", True, customer_name)
+    if customer_email and "@" not in customer_email:
+        _add_warning(out, f"Customer email '{customer_email}' does not look like an email address")
+    if not customer_email and not customer_phone:
+        _add_warning(out, "No customer email/phone provided; contact details will be empty")
+
+    allowed_fulfillment = _fulfillment_types()
+    if allowed_fulfillment and fulfillment not in allowed_fulfillment:
+        _add_error(
+            out, f"unknown fulfillment_type '{fulfillment}' (expected one of {', '.join(allowed_fulfillment)})"
+        )
+        _check(out, "fulfillment_type_valid", False)
+    else:
+        _check(out, "fulfillment_type_valid", True, fulfillment)
+    if fulfillment == "delivery" and not shipping_address:
+        _add_error(out, "shipping_address is required for delivery orders")
+
+    normalized_items: list[dict[str, Any]] = []
+    subtotal = 0.0
+    tax_total = 0.0
+    if not isinstance(items, list) or not items:
+        _add_error(out, "items must be a non-empty list")
+        _check(out, "items_present", False)
+        items = []
+    else:
+        _check(out, "items_present", True, str(len(items)))
+    for idx, it in enumerate(items):
+        data = it if isinstance(it, Mapping) else {}
+        pid = _int_or_none(_get(data, "product_id", "item_id", "inv_id", "inventory_item_id"))
+        qty = _int_or_none(_get(data, "quantity", "qty")) or 1
+        line: dict[str, Any] = {"index": idx, "product_id": pid, "quantity": qty}
+        if pid is None:
+            _add_error(out, f"items[{idx}]: product_id is required")
+            normalized_items.append(line)
+            continue
+        if qty <= 0:
+            _add_error(out, f"items[{idx}]: quantity must be a positive integer")
+            normalized_items.append(line)
+            continue
+        try:
+            quote = _read("quote_product_price", pid, qty=qty) or {}
+        except Exception:
+            _add_error(out, f"items[{idx}]: unknown product {pid}")
+            normalized_items.append(line)
+            continue
+        unit = _float_or_none(quote.get("unit_price"))
+        line_total = _float_or_none(quote.get("subtotal"))
+        if line_total is None and unit is not None:
+            line_total = _money_round(unit * qty)
+        tax: Any = {}
+        try:
+            tax = _read("calculate_tax", float(line_total or 0), 0) or {}
+        except Exception:
+            logger.debug("preview_create_order: tax preview unavailable", exc_info=True)
+        line_tax = 0.0
+        if isinstance(tax, Mapping):
+            line_tax = sum((_float_or_none(tax.get(k)) or 0.0) for k in ("service", "vat", "city_tax"))
+        line.update(
+            {
+                "product_name": _norm_str(quote.get("product_name")) or None,
+                "unit_price": _money_round(unit),
+                "line_total": _money_round(line_total),
+                "tax": _money_round(line_tax),
+                "gross": _money_round((line_total or 0.0) + line_tax),
+            }
+        )
+        subtotal += float(line_total or 0.0)
+        tax_total += line_tax
+        normalized_items.append(line)
+
+    out["preview"] = {
+        "type": "preview_create_order",
+        "customer_name": customer_name or None,
+        "customer_email": customer_email or None,
+        "customer_phone": customer_phone or None,
+        "fulfillment_type": fulfillment,
+        "shipping_address": shipping_address or None,
+        "items": normalized_items,
+        "item_count": len(normalized_items),
+        "estimated_subtotal": _money_round(subtotal),
+        "estimated_tax": _money_round(tax_total),
+        "estimated_total": _money_round(subtotal + tax_total),
+    }
+    return out
+
+
+def preview_record_order_payment(args: Mapping[str, Any] | None) -> dict[str, Any]:
+    args = dict(args or {})
+    out = _ok_base("preview_record_order_payment", args)
+    _at = "preview_record_order_payment"
+    order_id = _int_or_none(_get(args, *_keys(_at, "order_id")))
+    method = _norm_str(_get(args, *_keys(_at, "method")))
+    amount = _float_or_none(_get(args, *_keys(_at, "amount")))
+    staff = _norm_str(_get(args, *_keys(_at, "staff")))
+
+    order = _resolve_order(out, order_id)
+    if order:
+        status = _norm_str(order.get("order_status"))
+        if status not in {"pending", "paid"}:
+            _add_error(out, f"Order #{order_id} status '{status}' does not accept payments")
+            _check(out, "order_payable", False, status)
+        else:
+            _check(out, "order_payable", True, status)
+        if status == "paid":
+            _add_warning(out, "Order is already paid; recording payment is an idempotent no-op")
+    if not method:
+        _add_error(out, "method is required")
+        _check(out, "method_present", False)
+    else:
+        _check(out, "method_present", True, method)
+    if amount is not None and amount < 0:
+        _add_error(out, "amount cannot be negative")
+        _check(out, "amount_nonnegative", False)
+    elif amount is not None:
+        _check(out, "amount_nonnegative", True, str(amount))
+
+    total = _float_or_none(order.get("total")) if isinstance(order, dict) else None
+    effective = amount if amount is not None else total
+    current_paid = _float_or_none(order.get("payment_amount")) if isinstance(order, dict) else None
+    out["preview"] = {
+        "type": "preview_record_order_payment",
+        "order_id": order_id,
+        "order_status": order.get("order_status") if isinstance(order, dict) else None,
+        "order_total": _money_round(total),
+        "method": method or None,
+        "amount": _money_round(effective),
+        "amount_explicit": amount is not None,
+        "already_recorded": _money_round(current_paid),
+        "staff": staff or None,
+    }
+    return out
+
+
+def preview_update_order_status(args: Mapping[str, Any] | None) -> dict[str, Any]:
+    args = dict(args or {})
+    out = _ok_base("preview_update_order_status", args)
+    _at = "preview_update_order_status"
+    order_id = _int_or_none(_get(args, *_keys(_at, "order_id")))
+    status = _norm_str(_get(args, *_keys(_at, "status"))).lower()
+    note = _norm_str(_get(args, *_keys(_at, "note")))
+
+    order = _resolve_order(out, order_id)
+    statuses = _order_statuses()
+    if not status:
+        _add_error(out, "status is required")
+        _check(out, "status_present", False)
+    elif statuses and status not in statuses:
+        _add_error(out, f"unknown order status '{status}' (expected one of {', '.join(statuses)})")
+        _check(out, "status_valid", False)
+    else:
+        _check(out, "status_valid", True, status)
+
+    current = _norm_str(order.get("order_status")) if isinstance(order, dict) else ""
+    allowed = _allowed_order_transitions(current) if current else set()
+    if isinstance(order, dict) and status:
+        if status == current:
+            _add_warning(out, f"Order #{order_id} is already '{current}'; this would be a no-op")
+            _check(out, "status_transition_allowed", True, "no-op")
+        elif allowed and status not in allowed:
+            _add_error(out, f"cannot move order from {current!r} to {status!r}")
+            _check(out, "status_transition_allowed", False, f"{current} -> {status}")
+        else:
+            _check(out, "status_transition_allowed", True, f"{current} -> {status}")
+    out["preview"] = {
+        "type": "preview_update_order_status",
+        "order_id": order_id,
+        "current_status": current or None,
+        "status": status or None,
+        "allowed_from_current": sorted(allowed),
+        "note": note or "",
+    }
+    return out
+
+
 # _PREVIEW_BUILDERS is a generated view over canonical write specs:
 # keys (preview_/propose_/execute_ workflow names) come from canonical specs,
 # values are the `preview_*` builders.  The dict stays mutable for

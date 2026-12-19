@@ -12,7 +12,7 @@
 
 - **Grounded & read-only:** answers are derived from real tools/services/DB state (no invented records). The assistant does not perform unsafe/mutating actions outside explicit, guarded app flows.
 - **Surfaces:** available in **Web** (`/assistant`, with feedback/correction UI).
-- **NLU/routing:** exemplar memory (instant reuse) → optional ML (`ASSISTANT_NLU=auto|rules|sklearn|setfit|functiongemma`) → weighted rules/slots, confidence scoring, clarification/disambiguation, compound planning, and basic context carryover.
+- **NLU/routing:** exemplar memory (instant reuse) → optional ML (`ASSISTANT_NLU=auto|rules|sklearn|setfit|onnx`) → weighted rules/slots, confidence scoring, clarification/disambiguation, compound planning, and basic context carryover.
 - **Business-type awareness:** the grounding context includes a `get_business_profile` summary (business type from the `business_type` setting or inferred from the unified product catalog, property identity, currency, contact, operational hours). The same profile is a canonical read action and an assistant/MCP tool, so vocabulary adapts to retail, F&B, hospitality, services, rental, experiences, or a mixed business.
 - **Response modes:** `core` (deterministic), `talking` (core + optional OpenAI-compatible rephrase, grounded), `full_llm` (tool-calling grounded to tools) where configured.
 - **Learning loop:** 👍/👎 feedback and corrections stored (DB/JSONL as implemented) for instant exemplar reuse and future retraining/eval.
@@ -110,15 +110,14 @@ The table below summarizes cumulative effort to build and mature the assistant a
 | **Phase 3** | P3 | Deterministic deltas/anomalies/takeaways and synthesized multi-tool responses | More actionable partner-like insights |
 | **Phase 4** | P4 (opt-in) | Grounded talking rephrase with safe fallback; optional P5 hardening | Natural tone with preserved factual accuracy |
 
-### 4.4 FunctionGemma adapter (issue #150)
+### 4.5 Local intent-router stack (sklearn / DeBERTa-ONNX / FLAN-T5)
 
-FunctionGemma (`google/functiongemma-270m-it`, 270M) is integrated as an **optional function-calling intent router**, not as a replacement for the deterministic core:
+The local ML tier is fully optional and degrades to the deterministic rules:
 
-- `src/app_core/assistant/function_calling.py` exports a bounded, routing-prioritized tool surface as function schemas, and translates FunctionGemma's native `<start_function_call>call:name{...}<end_function_call>` output (or JSON) into one validated SPMS intent.
-- It plugs into `nlu.classify_intent()` as an additional Smart-Mode tier. When both it and SetFit produce a result, the higher-confidence one wins; SetFit/sklearn/rules remain the fallback. The model **never executes tools or writes data**.
-- Backends: in-process `llama_cpp` (GGUF path from `ASSISTANT_FUNCTION_GEMMA_PATH` → bundle manifest `models.function_gemma.gguf` → installed catalog entry `functiongemma`), or a local OpenAI-compatible server via `ASSISTANT_FUNCTION_GEMMA_URL` (llama.cpp `llama-server`, Ollama, vLLM, LM Studio). The catalog ships a `functiongemma` entry with the verified SHA-256 and Hugging Face source URL.
-- Verified against the real model (Q4_K_M, llama.cpp server): it reliably emits `search_guests`, `search_reservations`, and `get_expiring_batches` calls for matching requests; a 270M model is imperfect (some requests get no call or the wrong tool), which is why its results carry confidence 0.75 and never override strong rule matches.
-- No `llama_cpp`/ML dependency is added to the base install.
+- **sklearn (default, retrained)**: TF-IDF char n-grams + LogisticRegression trained on the expanded seed set (12,017 examples, 70 intents, 7 business-type vocabularies) - **90.4% held-out accuracy** and **93.9% on the curated golden set** (`scripts/train_assistant_intent.py`; rules score 100% on that golden set, so the ML tier is the unseen-paraphrase layer, not the authority). Artifact: `models/assistant_intent_sklearn.joblib` (copy to `<DATA_DIR>/models/` on a deployment).
+- **DeBERTa-v3 via ONNX**: `scripts/train_assistant_router_deberta.py` fine-tunes `microsoft/deberta-v3-small`, exports `model.onnx` + `tokenizer.json` + `labels.json`, and the runtime loads it through `onnxruntime` + `tokenizers` (`ASSISTANT_NLU=onnx`, or `auto` which tries ONNX before SetFit/sklearn). The artifact dir is `models/assistant_intent_deberta/` by default. This is the best fit for a 1 GB ARM64 box (no torch at inference).
+- **Business-type spectrum**: cue families are widened with neutral vocabulary (customer/client, order/booking/appointment, item/product/service, supplier, branch, staff, …) and the seed dataset is expanded deterministically across hospitality, retail, F&B, services, rental, experiences and generic business wording (`scripts/expand_intent_dataset.py`).
+- **FLAN-T5 augmentation**: `scripts/augment_intent_dataset.py` generates paraphrase variants (`source="flan_t5_augmented"`) that can be fed back via `--extra-jsonl`. `flan-t5-small` output quality is modest; use `flan-t5-base` for usable paraphrases.
 
 ## 5) Principles (guardrails)
 - **Grounded truth:** never invent guests, amounts, dates, IDs, bookings, or actions; derive from real tools/data or state uncertainty.

@@ -670,6 +670,62 @@
       "tags": []
     },
     {
+      "id": "get_order_by_number",
+      "type": "native",
+      "handler": "get_order_by_number",
+      "enabled": true,
+      "read_only": true,
+      "description": "Get a web order with line items by order number.",
+      "args_schema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_number"
+        ],
+        "additionalProperties": false
+      },
+      "tags": []
+    },
+    {
+      "id": "get_order_details",
+      "type": "native",
+      "handler": "get_order_details",
+      "enabled": true,
+      "read_only": true,
+      "description": "Get a web order with its line items by order id.",
+      "args_schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "additionalProperties": false
+      },
+      "tags": []
+    },
+    {
+      "id": "get_order_stats",
+      "type": "native",
+      "handler": "get_order_stats",
+      "enabled": true,
+      "read_only": true,
+      "description": "Order counts and collected payments by status.",
+      "args_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "tags": []
+    },
+    {
       "id": "get_outstanding_balances",
       "type": "native",
       "handler": "get_outstanding_balances",
@@ -703,6 +759,27 @@
             "type": "string"
           }
         },
+        "additionalProperties": false
+      },
+      "tags": []
+    },
+    {
+      "id": "get_product_details",
+      "type": "native",
+      "handler": "get_product_details",
+      "enabled": true,
+      "read_only": true,
+      "description": "Get public product details by product id.",
+      "args_schema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
         "additionalProperties": false
       },
       "tags": []
@@ -1107,6 +1184,24 @@
       "tags": []
     },
     {
+      "id": "list_orders",
+      "type": "native",
+      "handler": "list_orders",
+      "enabled": true,
+      "read_only": true,
+      "description": "List web orders, optionally filtered by status.",
+      "args_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": []
+    },
+    {
       "id": "list_packages",
       "type": "native",
       "handler": "list_packages",
@@ -1118,6 +1213,45 @@
         "properties": {
           "active_only": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": []
+    },
+    {
+      "id": "list_pricing_rules",
+      "type": "native",
+      "handler": "list_pricing_rules",
+      "enabled": true,
+      "read_only": true,
+      "description": "List active pricing rules, optionally for one product.",
+      "args_schema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": []
+    },
+    {
+      "id": "list_products",
+      "type": "native",
+      "handler": "list_products",
+      "enabled": true,
+      "read_only": true,
+      "description": "List public storefront products; filter by type or category.",
+      "args_schema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -1233,6 +1367,30 @@
             "type": "boolean"
           }
         },
+        "additionalProperties": false
+      },
+      "tags": []
+    },
+    {
+      "id": "quote_product_price",
+      "type": "native",
+      "handler": "quote_product_price",
+      "enabled": true,
+      "read_only": true,
+      "description": "Quote a product price (unit, subtotal, rule) for a quantity.",
+      "args_schema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer"
+          },
+          "qty": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
         "additionalProperties": false
       },
       "tags": []

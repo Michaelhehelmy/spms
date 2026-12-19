@@ -1,0 +1,42 @@
+{"text": "create an order for Alice with two bottles of water", "label": "propose_create_order", "source": "business_writes"}
+{"text": "place a new order for customer 12", "label": "propose_create_order", "source": "business_writes"}
+{"text": "new order: 2x product 5, pickup", "label": "propose_create_order", "source": "business_writes"}
+{"text": "make an order for Bob, delivery to 12 Main Street", "label": "propose_create_order", "source": "business_writes"}
+{"text": "start an order for jane@example.com", "label": "propose_create_order", "source": "business_writes"}
+{"text": "create order with item 7 qty 3", "label": "propose_create_order", "source": "business_writes"}
+{"text": "I want to place an order for the beach package", "label": "propose_create_order", "source": "business_writes"}
+{"text": "open a new order for room service", "label": "propose_create_order", "source": "business_writes"}
+{"text": "new storefront order for a T-shirt, size medium", "label": "propose_create_order", "source": "business_writes"}
+{"text": "create an order, customer Sam, phone 555-0101", "label": "propose_create_order", "source": "business_writes"}
+{"text": "place order for 1 dinner cruise ticket", "label": "propose_create_order", "source": "business_writes"}
+{"text": "add a new order for Maria with 2 massages", "label": "propose_create_order", "source": "business_writes"}
+{"text": "create order pickup for Omar", "label": "propose_create_order", "source": "business_writes"}
+{"text": "new on-site order for the campfire package", "label": "propose_create_order", "source": "business_writes"}
+{"text": "record payment for order 12", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "order 5 paid by cash", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "take a card payment on order 8", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "record order 3 payment 50 via visa", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "mark order 9 as paid", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "receive payment for the pending order", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "apply a payment of 100 to order 4", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "customer paid order 7 with cash", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "register payment for order #22", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "record a bank transfer payment on order 6", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "order 15 payment received", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "record payment cash for order 2", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "take payment for Alice's order", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "settle order 11 with card", "label": "propose_record_order_payment", "source": "business_writes"}
+{"text": "update order 5 status to fulfilled", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "mark order 3 as shipped", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "advance order 8 to delivered", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "set order 12 to completed", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "cancel order 4", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "order 9 is ready, mark fulfilled", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "move order 6 to shipped", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "update the status of order 2 to paid", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "order 7 completed", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "cancel order 13 because customer changed their mind", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "mark order 10 as delivered", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "change order 1 status to cancelled", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "order 5 shipped", "label": "propose_update_order_status", "source": "business_writes"}
+{"text": "set order status pending for order 3", "label": "propose_update_order_status", "source": "business_writes"}
