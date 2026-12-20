@@ -1,4 +1,13 @@
-"""Web dependencies: sessions, CSRF, auth, flash messages, safe file paths."""
+"""Web dependencies: sessions, CSRF, auth, flash messages, safe file paths.
+
+Session cookie formats (P6-16):
+- ``v2.<fernet token>``: signed *and* encrypted, used whenever the optional
+  ``cryptography`` package is installed (key derived from the web secret).
+- legacy ``<itsdangerous token>``: signed only. Still accepted on read so
+  existing sessions survive the upgrade; the next response rewrites them in
+  the v2 format. Without ``cryptography`` the legacy format stays in use and a
+  clear warning is logged at startup (HttpOnly/Secure/HTTPS still apply).
+"""
 
 from __future__ import annotations
 
@@ -95,6 +104,16 @@ def _session_fernet():
 
 
 _fernet = _session_fernet()
+if _fernet is None:
+    # Explicit, loud degradation (P6-16): a signed-only cookie is readable by
+    # the client. HttpOnly/Secure/HTTPS still apply, but install `cryptography`
+    # for cookie confidentiality.
+    print(
+        "[pm-web] WARNING: 'cryptography' is not installed; the session cookie is signed but NOT encrypted "
+        "(its payload is readable by the client). Install cryptography for encrypted session cookies.",
+        file=sys.stderr,
+    )
+    logger.warning("web_session_cookie_unencrypted reason=cryptography_missing")
 
 
 def session_cookie_encrypted() -> bool:
@@ -157,6 +176,14 @@ def rate_limit_config(scope: str = "unlock") -> tuple[int, int]:
         win = _env_int("PM_WEB_SENSITIVE_RATE_WINDOW_SEC", 300, min_v=10, max_v=86400)
         if demo_mode:
             lim = min(lim, 10)
+        return (lim, win)
+    if s == "login":
+        # Local user login (P6-4): its own bucket, separate from /unlock so a
+        # user-login flood cannot lock the super-password path (and vice versa).
+        lim = _env_int("PM_WEB_LOGIN_RATE_LIMIT", 10, min_v=1, max_v=1000)
+        win = _env_int("PM_WEB_LOGIN_RATE_WINDOW_SEC", 300, min_v=10, max_v=86400)
+        if demo_mode:
+            lim = min(lim, 5)
         return (lim, win)
     lim = _env_int("PM_WEB_UNLOCK_RATE_LIMIT", 8, min_v=1, max_v=1000)
     win = _env_int("PM_WEB_UNLOCK_RATE_WINDOW_SEC", 300, min_v=10, max_v=86400)
@@ -550,7 +577,13 @@ def require_permission(request: Request, permission: str) -> None:
 
 def _session_timeout_minutes() -> int:
     try:
-        timeout = int(services.get_setting("session_timeout_min", "5"))
+        # P6-1: the settings catalog defines `session_timeout_minutes`; older
+        # installs/configs still use the singular `session_timeout_min`. Prefer
+        # the catalog key, fall back to the legacy one for backward compat.
+        raw = services.get_setting("session_timeout_minutes", "")
+        if raw in (None, ""):
+            raw = services.get_setting("session_timeout_min", "5")
+        timeout = int(raw)
         timeout = max(1, timeout)
     except Exception:
         timeout = 5
@@ -656,7 +689,12 @@ def enforce_auth_rate_limit(
         raise HTTPException(status_code=429, detail=f"Too many attempts. Try again in about {retry}s.")
 
 
-def record_auth_failure(request: Request, scope: str = "unlock", *, window_sec: int = 300) -> None:
+def record_auth_failure(request: Request, scope: str = "unlock", *, window_sec: int | None = None) -> None:
+    if window_sec is None:
+        try:
+            window_sec = rate_limit_config(scope)[1]
+        except Exception:
+            window_sec = 300
     key = f"{scope}:{_client_ip(request)}"
     bucket = _LOGIN_ATTEMPTS if scope in ("unlock", "recovery") else _SENSITIVE_ATTEMPTS
     record_attempt(bucket, key, window_sec)
@@ -771,6 +809,27 @@ def require_unlock(request: Request) -> None:
         raise HTTPException(status_code=303, headers={"Location": f"/unlock?next={nxt}"})
 
 
+def require_unlock_if_auth_enforced(request: Request) -> None:
+    """Unlock gate for legacy-public mutations (P6-9).
+
+    The local default install is documented as unauthenticated (see
+    ``tests/web/test_route_authz_matrix.py``), so these gates enforce whenever
+    the deployment actually has auth in front of the app: the single-password
+    app gate is enabled, or the app runs in a non-local mode. In a plain local
+    install this is a no-op, exactly like the rest of the app-wide gate.
+    """
+    enforced = require_unlock_for_app_enabled()
+    if not enforced:
+        try:
+            from app_core import mode as _mode
+
+            enforced = _mode.get_mode() != "local"
+        except Exception:
+            enforced = False
+    if enforced:
+        require_unlock(request)
+
+
 def sync_backend_session_if_possible() -> None:
     """Best-effort compatibility for single-worker flows that may consult process-global
     session state internally. Web authorization decisions MUST NOT rely on this."""
@@ -816,6 +875,10 @@ def lock(request: Request) -> None:
     sess = get_session(request)
     sess.pop(_WEB_UNLOCK_LAST, None)
     sess.pop("unlocked", None)
+    # P6-5: locking must also suspend a logged-in identity. In hybrid/strict
+    # auth a privileged user keeps access via the user record, so popping only
+    # the unlock timestamp would leave an admin "locked but privileged".
+    sess.pop(_WEB_USER_KEY, None)
     try:
         services.lock_session()
     except Exception:

@@ -239,7 +239,8 @@ def test_assistant_action_confirm_and_cancel_json(client, monkeypatch):
     )
     j = r.json()
     assert r.status_code == 200 and j["ok"] is False
-    assert j.get("pending_action") is None
+    # P5-3: a retryable failure keeps the pending action so the user can retry.
+    assert j.get("pending_action") is not None
 
     # cancel success
     pending = {"id": "act5", "type": "demo", "summary": "Demo", "expires_at_ts": int(time.time()) + 600}

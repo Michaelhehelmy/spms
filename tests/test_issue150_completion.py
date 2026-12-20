@@ -173,9 +173,10 @@ def test_plan_from_tenant_plan_name(clean_db, monkeypatch):
 
     monkeypatch.setattr(mode, "get_mode", lambda: "cloud")
     monkeypatch.setattr(tenant, "get_current_tenant_id", lambda: "local-default")
-    monkeypatch.setattr(tenant, "get_tenant", lambda key: {"plan_name": "pro"})
+    # P3-7: the registry row is read from the control DB directly.
+    monkeypatch.setattr(entitlements, "_registry_tenant_row", lambda key: {"plan_name": "pro"})
     assert entitlements.get_plan()["name"] == "pro"
-    monkeypatch.setattr(tenant, "get_tenant", lambda key: {"plan_name": "unknown-plan"})
+    monkeypatch.setattr(entitlements, "_registry_tenant_row", lambda key: {"plan_name": "unknown-plan"})
     assert entitlements.get_plan()["name"] == "starter"
 
 

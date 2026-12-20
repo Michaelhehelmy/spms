@@ -1,4 +1,4 @@
-"""tests/e2e/test_assistant.py — Manager Assistant (app issue #42).
+"""tests/e2e/test_e2e_assistant.py — Manager Assistant (app issue #42).
 
 Covers: assistant page loads (conversation + ask form + clear chat), and the
 /assistant/ask route through the browser session (JSON request via the

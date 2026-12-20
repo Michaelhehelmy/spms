@@ -26,7 +26,7 @@ python3 -m venv .venv
 pip install -U pip
 pip install -r requirements.txt -r requirements-dev.txt
 # alternative:
-# pip install -e ".[web,dev]"
+# pip install -e ".[dev]"  # optional assistant extras: .[assistant-ml] / .[assistant-onnx] / .[assistant-llm]
 ```
 
 Notes:
@@ -85,7 +85,7 @@ CI (`.github/workflows/ci.yml`) runs lint, compileall, and tests with coverage a
 - **Architecture:** shared logic in `src/app_core/`; UI (`ui/web`) call services/helpers and render/orchestrate.
 - **DB changes:** prefer additive migrations in `db.py`; preserve compatibility and data safety.
 - **Web safety/security:** `--workers 1`, CSRF on state-changing requests, unlock/super-password for sensitive/admin actions, safe redirects/paths, no hardcoded secrets.
-- **Assistant:** grounded and read-only; never invent records/actions.
+- **Assistant:** grounded and read-first; never invent records/actions. Writes go only through the proposal → Allow → proof-checked, idempotent executor.
 - **Style/quality:** clear naming, guard clauses, SRP, avoid dead code; follow existing patterns; pragmatic DRY/Rule of Three.
 - **Artifacts:** do not commit runtime data or generated files (`data/`, exports/invoices outputs as appropriate, coverage artifacts, caches).
 

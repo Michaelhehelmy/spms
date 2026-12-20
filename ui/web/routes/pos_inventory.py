@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app_core import barcodes, services
@@ -229,6 +229,15 @@ async def cart_add(request: Request):
             raise ValueError("Quantity must be positive.")
         if price < 0:
             raise ValueError("Price cannot be negative.")
+        if inv_id is not None:
+            # P6-9: the catalog is authoritative for a catalog item - never
+            # trust a client-supplied walk-in price for it.
+            item = services.get_inventory_item(inv_id)
+            if not item:
+                raise ValueError("Unknown inventory item.")
+            if not int(item["active"] or 0):
+                raise ValueError("Inventory item is inactive.")
+            price = float(item["selling_price"] or 0)
         cart = _get_cart(request)
         item = {"desc": desc, "qty": qty, "price": price, "inv_id": inv_id, "batch_id": batch_id, "lot_code": lot_code}
         # Persist trace metadata for UI/receipt context (graceful if missing).
@@ -253,6 +262,19 @@ async def scan_add(request: Request):
     a reservation folio (reservation mode). CSRF via x-csrf-token header is
     enforced by middleware, same as other JSON posts.
     """
+    # P6-9: scanning writes to a reservation folio - require unlock whenever
+    # the deployment enforces auth (see deps.require_unlock_if_auth_enforced).
+    try:
+        deps.require_unlock_if_auth_enforced(request)
+    except HTTPException:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "unlock_required",
+                "ui_actions": [{"type": "navigate", "url": "/unlock?next=/pos"}],
+            },
+            status_code=401,
+        )
     try:
         payload = await request.json()
     except Exception:

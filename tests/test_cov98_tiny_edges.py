@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from app_core import mode, rate_limit, tenant
+from app_core import mode, tenant
 from ui.web import form_utils as f
 
 
@@ -13,11 +13,6 @@ def test_mode_source():
     assert mode._mode_source("cloud") == "env"
     assert mode._mode_source("CLOUD") == "env"
     assert mode._mode_source("nope") == "invalid_env"
-
-
-def test_rate_limit_expired_entries(monkeypatch):
-    rate_limit.reset_rate_limits(); rate_limit._buckets["k"].append(0.0); monkeypatch.setattr(rate_limit.time, "time", lambda: 100.0)
-    assert rate_limit.check_rate("k", 1, window_seconds=1)["allowed"] is True
 
 
 def test_tenant_header_and_request_exceptions(monkeypatch):

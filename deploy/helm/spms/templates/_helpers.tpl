@@ -28,6 +28,14 @@ app.kubernetes.io/name: {{ include "spms.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{- define "spms.serviceAccountName" -}}
+{{- if .Values.serviceAccount.name -}}
+{{- .Values.serviceAccount.name -}}
+{{- else -}}
+{{- include "spms.fullname" . -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "spms.secretName" -}}
 {{- if .Values.secret.existingSecret -}}
 {{- .Values.secret.existingSecret -}}

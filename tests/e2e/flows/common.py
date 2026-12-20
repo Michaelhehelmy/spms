@@ -5,7 +5,7 @@ import re
 
 from playwright.sync_api import expect
 
-from conftest import (
+from tests.e2e.conftest import (
     TEST_PASSWORD,
     caption as _caption,
     demo_click as _demo_click,
@@ -130,7 +130,7 @@ def set_date(page, selector: str, value: str) -> None:
     loc = page.locator(selector).first
     loc.scroll_into_view_if_needed()
     if demo_mode(page):
-        from conftest import demo_move
+        from tests.e2e.conftest import demo_move
         demo_move(page, selector)
     loc.fill(value)
     if demo_mode(page):
@@ -144,7 +144,7 @@ def select_overlay(page, selector: str, value: str) -> None:
     if not demo_mode(page):
         loc.select_option(value)
         return
-    from conftest import demo_move
+    from tests.e2e.conftest import demo_move
     demo_move(page, selector)
     loc.click()
     page.evaluate(

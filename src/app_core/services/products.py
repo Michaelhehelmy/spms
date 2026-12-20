@@ -859,8 +859,9 @@ def list_products(
     """
     if type is not None and type not in PRODUCT_TYPES:
         raise ValueError(f"unknown product type: {type!r} (expected one of {sorted(PRODUCT_TYPES)})")
-    clauses: list[str] = []
-    params: list[Any] = []
+    tenant_clause, tenant_params = _tenant_visible_clause()
+    clauses: list[str] = [tenant_clause]
+    params: list[Any] = list(tenant_params)
     if type is not None:
         clauses.append("type=?")
         params.append(type)
@@ -880,8 +881,13 @@ def list_products(
 
 
 def get_product(conn, product_id) -> dict | None:
-    """Return one product by id as a plain dict, or ``None``."""
-    return _select_one_dict(conn, "SELECT * FROM products WHERE id=?", (product_id,))
+    """Return one product by id as a plain dict, or ``None`` (tenant-scoped)."""
+    clause, params = _tenant_visible_clause()
+    return _select_one_dict(
+        conn,
+        f"SELECT * FROM products WHERE id=? AND {clause}",  # nosec B608 - clause is a constant
+        (product_id,) + tuple(params),
+    )
 
 
 def find_product_by_legacy(conn, source, legacy_id) -> dict | None:
@@ -889,13 +895,15 @@ def find_product_by_legacy(conn, source, legacy_id) -> dict | None:
 
     ``legacy_id=None`` always returns ``None``: grouped room-type rows
     have no single legacy id (look them up via ``list_products``).
+    Tenant-scoped like the other catalog reads.
     """
     if legacy_id is None:
         return None
+    clause, params = _tenant_visible_clause()
     return _select_one_dict(
         conn,
-        "SELECT * FROM products WHERE legacy_source=? AND legacy_id=?",
-        (source, legacy_id),
+        f"SELECT * FROM products WHERE legacy_source=? AND legacy_id=? AND {clause}",  # nosec B608 - clause is a constant
+        (source, legacy_id) + tuple(params),
     )
 
 
@@ -909,17 +917,21 @@ def _tenant_visible_clause() -> tuple[str, tuple]:
 
     File-per-tenant routing (ADR-001) is the isolation boundary; this clause
     keeps a shared/misrouted DB from listing another tenant's catalog while
-    still surfacing legacy rows stamped 'local-default'.
+    still surfacing legacy rows stamped 'local-default' (NULL/empty tenant_id
+    counts as 'local-default'). Fails closed (matches no rows) when no tenant
+    context can be resolved.
     """
     try:
         from ..tenant import get_current_tenant_id
 
-        tenant = get_current_tenant_id() or "local-default"
+        tenant = str(get_current_tenant_id() or "").strip()
     except Exception:
-        tenant = "local-default"
+        return "1=0", ()
+    if not tenant:
+        return "1=0", ()
     if tenant == "local-default":
-        return "tenant_id='local-default'", ()
-    return "tenant_id IN (?, 'local-default')", (tenant,)
+        return "COALESCE(NULLIF(tenant_id, ''), 'local-default')='local-default'", ()
+    return "COALESCE(NULLIF(tenant_id, ''), 'local-default') IN (?, 'local-default')", (tenant,)
 
 
 def _product_config(row: dict) -> dict:

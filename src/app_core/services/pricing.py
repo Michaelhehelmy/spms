@@ -37,6 +37,25 @@ def _tenant_id() -> str:
         return "local-default"
 
 
+def _tenant_scope() -> str | None:
+    """Tenant for pricing-rule reads/writes, or ``None`` when unresolved.
+
+    Fails closed: callers must return no rows / do nothing when this is
+    ``None`` instead of querying every tenant's rules. Rows stamped before
+    tenancy (NULL/empty ``tenant_id``) are treated as 'local-default'.
+    """
+    try:
+        from ..tenant import get_current_tenant_id
+
+        tenant = str(get_current_tenant_id() or "").strip()
+    except Exception:
+        return None
+    return tenant or None
+
+
+_TENANT_ROW = "COALESCE(NULLIF(tenant_id, ''), 'local-default')=?"
+
+
 def _select_dicts(conn, sql: str, params: tuple = ()) -> list[dict]:
     return [{k: row[k] for k in row.keys()} for row in conn.execute(sql, params).fetchall()]
 
@@ -119,15 +138,18 @@ def add_pricing_rule(
 
 
 def list_pricing_rules(product_id: int | None = None, *, active_only: bool = True) -> list[dict]:
+    tenant = _tenant_scope()
+    if tenant is None:
+        return []
     conn = db.connect()
-    clauses = []
-    params: list[Any] = []
+    clauses = [_TENANT_ROW]
+    params: list[Any] = [tenant]
     if product_id is not None:
         clauses.append("(product_id=? OR product_id IS NULL)")
         params.append(int(product_id))
     if active_only:
         clauses.append("active=1")
-    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    where = f"WHERE {' AND '.join(clauses)}"
     rows = _select_dicts(conn, f"SELECT * FROM pricing_rules {where} ORDER BY priority ASC, id ASC", tuple(params))
     for row in rows:
         row["params"] = _parse_params(row.get("params_json"))
@@ -135,23 +157,37 @@ def list_pricing_rules(product_id: int | None = None, *, active_only: bool = Tru
 
 
 def get_pricing_rule(rule_id: int) -> dict | None:
-    row = _select_one(db.connect(), "SELECT * FROM pricing_rules WHERE id=?", (int(rule_id),))
+    tenant = _tenant_scope()
+    if tenant is None:
+        return None
+    row = _select_one(
+        db.connect(),
+        f"SELECT * FROM pricing_rules WHERE id=? AND {_TENANT_ROW}",
+        (int(rule_id), tenant),
+    )
     if row:
         row["params"] = _parse_params(row.get("params_json"))
     return row
 
 
 def set_pricing_rule_active(rule_id: int, active: bool) -> bool:
+    tenant = _tenant_scope()
+    if tenant is None:
+        return False
     with db.transaction() as conn:
         cur = conn.execute(
-            "UPDATE pricing_rules SET active=? WHERE id=?", (1 if active else 0, int(rule_id))
+            f"UPDATE pricing_rules SET active=? WHERE id=? AND {_TENANT_ROW}",
+            (1 if active else 0, int(rule_id), tenant),
         )
         return cur.rowcount > 0
 
 
 def delete_pricing_rule(rule_id: int) -> bool:
+    tenant = _tenant_scope()
+    if tenant is None:
+        return False
     with db.transaction() as conn:
-        cur = conn.execute("DELETE FROM pricing_rules WHERE id=?", (int(rule_id),))
+        cur = conn.execute(f"DELETE FROM pricing_rules WHERE id=? AND {_TENANT_ROW}", (int(rule_id), tenant))
         return cur.rowcount > 0
 
 

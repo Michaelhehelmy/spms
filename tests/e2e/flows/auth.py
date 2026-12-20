@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from playwright.sync_api import expect
 
-from conftest import TEST_PASSWORD
+from tests.e2e.conftest import TEST_PASSWORD
 from .common import click_button, ensure_demo_ready, goto, maybe_caption, nav_click, type_into, select_overlay
 
 
@@ -17,7 +17,8 @@ def setup_wizard(page, base: str, *, name="Acadia Camp", tagline="Desert comfort
     select_overlay(page, 'select[name="animation"]', animation)
     if page.locator('input[name="password"]').count() > 0:
         type_into(page, 'input[name="password"]', TEST_PASSWORD, delay=40)
-        type_into(page, 'input[name="confirm_password"]', TEST_PASSWORD, delay=40)
+        if page.locator('input[name="confirm_password"]').count() > 0:
+            type_into(page, 'input[name="confirm_password"]', TEST_PASSWORD, delay=40)
     maybe_caption(page, "Action: save setup", duration=1.0)
     if getattr(page, "_demo_mode", False):
         page.evaluate("() => { const el = document.getElementById('demo-caption'); if (el) el.remove(); }")

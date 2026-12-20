@@ -11,7 +11,7 @@ import pytest
 
 from playwright.sync_api import expect
 
-from conftest import is_demo_mode
+from tests.e2e.conftest import is_demo_mode
 from flows.auth import create_super_password, lock, setup_wizard
 from flows.common import maybe_caption, nav_click
 from flows.dashboard import filter_day, overview

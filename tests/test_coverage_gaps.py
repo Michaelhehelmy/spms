@@ -5,7 +5,7 @@ from unittest.mock import patch, MagicMock
 from app_core import services
 from app_core import db
 from app_core.db import connect, transaction
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 # ═══════════════════════════════════════════════════════════════════════════

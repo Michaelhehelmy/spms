@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from app_core import db, services
 
+from tests.helpers import default_stay
+
 
 def make_room(number: str = "T1", room_type: str = "Test Room", price: float = 100.0) -> int:
     return int(services.add_room(number, room_type, price))
@@ -20,12 +22,13 @@ def make_guest(name: str = "Test Guest", phone: str = "", email: str = "") -> in
 
 def make_reservation(
     rate: float = 100.0,
-    ci: str = "2026-12-01",
-    co: str = "2026-12-03",
+    ci: str | None = None,
+    co: str | None = None,
     room_id: int = 1,
     guest: str = "Test Guest",
     deposit: float = 0.0,
 ) -> int:
+    ci, co = default_stay(ci, co)
     return int(services.create_reservation(guest, "Direct", room_id, None, rate, ci, co, deposit))
 
 

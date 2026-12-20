@@ -23,6 +23,16 @@ terraform plan
 terraform apply
 ```
 
+## State and credentials
+
+- The API token is a `sensitive` variable supplied through
+  `TF_VAR_cloudflare_api_token`; never put it in `terraform.tfvars`.
+- State can still contain sensitive-derived values. Use the remote backend
+  scaffold in `versions.tf` (S3-compatible, `encrypt = true`) and
+  `terraform init -migrate-state`. For extra protection, encrypt the backend
+  bucket and pass `-state` / plan files only over encrypted storage.
+- `.gitignore` excludes `*.tfstate*`; never commit state or plan files.
+
 ## Notes
 
 - Provider: `cloudflare/cloudflare ~> 5.0` (Zero Trust resource names).

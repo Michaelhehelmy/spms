@@ -411,6 +411,14 @@ def public_booking_status(request: Request, reference: str, phone: str = ""):
     booking = services.get_booking_request(reference, phone=phone or None)
     if booking is None:
         raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.get("phone_required"):
+        from ui.web import deps as _deps
+
+        _deps.add_flash(
+            request,
+            "Enter the phone number used for this booking (add ?phone=... to the link) to see its details.",
+            "info",
+        )
     ctx = {"title": f"Booking {reference}", "booking": booking, "property": _property_ctx()}
     return _no_store(render(request, "public/booking.html", ctx))
 

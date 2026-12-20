@@ -165,25 +165,24 @@ def render_prometheus() -> str:
         lines.append(
             f'spms_http_requests_total{{method="{_escape(method)}",route="{_escape(group)}",status="{_escape(status)}"}} {count}'
         )
-    lines += [
-        "# HELP spms_http_request_duration_seconds_sum Total request duration.",
-        "# TYPE spms_http_request_duration_seconds_sum counter",
-        "# HELP spms_http_request_duration_seconds_count Request count.",
-        "# TYPE spms_http_request_duration_seconds_count counter",
-    ]
-    for group in sorted(duration_count):
-        lines.append(f'spms_http_request_duration_seconds_sum{{route="{_escape(group)}"}} {_fmt(duration_sum.get(group, 0))}')
-        lines.append(f'spms_http_request_duration_seconds_count{{route="{_escape(group)}"}} {duration_count[group]}')
+    # _bucket/_sum/_count belong to one histogram family: a single HELP/TYPE
+    # block, no standalone counter declarations for the _sum/_count series.
     lines += [
         "# HELP spms_http_request_duration_seconds Request latency histogram.",
         "# TYPE spms_http_request_duration_seconds histogram",
     ]
-    for group in sorted(bucket_snapshot):
-        buckets = bucket_snapshot[group]
+    for group in sorted(duration_count):
+        buckets = bucket_snapshot.get(group, {})
         for bound in LATENCY_BUCKETS:
             le = "+Inf" if bound == float("inf") else _fmt(bound)
             lines.append(
                 f'spms_http_request_duration_seconds_bucket{{route="{_escape(group)}",le="{le}"}} {buckets.get(bound, 0)}'
             )
+        lines.append(
+            f'spms_http_request_duration_seconds_sum{{route="{_escape(group)}"}} {_fmt(duration_sum.get(group, 0))}'
+        )
+        lines.append(
+            f'spms_http_request_duration_seconds_count{{route="{_escape(group)}"}} {duration_count[group]}'
+        )
     lines += _business_gauges()
     return "\n".join(lines) + "\n"

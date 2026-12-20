@@ -5,7 +5,7 @@ import re
 
 from playwright.sync_api import expect
 
-from conftest import TEST_PASSWORD
+from tests.e2e.conftest import TEST_PASSWORD
 from .common import assert_url_contains, click_link, ensure_demo_ready, maybe_caption, nav_click
 
 

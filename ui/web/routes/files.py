@@ -16,23 +16,29 @@ router = APIRouter()
 
 def _safe_download_name(kind: str, name: str) -> str:
     # Confined relative subpaths allowed (e.g. analytics/<file>); each segment
-    # strictly validated. Resolution/confinement happens in safe_download_path.
-    raw_name = str(name or "")
-    if (
-        not raw_name
-        or raw_name in {".", ".."}
-        or "\\" in raw_name
-        or "\x00" in raw_name
-        or raw_name.startswith("/")
-    ):
-        raise HTTPException(status_code=400, detail="Invalid file")
-    _parts = raw_name.split("/")
-    for part in _parts:
-        if part in ("", ".", "..") or not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", part):
-            raise HTTPException(status_code=400, detail="Invalid file")
-    if len(_parts) > 1 and not (kind == "export" and len(_parts) == 2 and _parts[0] == "analytics"):
-        raise HTTPException(status_code=400, detail="Invalid file")
+    # is strictly validated and resolved through paths.safe_child_path so the
+    # candidate can never escape the kind base directory (exports/invoices).
     if kind not in ("export", "invoice"):
+        raise HTTPException(status_code=400, detail="Invalid file")
+    raw_name = str(name or "")
+    if not raw_name or "\\" in raw_name or "\x00" in raw_name or raw_name.startswith("/"):
+        raise HTTPException(status_code=400, detail="Invalid file")
+    parts = raw_name.split("/")
+    if len(parts) > 1 and not (kind == "export" and len(parts) == 2 and parts[0] == "analytics"):
+        raise HTTPException(status_code=400, detail="Invalid file")
+    base = paths.EXPORT_DIR if kind == "export" else paths.INVOICE_DIR
+    confined = Path(base)
+    try:
+        for part in parts:
+            if part in ("", ".", "..") or not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", part):
+                raise ValueError(part)
+            candidate = paths.safe_child_path(confined, part)
+            if candidate != (confined / part).resolve():
+                # safe_child_path normalizes some names (e.g. trailing dots);
+                # refuse rather than silently serving a different file.
+                raise ValueError(part)
+            confined = candidate
+    except (ValueError, FileNotFoundError, OSError, RuntimeError):
         raise HTTPException(status_code=400, detail="Invalid file")
     return raw_name
 

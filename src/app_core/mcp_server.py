@@ -232,19 +232,42 @@ class MCPServer:
                     "message": "Tenant does not own this pending action",
                     "action_id": action_id,
                 }
+            # P0-12: no ownership claim means no confirmation - an empty actor
+            # context must not silently pass the ownership gate.
+            if not actor:
+                return {
+                    "ok": False,
+                    "error": "forbidden",
+                    "message": "Actor context is required to confirm an action",
+                    "action_id": action_id,
+                }
 
             proofs_raw = args.get("proofs")
-            proofs: dict[str, Any] = proofs_raw if isinstance(proofs_raw, dict) else {}
-            proofs = {**proofs, "confirmed": True, "ui_confirmed": True}
+            proofs: dict[str, Any] = dict(proofs_raw) if isinstance(proofs_raw, dict) else {}
+            # P0-4/P0-12: never fabricate confirmation. The caller must confirm
+            # explicitly (proofs.confirmed/ui_confirmed/approved or confirm=true).
+            if not (proofs.get("confirmed") or proofs.get("ui_confirmed") or proofs.get("approved")):
+                if args.get("confirm") is True:
+                    proofs["confirmed"] = True
+                else:
+                    return {
+                        "ok": False,
+                        "error": "proof_required",
+                        "message": "Explicit confirmation is required (confirm=true or proofs.confirmed).",
+                        "action_id": action_id,
+                    }
 
             # Tier 2 / unlock-required actions need explicit password proof over MCP (no web session unlock).
             meta = {}
+            meta_failed = False
             try:
                 meta = actions.get_action_metadata(str(row.get("execute_action_type") or row.get("action_type") or ""))
             except Exception:
-                meta = {}
+                # Unknown metadata must not downgrade the unlock requirement.
+                meta_failed = True
             requires_unlock = (
-                bool(row.get("requires_unlock"))
+                meta_failed
+                or bool(row.get("requires_unlock"))
                 or bool(meta.get("requires_unlock"))
                 or str(meta.get("tier")) == "critical_write"
             )
@@ -274,6 +297,8 @@ class MCPServer:
                             "action_id": action_id,
                             "requires_unlock": True,
                         }
+                    # Forward the verified credential; the command layer re-verifies it.
+                    proofs["password"] = str(pw)
                 except Exception as e:
                     return {"ok": False, "error": "proof_check_failed", "message": str(e), "action_id": action_id}
 
@@ -283,9 +308,11 @@ class MCPServer:
                 ui_context={
                     **ctx,
                     "source": "mcp",
-                    "actor": ctx.get("actor", "mcp"),
+                    "actor": actor,
                     "session_id": str(ctx.get("session_id") or ""),
-                    "unlocked": bool(requires_unlock),
+                    # No web session unlock over MCP: unlock is proven by the
+                    # verified service password forwarded in form_proofs.
+                    "unlocked": False,
                 },
                 idempotency_key=args.get("idempotency_key") or row.get("idempotency_key"),
                 source="mcp",
@@ -446,7 +473,7 @@ def create_fastmcp_server(*, server_name: str = "spms-mcp-readonly"):
 
         def _make(tool_name: str = tool_name, description: str = description):
             def _call(arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-                return server.call_tool(tool_name, arguments or {})
+                return server.call_tool(tool_name, arguments or {}, ctx={"actor": "mcp:fastmcp"})
 
             _call.__name__ = tool_name
             _call.__doc__ = description
@@ -547,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:
             print(json.dumps({"ok": False, "error": "invalid_args", "message": str(e)}))
             return 2
-        print(json.dumps(server.call_tool(ns.call, args), indent=2, sort_keys=True, default=str))
+        print(json.dumps(server.call_tool(ns.call, args, ctx={"actor": "mcp:cli"}), indent=2, sort_keys=True, default=str))
         return 0
 
     if ns.stdio:
@@ -569,13 +596,13 @@ def main(argv: list[str] | None = None) -> int:
                         if isinstance(req.get("arguments"), dict)
                         else (req.get("args") if isinstance(req.get("args"), dict) else {})
                     )
-                    resp = {"ok": True, "result": server.call_tool(name, arguments)}
+                    resp = {"ok": True, "result": server.call_tool(name, arguments, ctx={"actor": "mcp:stdio"})}
                 else:
                     # Convenience: treat {"name":...,"arguments":...} as call
                     name = str(req.get("name") or "").strip()
                     if name:
                         arguments = req.get("arguments") if isinstance(req.get("arguments"), dict) else {}
-                        resp = {"ok": True, "result": server.call_tool(name, arguments)}
+                        resp = {"ok": True, "result": server.call_tool(name, arguments, ctx={"actor": "mcp:stdio"})}
                     else:
                         resp = {"ok": False, "error": "unknown_method", "message": "Use method list_tools or call_tool"}
             except Exception as e:

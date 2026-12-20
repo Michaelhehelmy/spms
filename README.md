@@ -13,7 +13,7 @@ SPMS OS — local-first property management with a shared backend and a web fron
 - **Batch/lot traceability & FEFO:** inventory supports batch/lot tracking with received date/time, expiry date, remaining/received quantity, unit cost, supplier/reference/notes, status/expiry state, and movements. Supports **FEFO-aware** (First Expired, First Out) workflows, expiring/expired batch review, batch/lot lists, and barcode/SKU/lot trace (resolved item or lot with received/expiry/remaining and recent movements when available).
 - **Activities/trips:** register/book activities/excursions, track bookings/stats, and post charges to folios/invoices.
 - **Accounting, reports & analytics:** ledger, operational/financial reports and analytics/exports (as available in the app).
-- **Grounded assistant (read-only):** Web assistant answers from real app data/tools (ops, reports, guests/portfolios, reservations/balances, inventory including expiring batches, batch lists, barcode/lot trace, activities/bookings, integrity/health, and app version/update status). Assistant follows configured unlock/allowlist policy and remains read-only.
+- **Grounded assistant (read-first, guarded writes):** Web assistant answers from real app data/tools (ops, reports, guests/portfolios, reservations/balances, inventory including expiring batches, batch lists, barcode/lot trace, activities/bookings, integrity/health, and app version/update status). When writes are enabled it can also *propose* a small set of write actions (POS item, walk-in sale, reservation payment, activity booking, reservation, order create/pay/status), but nothing executes without an explicit Allow, server-verified proofs, and idempotent execution. Assistant access follows the configured unlock/allowlist policy.
 - **Integrity & health:** read-only ledger/data integrity checks in-app, CLI **doctor** (`python -m app_core.doctor`), safe backup/verify helpers, and web liveness/readiness probes `GET /health`, `GET /healthz`, `GET /readyz`.
 - **Issue reporting (privacy-first):** Web **Report issue** (`/support/report`) and CLI **`python -m app_core.support`** generate sanitized diagnostics (no passwords/secrets/tokens/CSRF/session/recovery codes or DB/guest/payment records), let you review/edit details, download/copy Markdown or JSON reports (including device/OS info and recent in-app steps), open a prefilled GitHub issue, or upload the downloaded JSON report via the landing page (if configured) so it can be delivered to maintainers. Unhandled web errors show a friendly “Report this issue” page with prefilled context.
 - **In-app updates (git installs):** **Settings → App updates** supports **Check for updates**, changelog/commit details, and **Apply/Update** via **git fast-forward**. Local source changes must be committed/stashed/discarded before apply.
@@ -173,7 +173,7 @@ python launcher.py --web --host 127.0.0.1 --port 8000
 PYTHONPATH=src python -m uvicorn ui.web.server:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-`pyproject.toml` also defines extras/scripts (`.[web]`, `.[dev]`, `property-manager`, `pm`, etc.) for packaging workflows.
+`pyproject.toml` also defines extras/scripts (`.[dev]`, `.[assistant-ml]`, `.[assistant-onnx]`, `.[assistant-llm]`, `.[all]`, `property-manager`, `pm`, etc.) for packaging workflows.
 
 ## Web deployment essentials
 
@@ -194,7 +194,7 @@ PYTHONPATH=src python -m uvicorn ui.web.server:app --host 127.0.0.1 --port 8000 
 - **CSRF:** all state-changing web requests (POST/PUT/PATCH/DELETE) are CSRF-protected (form tokens and/or header/middleware enforcement per request type).
 - **Super-password unlock:** sensitive/destructive/admin mutations require active unlock (super password) in addition to CSRF (financial/accounting operations, inventory/stock/batch/recipe/meal/activity changes, voids/refunds/cancels/deletes/modifications, exports/backups/seed/demo/settings changes, labels, protected downloads where applicable, etc.).
 - **Routine operational flows:** some front-desk/POS operations may remain usable with CSRF where appropriate, but policy-sensitive overrides/destructive actions remain gated by unlock.
-- **Assistant:** follows configured unlock/allowlist policy while remaining read-only and grounded.
+- **Assistant:** follows configured unlock/allowlist policy; read-first with guarded writes (proposal → Allow → server-verified proofs → idempotent execution) and never bypasses service proofs.
 - **Secrets & transport:** strong `PM_WEB_SECRET_KEY`, HTTPS/private networking for shared/remote access.
 - **Reference:** `docs/web_authz_matrix.md` is the authoritative route-group matrix for `ui/web`. See `docs/SECURITY.md` for hardening checklist.
 
@@ -270,7 +270,7 @@ See `docs/TROUBLESHOOTING.md`.
 
 ## More documentation
 
-- `assistant.md` — assistant capabilities, grounded/read-only behavior, evolution and plan.
+- `assistant.md` — assistant capabilities, read/write behavior and security model, evolution and plan.
 - `docs/PACKAGING.md` — packaging/distribution formats, modularization boundaries, and implementation roadmap/status.
 - `docs/OBSERVABILITY.md` — metrics endpoint, Prometheus alerts, SLOs, logs, runbook index.
 - `docs/SAAS_BETA.md` — hosted-beta checklist and legal/compliance outlines.

@@ -3,7 +3,7 @@
 import pytest
 from app_core import services
 from app_core.db import connect
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def test_add_pos_item(clean_db):
@@ -74,9 +74,11 @@ def test_insufficient_stock_raises(clean_db):
         services.add_pos_item(rid, "Milk (1L)", 30, 35, 4)
 
 
-def test_negative_stock_allowed_by_default(clean_db):
+def test_negative_stock_allowed_when_enabled(clean_db):
+    # Issue #152 (P2-10): negative stock is opt-in (default false).
+    services.set_setting("allow_negative_stock", "true")
     rid = make_reservation()
-    # Default allow_negative_stock=true; item 4 has 24 units in seed
+    # item 4 has 24 units in seed
     services.add_pos_item(rid, "Milk (1L)", 30, 35, 4)
     after = connect().execute("SELECT stock_qty FROM inventory WHERE id=4").fetchone()["stock_qty"]
     assert after == -6

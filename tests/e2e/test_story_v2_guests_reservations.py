@@ -14,7 +14,7 @@ import pytest
 
 from playwright.sync_api import expect
 
-from conftest import TEST_PASSWORD
+from tests.e2e.conftest import TEST_PASSWORD
 from flows.common import assert_url_contains, ensure_demo_ready, maybe_caption, nav_click
 from flows.guests import edit_profile, open_directory, open_portfolio_from_directory, search as guest_search
 from flows.reservations import (

@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 38
 
 
 class TenantResolutionError(RuntimeError):
@@ -512,8 +512,124 @@ def _ensure_payments_idempotency_unique(conn: sqlite3.Connection) -> None:
         raise
 
 
+# Reservation statuses that never block a room (P2-1). Values are normalised
+# before comparison: lower-cased, trimmed, and spaces/underscores/hyphens
+# removed, so 'No Show', 'No-Show' and 'no_show' all match, as do 'Checked Out',
+# 'checked_out' and 'checkedout'. 'Deleted' is the app's soft-delete status
+# (delete_reservation keeps the row), so it must not block re-booking either.
+_RES_TERMINAL_STATUS_NORMALIZED = ("cancelled", "canceled", "noshow", "checkedout", "deleted")
+_RESERVATION_OVERLAP_COLUMNS = ("id", "room_id", "check_in_date", "check_out_date", "status")
+ROOM_OVERLAP_MESSAGE = "ROOM_OVERLAP"
+
+
+def _reservation_status_active_sql(prefix: str) -> str:
+    """SQL predicate: the reservation row in ``prefix`` is not terminal.
+
+    ``prefix`` is an internal constant ('NEW'/'r'), never user input.
+    """
+    values = ", ".join(f"'{v}'" for v in _RES_TERMINAL_STATUS_NORMALIZED)
+    return (
+        f"lower(replace(replace(replace(trim(COALESCE({prefix}.status, '')), ' ', ''), '_', ''), '-', '')) "
+        f"NOT IN ({values})"
+    )
+
+
+def _reservation_overlap_trigger_sql() -> tuple[str, str]:
+    """DDL for the P2-1 room double-booking guard triggers.
+
+    Both triggers ``RAISE(ABORT, 'ROOM_OVERLAP')`` -- the exact message the
+    application layer translates from ``sqlite3.IntegrityError`` into a friendly
+    "Room is already booked for these dates." message.
+
+    Overlap is half-open: ``NEW.check_in < existing.check_out AND
+    existing.check_in < NEW.check_out`` (the check-out day is free for the next
+    arrival). NULL/empty dates skip the check. Rows in terminal statuses never
+    block and are never blocked. The UPDATE trigger excludes the row being
+    updated (by ``OLD.id``) and only checks when room/dates/status actually
+    change, so unrelated edits (notes, rate) neither self-conflict nor trip over
+    historical overlaps already present in a legacy database.
+
+    Note: ``allow_overbooking`` is intentionally NOT honoured here. Triggers
+    cannot reliably read the settings table, so the DB guard stays strict and
+    overrides that setting; the application-level check remains the friendly
+    path (and the only place the setting can have effect).
+    """
+    new_active = _reservation_status_active_sql("NEW")
+    row_active = _reservation_status_active_sql("r")
+    insert_sql = f"""
+CREATE TRIGGER IF NOT EXISTS trg_reservations_room_overlap_insert
+BEFORE INSERT ON reservations
+FOR EACH ROW
+WHEN NEW.room_id IS NOT NULL
+ AND NEW.check_in_date IS NOT NULL AND NEW.check_in_date <> ''
+ AND NEW.check_out_date IS NOT NULL AND NEW.check_out_date <> ''
+ AND {new_active}
+ AND EXISTS (
+     SELECT 1 FROM reservations r
+     WHERE r.room_id = NEW.room_id
+       AND r.id IS NOT NEW.id
+       AND r.check_in_date IS NOT NULL AND r.check_in_date <> ''
+       AND r.check_out_date IS NOT NULL AND r.check_out_date <> ''
+       AND {row_active}
+       AND NEW.check_in_date < r.check_out_date
+       AND r.check_in_date < NEW.check_out_date
+ )
+BEGIN
+    SELECT RAISE(ABORT, '{ROOM_OVERLAP_MESSAGE}');
+END
+"""
+    update_sql = f"""
+CREATE TRIGGER IF NOT EXISTS trg_reservations_room_overlap_update
+BEFORE UPDATE ON reservations
+FOR EACH ROW
+WHEN NEW.room_id IS NOT NULL
+ AND NEW.check_in_date IS NOT NULL AND NEW.check_in_date <> ''
+ AND NEW.check_out_date IS NOT NULL AND NEW.check_out_date <> ''
+ AND {new_active}
+ AND (NEW.room_id IS NOT OLD.room_id
+      OR NEW.check_in_date IS NOT OLD.check_in_date
+      OR NEW.check_out_date IS NOT OLD.check_out_date
+      OR NEW.status IS NOT OLD.status)
+ AND EXISTS (
+     SELECT 1 FROM reservations r
+     WHERE r.room_id = NEW.room_id
+       AND r.id IS NOT OLD.id
+       AND r.check_in_date IS NOT NULL AND r.check_in_date <> ''
+       AND r.check_out_date IS NOT NULL AND r.check_out_date <> ''
+       AND {row_active}
+       AND NEW.check_in_date < r.check_out_date
+       AND r.check_in_date < NEW.check_out_date
+ )
+BEGIN
+    SELECT RAISE(ABORT, '{ROOM_OVERLAP_MESSAGE}');
+END
+"""
+    return insert_sql, update_sql
+
+
+def _ensure_reservation_overlap_triggers(conn: sqlite3.Connection) -> None:
+    """Install the P2-1 room overlap guard triggers (idempotent).
+
+    Existing databases may already contain overlapping reservations: triggers
+    only guard future writes, so historical rows are left untouched and
+    creation never fails because of them.
+    """
+    if not _table_exists(conn, "reservations"):
+        return
+    cols = set(_table_columns(conn, "reservations"))
+    missing = set(_RESERVATION_OVERLAP_COLUMNS) - cols
+    if missing:
+        logger.warning(
+            "Skipping reservation overlap guard triggers; reservations is missing columns: %s",
+            ", ".join(sorted(missing)),
+        )
+        return
+    for sql in _reservation_overlap_trigger_sql():
+        conn.execute(sql)
+
+
 def ensure_runtime_indexes(conn=None):
-    """Create/ensure safe performance indexes for batch/traceability/reporting queries (idempotent)."""
+    """Create/ensure safe performance indexes and the reservation overlap guard (idempotent)."""
     own = conn is None
     if own:
         conn = connect()
@@ -534,6 +650,11 @@ def ensure_runtime_indexes(conn=None):
             except Exception:
                 # keep safe/idempotent: ignore index creation errors on partial/legacy states
                 pass
+        # P2-1: database-level double-booking guard on reservations. Installed
+        # here (not in _SCHEMA) so existing databases pick it up without a
+        # schema-version bump. Errors are not swallowed: a missing guard would
+        # silently re-open the double-booking hole.
+        _ensure_reservation_overlap_triggers(conn)
         # Payments idempotency must be UNIQUE: dedupe legacy duplicates and
         # replace the old non-unique index. Errors here are real and surface.
         _ensure_payments_idempotency_unique(conn)
@@ -1014,9 +1135,11 @@ CREATE TABLE payments (
     reference TEXT NOT NULL DEFAULT '',
     shift_id INTEGER,
     voided_at TEXT,
+    refund_of_payment_id INTEGER,
     at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     FOREIGN KEY (reservation_id) REFERENCES reservations(id),
-    FOREIGN KEY (shift_id) REFERENCES cash_shifts(id)
+    FOREIGN KEY (shift_id) REFERENCES cash_shifts(id),
+    FOREIGN KEY (refund_of_payment_id) REFERENCES payments(id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idempotency ON payments(idempotency_key) WHERE idempotency_key IS NOT NULL AND idempotency_key <> '';
 CREATE INDEX idx_payments_res ON payments(reservation_id);
@@ -2386,6 +2509,18 @@ def _migrate_to_37(conn):
     web_orders.apply_orders_payment_fields(conn)
 
 
+def _migrate_to_38(conn):
+    """v38: payments.refund_of_payment_id links a refund to the payment it refunds.
+
+    Nullable for legacy rows (older refunds have no link); new refunds set it so
+    over-refunds can be rejected per original payment and refunds are traceable.
+    """
+    if not _table_exists(conn, "payments"):
+        return
+    cols = _table_columns(conn, "payments")
+    _ensure_column(conn, "payments", "refund_of_payment_id", "INTEGER REFERENCES payments(id)", cols)
+
+
 def _snapshot_is_restorable(result: dict) -> bool:
     """True when a failed snapshot result still produced a usable backup copy.
 
@@ -2483,6 +2618,7 @@ def migrate():
                     _migrate_to_35(conn)
                     _migrate_to_36(conn)
                     _migrate_to_37(conn)
+                    _migrate_to_38(conn)
                     conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                     ensure_runtime_indexes(conn)
                     _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)

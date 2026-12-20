@@ -39,7 +39,7 @@ The plan is intentionally pragmatic:
 | SQLite local file, single writer, web must run `--workers 1` | `README.md`, `docs/DEPLOYMENT.md` | Must move to multi-tenant DB strategy (managed Postgres/MySQL or carefully designed D1/DO). |
 | Runtime data in local `PM_DATA_DIR` (DB/exports/invoices/backups) | `README.md`, `docs/DEPLOYMENT.md` | Move objects to R2/object storage; DB backups/export jobs become managed. |
 | CSRF, unlock/super-password, sensitive-action gates, safe downloads | `docs/ARCHITECTURE.md`, `docs/web_authz_matrix.md` | Preserve and extend for tenant users/RBAC/manual-payment/admin actions. |
-| Assistant grounded/read-only, training-data sharing opt-in | `assistant.md`, settings/routes | Keep grounding; add tenant-aware context boundaries and usage metering. |
+| Assistant grounded with guarded writes, training-data sharing opt-in | `assistant.md`, settings/routes | Keep grounding; add tenant-aware context boundaries and usage metering. |
 | Git FF-only in-app updates | `README.md`, `docs/UPDATES.md` | SaaS uses central CI/CD deploys and feature flags; self-hosted keeps git update path. |
 
 ## 5) Target product model

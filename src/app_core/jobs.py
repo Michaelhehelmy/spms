@@ -1074,12 +1074,69 @@ def start_job_worker_thread(
 
     Extra kwargs are forwarded to run_job_worker (once is not meaningful here
     and is ignored by the loop semantics if passed). Stop the worker via
-    ``thread.stop()`` or by setting ``thread.stop_event``. This only creates
-    the thread; it is NOT wired into server/app startup.
+    ``thread.stop()`` or by setting ``thread.stop_event``.
+
+    Production entry points should call :func:`start_default_job_worker`
+    instead: it adds the process-wide single-instance guard.
     """
     thread = _JobWorkerThread(queue, handlers, **kwargs)
     thread.start()
     return thread
+
+
+# Process-wide worker guard (P4-1): app factories run many times per process
+# (every test that builds an app, every create_app call), so starting a worker
+# must be idempotent. Only one worker thread is ever alive at a time.
+_shared_worker_lock = threading.Lock()
+_shared_worker_thread: threading.Thread | None = None
+
+
+def start_default_job_worker(
+    *,
+    queue: Any | None = None,
+    handlers: dict[str, Callable[[Job], Any]] | None = None,
+    **kwargs: Any,
+) -> threading.Thread | None:
+    """Start the shared daemon job worker at most once per process.
+
+    Returns the started thread, or ``None`` when a worker is already running.
+    ``queue`` defaults to the process-default queue and ``handlers`` to
+    :func:`default_job_handlers`. Extra kwargs are forwarded to
+    ``run_job_worker``.
+    """
+    global _shared_worker_thread
+    with _shared_worker_lock:
+        if _shared_worker_thread is not None and _shared_worker_thread.is_alive():
+            return None
+        thread = start_job_worker_thread(
+            queue if queue is not None else get_default_job_queue(),
+            dict(handlers) if handlers is not None else default_job_handlers(),
+            **kwargs,
+        )
+        _shared_worker_thread = thread
+        return thread
+
+
+def stop_default_job_worker(*, timeout: float = 2.0) -> bool:
+    """Stop the shared worker started by :func:`start_default_job_worker`.
+
+    Returns True when a thread was signalled. Idempotent; a later
+    ``start_default_job_worker`` call may start a fresh worker.
+    """
+    global _shared_worker_thread
+    with _shared_worker_lock:
+        thread = _shared_worker_thread
+        _shared_worker_thread = None
+    if thread is None:
+        return False
+    stop = getattr(thread, "stop", None)
+    if callable(stop):
+        stop()
+    elif hasattr(thread, "stop_event"):
+        thread.stop_event.set()
+    if thread is not threading.current_thread():
+        thread.join(timeout=max(float(timeout or 0), 0.0))
+    return True
 
 
 # ── Usage-counter reconciliation (Phase 3.6) ──────────────────────────────
@@ -1325,6 +1382,8 @@ __all__ = [
     "reset_default_job_queue_for_tests",
     "run_job_worker",
     "start_job_worker_thread",
+    "start_default_job_worker",
+    "stop_default_job_worker",
     "reconcile_usage_counters",
     "default_job_handlers",
     "enqueue_nightly_maintenance",

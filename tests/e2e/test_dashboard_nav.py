@@ -74,6 +74,8 @@ def test_mobile_viewport(e2e_server, browser, setup_app, unlock):
         page.goto(base + "/setup", wait_until="domcontentloaded")
         page.fill('input[name="display_name"]', "E2E Property")
         page.select_option('select[name="animation"]', "reveal")
+        if page.locator('input[name="password"]').count() > 0:
+            page.fill('input[name="password"]', "e2e-pass-123")
         page.click('button[type="submit"]:not(.ghost)')
         page.wait_for_url(lambda url: url == f"{base}/", timeout=30000)
         page.goto(base + "/unlock", wait_until="domcontentloaded")

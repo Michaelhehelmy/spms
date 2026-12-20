@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from app_core import services
-from app_core.assistant.workflow_engine import WorkflowEngine, WorkflowState
 from app_core.services import read_models
 from app_core.signature_compat import accepts_keyword, has_keyword_parameter, has_var_keyword, inspect_parameters
 
@@ -16,15 +15,6 @@ def test_signature_compat_inspectable_failure():
     assert not has_var_keyword(f)
     def kw(**kw): pass
     assert has_var_keyword(kw) and accepts_keyword(kw, "x")
-
-
-def test_workflow_no_gate_and_terminal():
-    eng = WorkflowEngine()
-    st = WorkflowState(skill_id="s", current_state="x")
-    assert eng._evaluate_gate(None, st, {}) == (True, "ok")
-    brain = {"skills": [{"id": "s", "states": {"done": {"terminal": True}}, }]}
-    st = WorkflowState(skill_id="s", current_state="done"); out = eng.advance(brain, st, event="x")
-    assert out.status == "completed" and out.history[-1]["event"] == "complete"
 
 
 def test_trace_barcode_requires_code():

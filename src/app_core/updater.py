@@ -11,10 +11,12 @@ import json
 import os
 import re
 import subprocess
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -62,6 +64,14 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
         return default
 
 
+def _redact_git_text(text: Any) -> str:
+    """Redact remote credentials from git output (stdout/stderr/errors)."""
+    try:
+        return _redact_remote_url(str(text or "")) or ""
+    except Exception:
+        return "<redacted>"
+
+
 def _run_git(args: list[str], cwd: Path | None = None, timeout: int = 20) -> tuple[int, str, str]:
     cwd = cwd or _project_root()
     t = _clamp_int(timeout, 20, 1, 300)
@@ -79,13 +89,13 @@ def _run_git(args: list[str], cwd: Path | None = None, timeout: int = 20) -> tup
             check=False,
             env=env,
         )
-        return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+        return p.returncode, _redact_git_text((p.stdout or "").strip()), _redact_git_text((p.stderr or "").strip())
     except FileNotFoundError:
         return 127, "", "git not found"
     except subprocess.TimeoutExpired:
         return 124, "", f"git command timed out after {t}s"
     except Exception as e:
-        return 1, "", str(e)
+        return 1, "", _redact_git_text(e)
 
 
 def _redact_remote_url(url: str | None) -> str | None:
@@ -249,42 +259,67 @@ def auto_update_checks_enabled() -> bool:
         return True
 
 
-def get_cached_update_notice(force: bool = False, timeout: int = 8) -> dict[str, Any]:
-    """Cached update notification for web UI. Checks git commits and/or latest release.
-
-    Polling-based (no push infra): callers should invoke periodically/on startup when online.
-    """
-    now = time.time()
-    interval = _default_update_interval_sec()
-    if not force and _UPDATE_CACHE.get("result") is not None and interval > 0:
-        if (now - float(_UPDATE_CACHE.get("checked_at_ts") or 0.0)) < interval:
-            return _UPDATE_CACHE["result"]
-
-    local = get_local_state()
-    notice: dict[str, Any] = {
+def _new_update_notice(now: float | None = None) -> dict[str, Any]:
+    return {
         "ok": True,
         "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "checked_at_ts": now,
+        "checked_at_ts": time.time() if now is None else now,
         "update_available": False,
         "kind": "none",  # git|release|none
         "message": "",
         "url": f"{REPO_URL}/releases/latest",
         "latest_release": None,
         "git": None,
-        "local": local,
+        "local": None,
         "error": None,
     }
 
-    if not auto_update_checks_enabled() and not force:
-        notice["message"] = "Automatic update checks are disabled."
-        _UPDATE_CACHE["checked_at_ts"] = now
-        _UPDATE_CACHE["result"] = notice
+
+def _notice_cache_fresh(now: float | None = None) -> bool:
+    interval = _default_update_interval_sec()
+    if interval <= 0 or _UPDATE_CACHE.get("result") is None:
+        return False
+    age = (time.time() if now is None else now) - float(_UPDATE_CACHE.get("checked_at_ts") or 0.0)
+    return age < interval
+
+
+def _remaining_timeout(deadline: float) -> int:
+    """Clamped seconds left before a hard deadline (min 1s for the network client)."""
+    return max(1, min(30, int(deadline - time.monotonic())))
+
+
+def get_cached_update_notice(force: bool = False, timeout: int = 8) -> dict[str, Any]:
+    """Cached update notification for web UI.
+
+    Non-force calls are cache-only and never touch the network: they return the
+    cached notice (even when stale) or a local placeholder, so render paths
+    cannot block on git/network checks. Use ``force=True`` for a synchronous
+    check or :func:`maybe_refresh_update_notice` to refresh in the background.
+    """
+    now = time.time()
+    cached = _UPDATE_CACHE.get("result")
+    if not force:
+        if cached is not None:
+            return cached
+        notice = _new_update_notice(now)
+        notice["local"] = get_local_state()
+        if not auto_update_checks_enabled():
+            notice["message"] = "Automatic update checks are disabled."
+        else:
+            notice["message"] = "Update check pending."
+            notice["pending"] = True
         return notice
+
+    # Force path: bounded network work with a hard overall deadline.
+    deadline = time.monotonic() + _clamp_int(timeout, 8, 2, 30)
+    local = get_local_state()
+    notice: dict[str, Any] = _new_update_notice(now)
+    notice["local"] = local
 
     # Prefer git-based check when in a git repo (source/dev installs)
     try:
         if local.get("is_git_repo"):
-            git = check_for_updates(timeout=timeout)
+            git = check_for_updates(timeout=_remaining_timeout(deadline))
             notice["git"] = {
                 "ok": git.get("ok"),
                 "update_available": bool(git.get("update_available")),
@@ -308,7 +343,7 @@ def get_cached_update_notice(force: bool = False, timeout: int = 8) -> dict[str,
 
     # Also check latest release (useful for packaged/native installs and release notifications)
     try:
-        rel = get_latest_release(timeout=timeout)
+        rel = get_latest_release(timeout=_remaining_timeout(deadline))
         notice["latest_release"] = {
             "tag_name": rel.get("tag_name"),
             "name": rel.get("name"),
@@ -348,6 +383,48 @@ def get_cached_update_notice(force: bool = False, timeout: int = 8) -> dict[str,
     _UPDATE_CACHE["checked_at_ts"] = now
     _UPDATE_CACHE["result"] = notice
     return notice
+
+
+def refresh_update_notice(timeout: int = 8) -> dict[str, Any]:
+    """Synchronously refresh the cached notice (network path; keep off render paths)."""
+    return get_cached_update_notice(force=True, timeout=timeout)
+
+
+_UPDATE_CHECK_LOCK = threading.Lock()
+_UPDATE_CHECK_IN_FLIGHT = False
+
+
+def update_check_in_flight() -> bool:
+    with _UPDATE_CHECK_LOCK:
+        return _UPDATE_CHECK_IN_FLIGHT
+
+
+def maybe_refresh_update_notice(timeout: int = 8) -> bool:
+    """Start a background refresh when the cache is missing/stale; never blocks.
+
+    Returns True when a refresh thread was started. Render paths should call
+    this instead of forcing a synchronous git/network check.
+    """
+    global _UPDATE_CHECK_IN_FLIGHT
+    if not auto_update_checks_enabled() or _notice_cache_fresh():
+        return False
+    with _UPDATE_CHECK_LOCK:
+        if _UPDATE_CHECK_IN_FLIGHT:
+            return False
+        _UPDATE_CHECK_IN_FLIGHT = True
+
+    def _worker() -> None:
+        global _UPDATE_CHECK_IN_FLIGHT
+        try:
+            get_cached_update_notice(force=True, timeout=timeout)
+        except Exception:
+            pass
+        finally:
+            with _UPDATE_CHECK_LOCK:
+                _UPDATE_CHECK_IN_FLIGHT = False
+
+    threading.Thread(target=_worker, name="spms-update-check", daemon=True).start()
+    return True
 
 
 def check_for_updates(branch: str = DEFAULT_BRANCH, limit: int = 20, timeout: int = 12) -> dict[str, Any]:
@@ -463,6 +540,143 @@ def check_for_updates(branch: str = DEFAULT_BRANCH, limit: int = 20, timeout: in
     return result
 
 
+_UPDATE_LOCK_FILENAME = "update.lock"
+
+
+class MaintenanceLockBusy(RuntimeError):
+    """Another maintenance/update operation already holds the lock."""
+
+
+@contextmanager
+def _maintenance_lock(name: str = _UPDATE_LOCK_FILENAME):
+    """Exclusive, non-blocking file lock under DATA_DIR for update/maintenance work.
+
+    Runtime data lives in DATA_DIR (never tracked by git), so the lock file is
+    untouched by the update itself and serializes concurrent update attempts
+    across threads/processes.
+    """
+    lock_dir = Path(paths.DATA_DIR)
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / name
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    locked = False
+    try:
+        try:
+            if os.name == "nt":  # pragma: no cover - exercised on Windows installs
+                import msvcrt
+
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError as exc:
+            raise MaintenanceLockBusy(
+                f"Another update or maintenance task is already running (lock: {lock_path})."
+            ) from exc
+        try:
+            os.ftruncate(fd, 0)
+            os.write(fd, f"pid={os.getpid()}\n".encode("ascii", "ignore"))
+        except OSError:
+            pass
+        yield lock_path
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":  # pragma: no cover - exercised on Windows installs
+                    import msvcrt
+
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(fd)
+
+
+def _runtime_db_has_data(path: Path) -> bool:
+    """True when the runtime DB exists and holds at least one user table.
+
+    An empty/schema-less SQLite file has no runtime data worth protecting;
+    anything that cannot be inspected is treated as data (fail closed).
+    """
+    import sqlite3
+
+    conn = None
+    try:
+        conn = sqlite3.connect(str(path), timeout=2.0)
+        row = conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchone()
+        return bool(row and int(row[0]) > 0)
+    except Exception:
+        return True
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _pre_update_backup() -> dict[str, Any]:
+    """Verified backup of runtime data before the source tree is mutated.
+
+    A missing or empty runtime DB means there is nothing to protect yet
+    (ok/skipped); every other failure is fatal for the caller.
+    """
+    try:
+        from . import db as _db
+
+        source = Path(_db.effective_db_path())
+        if not source.exists():
+            return {"ok": True, "skipped": True, "reason": f"no runtime database at {source}"}
+        if not _runtime_db_has_data(source):
+            return {"ok": True, "skipped": True, "reason": f"runtime database at {source} is empty"}
+        from . import doctor
+
+        backup = doctor.create_backup()
+    except Exception as exc:
+        return {"ok": False, "error": _redact_git_text(exc)}
+    return {
+        "ok": bool(backup.get("ok")),
+        "backup_path": backup.get("backup_path"),
+        "sha256": backup.get("sha256"),
+        "verified": bool((backup.get("verified") or {}).get("ok")),
+        "error": _redact_git_text(backup.get("error") or backup.get("warning")),
+    }
+
+
+def _apply_update_locked(branch: str, root: Path, res: dict[str, Any]) -> dict[str, Any]:
+    backup = _pre_update_backup()
+    res["backup"] = backup
+    if not backup.get("ok"):
+        res["error"] = f"Pre-update backup failed: {backup.get('error') or 'unknown error'}"
+        res["local_after"] = get_local_state()
+        return res
+    for name, args in [
+        ("fetch", ["fetch", "--prune", "origin", branch, "--tags"]),
+        ("pull", ["pull", "--ff-only", "origin", branch]),
+    ]:
+        rc, out, err = _run_git(args, cwd=root, timeout=180)
+        res["steps"].append({"step": name, "rc": rc, "stdout": out, "stderr": err})
+        if rc != 0:
+            msg = err or out or f"{name} failed"
+            res["error"] = f"Update failed during {name}: {msg}"
+            res["local_after"] = get_local_state()
+            return res
+
+    res["ok"] = True
+    res["restart_required"] = True
+    res["local_after"] = get_local_state()
+    return res
+
+
 def apply_update(branch: str = DEFAULT_BRANCH) -> dict[str, Any]:
     """Safely update a git-based install (fast-forward only). Preserves data dirs/DB."""
     local = get_local_state()
@@ -479,7 +693,7 @@ def apply_update(branch: str = DEFAULT_BRANCH) -> dict[str, Any]:
             "property_manager.db / exports / invoices (ignored runtime data)",
         ],
         "notes": [
-            "Safety: create and verify a backup before applying updates (doctor --backup / --verify-backup).",
+            "A verified pre-update backup is created automatically; the update aborts if it fails.",
             "Update uses 'git pull --ff-only' and does not modify ignored runtime data (DB, exports, invoices, PM_DATA_DIR).",
             "Stop or schedule a maintenance window if needed; run web with --workers 1 (SQLite).",
             "Restart the app/service after a successful update and run doctor/health checks.",
@@ -505,19 +719,9 @@ def apply_update(branch: str = DEFAULT_BRANCH) -> dict[str, Any]:
             f"Current branch is '{local.get('branch')}'; update will fetch/pull origin/{branch} via fast-forward only."
         )
 
-    for name, args in [
-        ("fetch", ["fetch", "--prune", "origin", branch, "--tags"]),
-        ("pull", ["pull", "--ff-only", "origin", branch]),
-    ]:
-        rc, out, err = _run_git(args, cwd=root, timeout=180)
-        res["steps"].append({"step": name, "rc": rc, "stdout": out, "stderr": err})
-        if rc != 0:
-            msg = err or out or f"{name} failed"
-            res["error"] = f"Update failed during {name}: {msg}"
-            res["local_after"] = get_local_state()
-            return res
-
-    res["ok"] = True
-    res["restart_required"] = True
-    res["local_after"] = get_local_state()
-    return res
+    try:
+        with _maintenance_lock():
+            return _apply_update_locked(branch, root, res)
+    except MaintenanceLockBusy as e:
+        res["error"] = str(e)
+        return res

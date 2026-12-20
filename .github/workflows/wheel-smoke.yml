@@ -38,7 +38,9 @@ jobs:
           import app_core, ui.web.server
           print("imports ok:", app_core.__name__)
           PY
-          "$RUNNER_TEMP/smoke/bin/python" -m app_core.doctor --json > "$RUNNER_TEMP/doctor.json" || true
+          rc=0
+          "$RUNNER_TEMP/smoke/bin/python" -m app_core.doctor --json > "$RUNNER_TEMP/doctor.json" || rc=$?
+          echo "doctor exit code: $rc (JSON contract is asserted below)"
           python - "$RUNNER_TEMP/doctor.json" <<'PY'
           import json, sys
           report = json.load(open(sys.argv[1]))

@@ -99,21 +99,57 @@ def ensure_data_dirs() -> None:
     BASE_DIR = DATA_DIR
 
 
-def _tenant_slug(value: object) -> str:
-    """Filesystem-safe tenant slug via app_core.tenant (lazy: avoid cycles)."""
-    try:
-        from app_core.tenant import safe_tenant_slug
+class TenantPathError(RuntimeError):
+    """Raised when a tenant id cannot be mapped to a tenant data directory.
 
-        return safe_tenant_slug(value)
-    except Exception:
-        return ""
+    The mapping is only defined for canonical tenant keys (see
+    ``app_core.tenant.is_canonical_tenant_key``). Callers must handle this
+    explicitly instead of silently reading/writing the default tenant's data.
+    """
+
+
+def _tenant_slug(value: object) -> str:
+    """Filesystem-safe tenant slug via app_core.tenant (lazy: avoid cycles).
+
+    Resolution errors are deliberately NOT swallowed here: tenant_data_dir
+    decides what a failed resolution means. The import is lazy to avoid an
+    import cycle between paths and tenant.
+    """
+    from app_core.tenant import safe_tenant_slug
+
+    return safe_tenant_slug(value)
 
 
 def tenant_data_dir(tenant_id: object = None) -> Path:
-    """Data root for a tenant: default tenant uses DATA_DIR itself."""
-    slug = _tenant_slug(tenant_id)
-    if not slug or slug == "local-default":
+    """Data root for a tenant: the default tenant uses DATA_DIR itself.
+
+    Canonicalization rule: a non-default tenant id maps to
+    ``DATA_DIR/tenants/<slug>`` only when it already is a canonical slug
+    (``safe_tenant_slug(tenant_id) == tenant_id``). The mapping is then the
+    identity, so it is injective and ``a:b`` can never share a directory with
+    ``a-b``. Anything else raises TenantPathError instead of falling back to
+    the default tenant's data directory.
+    """
+    raw = "" if tenant_id is None else str(tenant_id).strip()
+    if not raw:
         return Path(DATA_DIR)
+    from app_core.tenant import DEFAULT_TENANT_ID, is_canonical_tenant_key
+
+    slug = _tenant_slug(raw)
+    if not slug:
+        raise TenantPathError(f"Cannot resolve a tenant slug from {tenant_id!r}")
+    if slug == DEFAULT_TENANT_ID:
+        if raw == DEFAULT_TENANT_ID:
+            return Path(DATA_DIR)
+        raise TenantPathError(
+            f"Tenant id {tenant_id!r} maps to the default tenant slug {DEFAULT_TENANT_ID!r}; "
+            "refusing to serve the default tenant's data"
+        )
+    if not is_canonical_tenant_key(raw):
+        raise TenantPathError(
+            f"Tenant id {tenant_id!r} is not a canonical slug (would map to {slug!r}); "
+            "refusing an ambiguous tenant data directory"
+        )
     return Path(DATA_DIR) / "tenants" / slug
 
 

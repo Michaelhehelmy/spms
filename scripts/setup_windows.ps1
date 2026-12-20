@@ -277,7 +277,8 @@ function Ensure-Venv-And-Deps([string]$py) {
   if ($SkipWeb -eq '0') { $doRuntime = $true }
 
   if ($doRuntime -and (Test-Path (Join-Path $InstallDir 'requirements.txt'))) {
-    Log "Installing runtime dependencies (requirements.txt, web-only app)..."
+    # No hash-pinned Windows lockfile exists yet: this install is UNVERIFIED/unpinned.
+    Warn "Installing runtime dependencies from unpinned requirements.txt (no hash-pinned Windows lockfile exists)."
     & $venvPy -m pip install -r requirements.txt
     if ($LASTEXITCODE -ne 0) {
       Warn "Runtime dependency installation failed. SPMS requires web dependencies (FastAPI/Uvicorn/Jinja2/etc.)."
@@ -314,8 +315,19 @@ function Ensure-Venv-And-Deps([string]$py) {
   if ($RunTests) {
     Log "Running tests..."
     $env:PYTHONPATH = "$(Join-Path $InstallDir 'src');$InstallDir$([IO.Path]::PathSeparator)$($env:PYTHONPATH)"
-    & $venvPy -m pytest -c tests/pytest.ini
-    if ($LASTEXITCODE -ne 0) { Warn "Tests failed." }
+    & $venvPy -m pytest --version *> $null
+    if ($LASTEXITCODE -ne 0) {
+      Warn "RUN_TESTS=1 but pytest is not installed; installing dev/test dependencies (best-effort)..."
+      if (Test-Path (Join-Path $InstallDir 'requirements-dev.txt')) {
+        & $venvPy -m pip install -r requirements-dev.txt
+      } else {
+        & $venvPy -m pip install 'pytest>=7.0' 'httpx>=0.24'
+      }
+      if ($LASTEXITCODE -ne 0) { Warn "Could not install dev/test dependencies." }
+    }
+    # Repo-root pytest.ini is the real config (testpaths=tests); there is no tests/pytest.ini.
+    & $venvPy -m pytest -q
+    if ($LASTEXITCODE -eq 0) { Log "Tests passed." } else { Warn "Tests failed." }
   }
 }
 

@@ -70,7 +70,7 @@ def test_mcp_idempotent_add_pos_item_write_e2e(clean_db, monkeypatch):
 
     confirm1 = server.call_tool(
         "confirm_action",
-        {"action_id": action_id, "idempotency_key": idem},
+        {"action_id": action_id, "idempotency_key": idem, "confirm": True},
         ctx={"source": "mcp_test", "actor": "tester", "session_id": "sess-mcp-e2e"},
     )
     assert confirm1["ok"] is True, confirm1
@@ -85,7 +85,7 @@ def test_mcp_idempotent_add_pos_item_write_e2e(clean_db, monkeypatch):
     # Replay same action with same idempotency key - must not create duplicate POS line
     confirm2 = server.call_tool(
         "confirm_action",
-        {"action_id": action_id, "idempotency_key": idem},
+        {"action_id": action_id, "idempotency_key": idem, "confirm": True},
         ctx={"source": "mcp_test", "actor": "tester", "session_id": "sess-mcp-e2e"},
     )
     assert confirm2["ok"] is True, confirm2

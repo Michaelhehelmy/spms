@@ -1,4 +1,4 @@
-"""tests/e2e/test_reservations.py — reservations create/detail/folio flows (app issue #42).
+"""tests/e2e/test_e2e_reservations.py — reservations create/detail/folio flows (app issue #42).
 
 Covers: create reservation via UI form, reservation detail page + folio,
 check-in/check-out buttons, record payment, and the "Get pricing quote" flow.

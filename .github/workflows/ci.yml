@@ -9,11 +9,27 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: Test (Python ${{ matrix.python-version }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12"]
+        include:
+          # Primary gate: hash-pinned Linux 3.12 lockfiles + coverage.
+          - os: ubuntu-latest
+            python-version: "3.12"
+            lock: cp312
+            coverage: true
+          # Minimum supported Python (requires-python >= 3.10), Linux lockfiles exist.
+          - os: ubuntu-latest
+            python-version: "3.10"
+            lock: cp310
+            coverage: false
+          # Windows has no hash-pinned lockfiles; see the install step below.
+          - os: windows-latest
+            python-version: "3.12"
+            lock: windows
+            coverage: false
     env:
       PYTHONPATH: src
     steps:
@@ -32,15 +48,44 @@ jobs:
             pyproject.toml
 
       - name: Install dependencies
+        shell: bash
         run: |
           python -m pip install --require-hashes -r requirements/ci-bootstrap-tools.txt
-          case "${{ matrix.python-version }}" in
-            3.12) python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt -r requirements/dev-linux-cp312.txt -r requirements/e2e-linux-cp312.txt -r requirements/ci-numpy.txt -r requirements/ci-extra-tools.txt ;;
-            *) echo "Unsupported Python version for hash-pinned CI deps: ${{ matrix.python-version }}" >&2; exit 1 ;;
+          case "${{ matrix.lock }}" in
+            cp312)
+              python -m pip install --require-hashes \
+                -r requirements/runtime-linux-cp312.txt \
+                -r requirements/dev-linux-cp312.txt \
+                -r requirements/e2e-linux-cp312.txt \
+                -r requirements/ci-numpy.txt \
+                -r requirements/ci-extra-tools.txt
+              python -m playwright install --with-deps chromium firefox webkit
+              ;;
+            cp310)
+              # 3.10 has runtime/dev locks but no ci-extra-tools (psycopg cp312) lock;
+              # install only the extras the suite needs to import on this portability job.
+              python -m pip install --require-hashes \
+                -r requirements/runtime-linux-cp310.txt \
+                -r requirements/dev-linux-cp310.txt
+              # The cp310/cp311 locks predate PyJWT/Pillow and ci-extra-tools is
+              # cp312-only; install the handful of test extras unpinned. cp312
+              # remains the authoritative hash-pinned gate.
+              python -m pip install "numpy<2.3" "hypothesis>=6" "PyJWT[crypto]" "Pillow"
+              ;;
+            windows)
+              # No hash-pinned Windows lockfiles exist yet: install the flat,
+              # unpinned requirement sets (runtime + dev) plus test extras.
+              python -m pip install -r requirements.txt -r requirements-dev.txt
+              python -m pip install numpy hypothesis
+              ;;
+            *)
+              echo "Unsupported matrix lock: ${{ matrix.lock }}" >&2
+              exit 1
+              ;;
           esac
-          python -m playwright install --with-deps chromium firefox webkit
 
       - name: Basic syntax check
+        shell: bash
         run: |
           python -m py_compile launcher.py main.py
           PYTHONPATH=src python -m compileall -q src ui tests
@@ -60,34 +105,67 @@ jobs:
           echo "::endgroup::"
 
       - name: Run authz/invariant go-live checks (explicit)
+        if: matrix.lock == 'cp312'
         env:
           PM_WEB_SECRET_KEY: test-secret
           PYTHONPATH: src
+        shell: bash
         run: |
           echo "::group::AuthZ and invariant checks"
+          # The marker gate is a focused floor, not the whole security surface:
+          # markers currently live on the go-live invariant/web/p1-8 modules and
+          # the full suite below covers everything else. Guard against the
+          # selection silently becoming empty.
+          selected=0
+          selected="$(python -m pytest tests -q --collect-only -m "authz or invariant" --import-mode=importlib 2>/dev/null | grep -c '::')" || selected=0
+          if [ "${selected:-0}" -lt 10 ]; then
+            echo "Marker gate selected only ${selected} tests (expected >=10)." >&2
+            exit 1
+          fi
           python -m pytest tests -q --maxfail=20 --randomly-seed=1337 --import-mode=importlib -m "authz or invariant"
           echo "::endgroup::"
 
-      - name: Run full test suite
+      - name: Run full test suite (non-coverage matrix entries)
+        if: ${{ !matrix.coverage }}
         env:
           PM_WEB_SECRET_KEY: test-secret
           PYTHONPATH: src
+        shell: bash
         run: |
           echo "::group::Full test suite"
-          python -m pytest tests -q --maxfail=20 --randomly-seed=1337 --import-mode=importlib
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            # Windows has no hash-pinned lockfile and several tests assume POSIX.
+            # Collection is the blocking gate; execution is informational until
+            # those tests are ported (annotated, not silently swallowed).
+            python -m pytest tests -q --collect-only --import-mode=importlib > /dev/null
+            set +e
+            python -m pytest tests -q --maxfail=50 --randomly-seed=1337 --import-mode=importlib
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then
+              echo "::warning title=Windows test failures::Windows test execution is informational (POSIX-only tests pending port); Linux jobs are blocking."
+            fi
+          else
+            python -m pytest tests -q --maxfail=20 --randomly-seed=1337 --import-mode=importlib
+          fi
           echo "::endgroup::"
 
-      - name: Generate coverage report (enforced on 3.12)
-        if: matrix.python-version == '3.12'
+      - name: Full suite with branch-aware coverage gate
+        if: matrix.coverage
         env:
           PM_WEB_SECRET_KEY: test-secret
           PYTHONPATH: src
         run: |
           python -m pip install --require-hashes -r requirements/ci-pytest-cov.txt
-          python -m pytest tests -q --maxfail=20 --randomly-seed=1337 --import-mode=importlib --cov=src/app_core --cov=ui --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=95
+          # Single full-suite run for the primary gate: branch coverage with the
+          # floor from [tool.coverage.report] in pyproject.toml (85).
+          python -m pytest tests -q --maxfail=20 --randomly-seed=1337 --import-mode=importlib \
+            --cov=src/app_core --cov=ui --cov-branch \
+            --cov-report=term-missing --cov-report=xml:coverage.xml \
+            --cov-fail-under=85
 
       - name: Upload coverage artifacts
-        if: matrix.python-version == '3.12' && always() && hashFiles('coverage.xml') != ''
+        if: matrix.coverage && always() && hashFiles('coverage.xml') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: coverage-report-py${{ matrix.python-version }}

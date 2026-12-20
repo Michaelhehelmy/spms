@@ -60,11 +60,11 @@ def test_get_expiring_batches_includes_expired_active(clean_db):
 def test_create_inventory_batch_bad_quantity_and_cost(clean_db):
     item_id = _make_item("Beans", track_batches=0, shelf_life_days=None)
     with pytest.raises(ValueError, match="Quantity must be a number"):
-        services.create_inventory_batch(item_id=item_id, quantity="nope", unit_cost=1.0)
+        services.create_inventory_batch(item_id=item_id, quantity="nope", unit_cost=1.0, password="testpass")
     with pytest.raises(ValueError, match="Quantity must be positive"):
-        services.create_inventory_batch(item_id=item_id, quantity=0, unit_cost=1.0)
+        services.create_inventory_batch(item_id=item_id, quantity=0, unit_cost=1.0, password="testpass")
     with pytest.raises(ValueError, match="Unit cost cannot be negative"):
-        services.create_inventory_batch(item_id=item_id, quantity=1, unit_cost=-1)
+        services.create_inventory_batch(item_id=item_id, quantity=1, unit_cost=-1, password="testpass")
 
     # ucost parse fallback (3866-3867) - bad unit_cost becomes 0.0
     b = services.create_inventory_batch(
@@ -73,8 +73,7 @@ def test_create_inventory_batch_bad_quantity_and_cost(clean_db):
         unit_cost="bad",  # triggers except -> 0.0
         received_at="2026-01-01 00:00:00",
         expiry_date="2099-01-01",
-        lot_code="LOT-BAD-COST",
-    )
+        lot_code="LOT-BAD-COST", password="testpass")
     bid = b["id"] if isinstance(b, dict) else b
     row = db.connect().execute("SELECT unit_cost FROM inventory_batches WHERE id=?", (bid,)).fetchone()
     assert float(row["unit_cost"]) == 0.0

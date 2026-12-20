@@ -93,8 +93,9 @@ def _patterns_match(patterns: list[Any] | None, value: str) -> bool:
     return False
 
 
-def load_property_rules() -> list[dict[str, Any]]:
-    raw = _norm(services.get_setting("assistant_property_rules", ""))
+def _parse_property_rules(raw: str) -> list[dict[str, Any]]:
+    """Parse property rules text (JSON array or ``effect: k=v; ...`` lines)."""
+    raw = _norm(raw)
     if not raw:
         return []
     # JSON array preferred
@@ -134,6 +135,10 @@ def load_property_rules() -> list[dict[str, Any]]:
         else:
             rules.append({"id": f"property-line-{i}", "effect": "ask", "reason": ln})
     return rules
+
+
+def load_property_rules() -> list[dict[str, Any]]:
+    return _parse_property_rules(services.get_setting("assistant_property_rules", ""))
 
 
 def load_policy_rules() -> list[dict[str, Any]]:
@@ -361,7 +366,8 @@ def list_policy_audit(limit: int = 100) -> list[dict[str, Any]]:
         return []
 
 
-def validate_policy_config(action_policy_json: str = "", property_rules: str = "") -> dict[str, Any]:
+def validate_policy_config(action_policy_json: str = "", property_rules: str | None = None) -> dict[str, Any]:
+    """Validate candidate policy config without persisting anything (P5-12)."""
     errors = []
     warnings = []
     rules = []
@@ -391,23 +397,19 @@ def validate_policy_config(action_policy_json: str = "", property_rules: str = "
                 "reason": _norm(r.get("reason")),
             }
         )
-    prop = load_property_rules() if property_rules is None else []
-    if property_rules is not None:
-        # temporarily parse by setting local? easier to parse directly
-        try:
-            old = services.get_setting("assistant_property_rules", "")
-            services.set_setting("assistant_property_rules", property_rules)
-            prop = load_property_rules()
-            services.set_setting("assistant_property_rules", old)
-        except Exception:
-            prop = []
+    # Pure parse of the candidate; the persisted setting is only read (never written).
+    current_property_rules = load_property_rules()
+    candidate_property_rules = (
+        list(current_property_rules) if property_rules is None else _parse_property_rules(property_rules)
+    )
     return {
         "ok": not errors,
         "errors": errors,
         "warnings": warnings,
         "rules": rules,
-        "property_rules": prop,
-        "effective_count": len(DEFAULT_SAFETY_RULES) + len(prop) + len(rules),
+        "property_rules": current_property_rules,
+        "candidate_property_rules": candidate_property_rules,
+        "effective_count": len(DEFAULT_SAFETY_RULES) + len(candidate_property_rules) + len(rules),
     }
 
 

@@ -9,6 +9,7 @@ import socket
 import re
 import difflib
 import json
+import logging
 import sqlite3
 import contextvars
 import csv
@@ -22,6 +23,8 @@ from .. import barcodes
 import sys as _sys
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
 
 
 @overload
@@ -623,16 +626,26 @@ def get_tax_config():
 
 
 def calculate_tax(net, nights):
+    """Tax breakdown for a net amount using Decimal ROUND_HALF_UP at 2dp.
+
+    Every component is quantized before gross is summed, so gross is exactly
+    the sum of the returned components (matching what ``_post`` stores).
+    Values are returned as floats for backward compatibility with callers.
+    """
+    from ..domain.money import quantize_money, to_decimal
+
     cfg = get_tax_config()
-    service = round(net * cfg["service_rate"], 2)
-    vat = round((net + service) * cfg["vat_rate"], 2)
-    city = round(nights * cfg["city_per_night"], 2)
+    net_d = quantize_money(net)
+    service_d = quantize_money(net_d * (to_decimal(cfg["service_rate"]) or 0))
+    vat_d = quantize_money((net_d + service_d) * (to_decimal(cfg["vat_rate"]) or 0))
+    city_d = quantize_money((to_decimal(nights) or 0) * (to_decimal(cfg["city_per_night"]) or 0))
+    gross_d = quantize_money(net_d + service_d + vat_d + city_d)
     return {
-        "net": round(net, 2),
-        "service": service,
-        "vat": vat,
-        "city_tax": city,
-        "gross": round(net + service + vat + city, 2),
+        "net": float(net_d),
+        "service": float(service_d),
+        "vat": float(vat_d),
+        "city_tax": float(city_d),
+        "gross": float(gross_d),
     }
 
 
@@ -665,6 +678,43 @@ def get_current_actor():
         return {}
 
 
+def _audit_insert(conn, action, target_type, target_id, details, actor, actor_user_id, actor_role, tenant_id):
+    """Insert one audit row, degrading to older column sets on legacy schemas."""
+    attempts = (
+        (
+            "INSERT INTO audit_log (action, target_type, target_id, details, actor, actor_user_id, actor_role, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                action,
+                target_type,
+                str(target_id),
+                details,
+                actor or "manager",
+                actor_user_id,
+                actor_role or "",
+                tenant_id,
+            ),
+        ),
+        (
+            "INSERT INTO audit_log (action, target_type, target_id, details, actor, actor_user_id, actor_role) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (action, target_type, str(target_id), details, actor or "manager", actor_user_id, actor_role or ""),
+        ),
+        (
+            "INSERT INTO audit_log (action, target_type, target_id, details) VALUES (?, ?, ?, ?)",
+            (action, target_type, str(target_id), details),
+        ),
+    )
+    last_exc = None
+    for sql, params in attempts:
+        try:
+            conn.execute(sql, params)
+            return
+        except sqlite3.OperationalError as exc:
+            # Legacy schema (missing tenant/actor columns): try the next shape.
+            last_exc = exc
+    if last_exc is not None:
+        raise last_exc
+
+
 def _audit(
     action,
     target_type="",
@@ -674,50 +724,47 @@ def _audit(
     actor_user_id=None,
     actor_role="",
 ):
-    try:
-        ctx = get_current_actor() or {}
-        # prefer explicit non-default actor context, else fall back to request/context actor
-        if (actor in (None, "", "manager")) and (actor_user_id is None) and (not actor_role) and ctx:
-            actor = cast(str | None, ctx.get("actor") or actor or "manager")
-            actor_user_id = ctx.get("actor_user_id") if ctx.get("actor_user_id") is not None else actor_user_id
-            actor_role = ctx.get("actor_role") or actor_role or ""
-        tenant_id = "local-default"
-        try:
-            from app_core.tenant import get_current_tenant_id
+    """Write an audit row, never silently dropping it.
 
-            tenant_id = get_current_tenant_id() or "local-default"
-        except Exception:
-            pass
-        with db.transaction() as conn:
-            try:
-                conn.execute(
-                    "INSERT INTO audit_log (action, target_type, target_id, details, actor, actor_user_id, actor_role, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        action,
-                        target_type,
-                        str(target_id),
-                        details,
-                        actor or "manager",
-                        actor_user_id,
-                        actor_role or "",
-                        tenant_id,
-                    ),
-                )
-            except Exception:
-                conn.execute(
-                    "INSERT INTO audit_log (action, target_type, target_id, details, actor, actor_user_id, actor_role) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (action, target_type, str(target_id), details, actor or "manager", actor_user_id, actor_role or ""),
-                )
+    Transaction semantics:
+    - Inside an open write transaction the row is inserted on that same
+      connection, so it commits or rolls back with the business operation. If
+      the insert fails we re-raise and the operation rolls back: a compliance
+      row that cannot be written must abort the write, not vanish.
+    - Outside a transaction the row gets its own transaction. A failure is
+      logged at error level with a traceback but not raised, because the
+      business write has already committed and must not be reported as failed.
+    """
+    ctx = get_current_actor() or {}
+    # prefer explicit non-default actor context, else fall back to request/context actor
+    if (actor in (None, "", "manager")) and (actor_user_id is None) and (not actor_role) and ctx:
+        actor = cast(str | None, ctx.get("actor") or actor or "manager")
+        actor_user_id = ctx.get("actor_user_id") if ctx.get("actor_user_id") is not None else actor_user_id
+        actor_role = ctx.get("actor_role") or actor_role or ""
+    tenant_id = "local-default"
+    try:
+        from app_core.tenant import get_current_tenant_id
+
+        tenant_id = get_current_tenant_id() or "local-default"
     except Exception:
-        # fallback for legacy schema/edge cases
-        try:
+        logger.debug("audit: could not resolve tenant id; using local-default", exc_info=True)
+    try:
+        in_caller_txn = bool(getattr(db.connect(), "in_transaction", False))
+    except Exception:
+        logger.error("audit: database connection unavailable for %s", action, exc_info=True)
+        return
+    try:
+        if in_caller_txn:
+            _audit_insert(
+                db.connect(), action, target_type, target_id, details, actor, actor_user_id, actor_role, tenant_id
+            )
+        else:
             with db.transaction() as conn:
-                conn.execute(
-                    "INSERT INTO audit_log (action, target_type, target_id, details) VALUES (?, ?, ?, ?)",
-                    (action, target_type, str(target_id), details),
-                )
-        except Exception:
-            pass
+                _audit_insert(conn, action, target_type, target_id, details, actor, actor_user_id, actor_role, tenant_id)
+    except Exception:
+        logger.error("audit write failed: action=%s target=%s:%s", action, target_type, target_id, exc_info=True)
+        if in_caller_txn:
+            raise
 
 
 def get_audit_log(limit=200):
@@ -987,8 +1034,25 @@ def _post(
     reverses_id=None,
     gross_override=None,
 ):
-    """Single ledger write. Returns the new row id."""
-    gross = round(gross_override, 2) if gross_override is not None else round(net + service + vat + city_tax, 2)
+    """Single ledger write. Returns the new row id.
+
+    Money: every component is quantized with Decimal ROUND_HALF_UP (2dp) before
+    it is stored, and gross is the exact sum of those stored components unless
+    an explicit ``gross_override`` is supplied (payments/expenses/asset rows
+    whose gross is not a tax breakdown). This keeps
+    ``gross == net + service + vat + city_tax`` for every stored row.
+    """
+    from ..domain.money import quantize_money
+
+    net_d = quantize_money(net)
+    service_d = quantize_money(service)
+    vat_d = quantize_money(vat)
+    city_d = quantize_money(city_tax)
+    gross_d = (
+        quantize_money(gross_override)
+        if gross_override is not None
+        else quantize_money(net_d + service_d + vat_d + city_d)
+    )
     cur.execute(
         """INSERT INTO general_ledger
         (at, ref_type, ref_id, entry_type, category, net, service, vat, city_tax, gross, method, description, reverses_id)
@@ -998,11 +1062,11 @@ def _post(
             ref_id,
             entry_type,
             category,
-            round(net, 2),
-            round(service, 2),
-            round(vat, 2),
-            round(city_tax, 2),
-            gross,
+            float(net_d),
+            float(service_d),
+            float(vat_d),
+            float(city_d),
+            float(gross_d),
             method,
             description,
             reverses_id,
@@ -1012,14 +1076,27 @@ def _post(
 
 
 def _reverse(cur, ref_type, ref_id, entry_type_filter=None):
-    """Reverse all active ledger rows for a given ref. Returns count."""
-    q = "SELECT * FROM general_ledger WHERE ref_type=? AND ref_id=? AND reverses_id IS NULL"
+    """Reverse all active ledger rows for a given ref exactly once.
+
+    Idempotent: rows that already have a reversal are skipped (NOT EXISTS on
+    ``reverses_id``), so retries and races cannot post a second reversal /
+    double refund. Returns the number of reversal rows that exist for the ref
+    after the call (existing ones included), matching the historical int
+    contract.
+    """
+    filter_sql = ""
+    orig_filter_sql = ""
     params = [ref_type, ref_id]
     if entry_type_filter:
         placeholders = ",".join("?" * len(entry_type_filter))
-        q += f" AND entry_type IN ({placeholders})"
+        filter_sql = f" AND entry_type IN ({placeholders})"
+        orig_filter_sql = f" AND orig.entry_type IN ({placeholders})"
         params.extend(entry_type_filter)
-    rows = cur.execute(q, params).fetchall()
+    rows = cur.execute(
+        "SELECT * FROM general_ledger gl WHERE ref_type=? AND ref_id=? AND reverses_id IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM general_ledger rev WHERE rev.reverses_id = gl.id)" + filter_sql,
+        params,
+    ).fetchall()
     for r in rows:
         _post(
             cur,
@@ -1036,7 +1113,12 @@ def _reverse(cur, ref_type, ref_id, entry_type_filter=None):
             reverses_id=r["id"],
             gross_override=-r["gross"],
         )
-    return len(rows)
+    existing = cur.execute(
+        "SELECT COUNT(*) FROM general_ledger rev JOIN general_ledger orig ON orig.id = rev.reverses_id"
+        " WHERE orig.ref_type=? AND orig.ref_id=? AND rev.reverses_id IS NOT NULL" + orig_filter_sql,
+        params,
+    ).fetchone()[0]
+    return int(existing or 0)
 
 
 def _net_types(base_types):
@@ -2326,19 +2408,40 @@ def create_booking_request(
             ),
         )
     _audit("booking_request_create", "booking_request", reference, f"rooms={avail['rooms_needed']} guests={avail['guests']}")
-    return get_booking_request(reference)
+    return _booking_request_full(reference)
+
+
+def _booking_request_full(reference):
+    """Full booking-request row (internal use: guest details, rooms, money)."""
+    row = db.connect().execute(
+        "SELECT * FROM booking_requests WHERE reference=?", (str(reference or "").strip(),)
+    ).fetchone()
+    return _booking_request_dict(row)
 
 
 def get_booking_request(reference, phone=None):
-    row = db.connect().execute("SELECT * FROM booking_requests WHERE reference=?", (str(reference or "").strip(),)).fetchone()
-    out = _booking_request_dict(row)
+    """Look up a booking request by reference.
+
+    P2-16: guest-identifying details are only returned when ``phone`` matches
+    the phone on the request (normalized via ``_norm_phone``). Without a phone
+    the result is a minimal status: reference, status and dates. A supplied but
+    non-matching phone returns ``None`` (the request is hidden).
+    """
+    out = _booking_request_full(reference)
     if out is None:
         return None
-    if phone is not None:
-        digits = "".join(ch for ch in str(phone or "") if ch.isdigit())
-        row_digits = "".join(ch for ch in str(out.get("guest_phone") or "") if ch.isdigit())
-        if not digits or digits != row_digits:
-            return None
+    if not phone:
+        return {
+            "reference": out.get("reference"),
+            "status": out.get("status"),
+            "check_in_date": out.get("check_in_date"),
+            "check_out_date": out.get("check_out_date"),
+            "phone_required": True,
+        }
+    digits = _norm_phone(phone)
+    row_digits = _norm_phone(out.get("guest_phone"))
+    if not digits or digits != row_digits:
+        return None
     return out
 
 
@@ -2353,9 +2456,37 @@ def list_booking_requests(status=None, limit=100):
     return [_booking_request_dict(r) for r in db.connect().execute(q, params).fetchall()]
 
 
+def _quoted_room_nightly_rates(rooms, quoted_nightly_subtotal, nights):
+    """Recover per-room nightly rates from a booking request's quoted subtotal.
+
+    The request persists only the aggregate room subtotal (sum of each room's
+    quoted effective nightly rate x nights), not the per-room split. Split it
+    proportionally to the rooms' current base prices; the last room absorbs
+    rounding so the sum is exactly the quoted subtotal. Legacy requests with a
+    zero quote fall back to each room's base price.
+    """
+    total_nightly = round(float(quoted_nightly_subtotal or 0) / max(1, int(nights or 1)), 2)
+    if total_nightly <= 0:
+        return [round(float(r["base_price"] or 0), 2) for r in rooms]
+    weights = [max(0.0, float(r["base_price"] or 0)) for r in rooms]
+    if sum(weights) <= 0:
+        weights = [1.0 for _ in rooms]
+    weight_sum = sum(weights)
+    rates = []
+    remaining = total_nightly
+    for idx, weight in enumerate(weights):
+        if idx == len(weights) - 1:
+            rate = round(max(0.0, remaining), 2)
+        else:
+            rate = round(total_nightly * weight / weight_sum, 2)
+            remaining = round(remaining - rate, 2)
+        rates.append(rate)
+    return rates
+
+
 def decide_booking_request(reference, approve, password):
     _require_super_password(password)
-    row = get_booking_request(reference)
+    row = _booking_request_full(reference)
     if row is None:
         raise ValueError("Booking request not found.")
     if str(row.get("status") or "") != "pending":
@@ -2363,43 +2494,112 @@ def decide_booking_request(reference, approve, password):
     decided_at = datetime.now().strftime(DATETIME_FMT)
     if not approve:
         with db.transaction() as conn:
-            conn.execute(
-                "UPDATE booking_requests SET status='rejected', decided_at=? WHERE reference=?", (decided_at, reference)
+            cur = conn.execute(
+                "UPDATE booking_requests SET status='rejected', decided_at=? WHERE reference=? AND status='pending'",
+                (decided_at, reference),
             )
+            if cur.rowcount == 0:
+                raise ValueError("Booking request was already decided.")
         _audit("booking_request_reject", "booking_request", reference, "")
-        return get_booking_request(reference)
-    reservation_ids = []
-    for room_id in row.get("room_ids") or []:
-        room = db.connect().execute("SELECT * FROM rooms WHERE id=?", (int(room_id),)).fetchone()
+        return _booking_request_full(reference)
+
+    # ---- pre-flight (read-only) -------------------------------------------
+    room_ids = []
+    for raw in row.get("room_ids") or []:
+        try:
+            room_ids.append(int(raw))
+        except (TypeError, ValueError):
+            raise ValueError(f"Room {raw} no longer exists.")
+    if not room_ids:
+        raise ValueError("Booking request has no rooms.")
+    rooms = []
+    for room_id in room_ids:
+        room = db.connect().execute("SELECT * FROM rooms WHERE id=?", (room_id,)).fetchone()
         if room is None:
             raise ValueError(f"Room {room_id} no longer exists.")
-        rid = create_reservation(
-            row["guest_name"],
-            "Website",
-            int(room_id),
-            None,
-            float(room["base_price"] or 0),
-            row["check_in_date"],
-            row["check_out_date"],
-            0.0,
-            booking_notes=f"Public booking {reference}",
-        )
-        if rid is None:
-            raise ValueError("Could not create reservation for booking request.")
-        reservation_ids.append(int(rid))
-    with db.transaction() as conn:
-        conn.execute(
-            "UPDATE booking_requests SET status='confirmed', decided_at=?, reservation_ids_json=? WHERE reference=?",
-            (decided_at, json.dumps(reservation_ids), reference),
-        )
+        rooms.append(room)
+    nights = int(row.get("nights") or 0)
+    if nights <= 0:
+        nights = _nights(row["check_in_date"], row["check_out_date"])
+    rates = _quoted_room_nightly_rates(rooms, row.get("nightly_subtotal"), nights)
+    prepared = []
+    for room, rate in zip(rooms, rates):
+        tax = calculate_charge_tax("accommodation", float(rate * nights), nights)
+        try:
+            snapshot = resolve_reservation_pricing(
+                int(room["id"]), None, row["check_in_date"], row["check_out_date"], float(rate), source="Website"
+            )
+            snapshot_json = json.dumps(snapshot, ensure_ascii=False)
+        except Exception:
+            snapshot_json = "{}"
+        prepared.append((room, float(rate), tax, snapshot_json))
+
+    # Resolve the guest without creating a row yet: guest creation happens
+    # inside the approval transaction so a failed approval leaves no trace.
+    guest_name = str(row.get("guest_name") or "").strip()
+    matches = find_guest_matches(guest_name, row.get("guest_phone") or "", row.get("guest_email") or "", threshold=0.95)
+    if matches:
+        gid, canon = int(matches[0]["id"]), matches[0]["name"]
+    else:
+        gid, canon = None, guest_name
+
+    reservation_ids = []
+    try:
+        # P2-2: one transaction for every room + the request status update.
+        # Any failure (overlap, OOO, missing room) rolls back all reservations.
+        with db.transaction() as conn:
+            current = conn.execute("SELECT status FROM booking_requests WHERE reference=?", (reference,)).fetchone()
+            if not current or str(current["status"] or "") != "pending":
+                raise ValueError("Booking request was already decided.")
+            if gid is None:
+                cur = conn.execute(
+                    "INSERT INTO guests (canonical_name, phone, email) VALUES (?, ?, ?)",
+                    (guest_name, str(row.get("guest_phone") or "").strip(), str(row.get("guest_email") or "").strip()),
+                )
+                gid = cur.lastrowid
+            for room, rate, tax, snapshot_json in prepared:
+                if not check_room_availability(
+                    int(room["id"]), row["check_in_date"], row["check_out_date"], conn=conn
+                ):
+                    raise ValueError(f"Room {room['room_number']} is already booked for these dates.")
+                rid = _insert_reservation_tx(
+                    conn,
+                    guest_id=gid,
+                    guest_name=canon,
+                    source="Website",
+                    source_detail="",
+                    market_segment="",
+                    room_id=int(room["id"]),
+                    rate_plan_id=None,
+                    agreed_nightly_rate=rate,
+                    tax=tax,
+                    check_in=row["check_in_date"],
+                    check_out=row["check_out_date"],
+                    notes=f"Public booking {reference}",
+                    booking_notes=f"Public booking {reference}",
+                    pricing_snapshot_json=snapshot_json,
+                )
+                reservation_ids.append(int(rid))
+            cur = conn.execute(
+                "UPDATE booking_requests SET status='confirmed', decided_at=?, reservation_ids_json=? "
+                "WHERE reference=? AND status='pending'",
+                (decided_at, json.dumps(reservation_ids), reference),
+            )
+            if cur.rowcount == 0:
+                raise ValueError("Booking request was already decided.")
+    except sqlite3.IntegrityError as exc:
+        if db.ROOM_OVERLAP_MESSAGE in str(exc):
+            raise ValueError("Room is already booked for these dates.") from exc
+        raise
     _audit("booking_request_confirm", "booking_request", reference, f"reservations={reservation_ids}")
-    return get_booking_request(reference)
+    return _booking_request_full(reference)
 
 
 def cancel_booking_request(reference, phone):
     """Guest-cancel a pending request (phone must match the request's phone)."""
-    row = get_booking_request(reference, phone=phone)
-    if row is None:
+    row = _booking_request_full(reference)
+    digits = _norm_phone(phone)
+    if row is None or not digits or digits != _norm_phone(row.get("guest_phone")):
         raise ValueError("Booking not found for the given phone.")
     if str(row.get("status") or "") != "pending":
         raise ValueError("Only pending booking requests can be cancelled online.")
@@ -2410,7 +2610,7 @@ def cancel_booking_request(reference, phone):
             (decided_at, reference),
         )
     _audit("booking_request_cancel", "booking_request", reference, "guest")
-    return get_booking_request(reference)
+    return _booking_request_full(reference)
 
 
 def public_availability_calendar(month: str):
@@ -2906,6 +3106,9 @@ STATUS_TRANSITIONS = {
 def _nights(ci, co):
     d1 = datetime.strptime(ci, DATE_FMT)
     d2 = datetime.strptime(co, DATE_FMT)
+    if d2 < d1:
+        raise ValueError("Check-out cannot be before check-in.")
+    # Same-day stays keep the historical 1-night minimum; reversed ranges are an error.
     return max(1, (d2 - d1).days)
 
 
@@ -2978,7 +3181,28 @@ def _room_has_active_block(room_id, ci, co, conn=None):
         return False
 
 
-def check_room_availability(room_id, ci, co, exclude_res_id=None):
+# Housekeeping statuses that take the room out of inventory regardless of the
+# reservation calendar. Compared case-insensitively and trimmed because these
+# strings are free-form in legacy databases ('out of order', 'Out Of Order').
+_UNAVAILABLE_HOUSEKEEPING_STATUSES = ("out of order", "out of service")
+
+
+def _room_housekeeping_unavailable(conn, room_id):
+    """True when the room is Out of Order / Out of Service (P2-14).
+
+    Also True when the room does not exist: an unknown room is never bookable.
+    """
+    row = conn.execute("SELECT housekeeping_status FROM rooms WHERE id=?", (int(room_id),)).fetchone()
+    if row is None:
+        return True
+    status = str(row["housekeeping_status"] or "").strip().lower()
+    return status in _UNAVAILABLE_HOUSEKEEPING_STATUSES
+
+
+def check_room_availability(room_id, ci, co, exclude_res_id=None, conn=None):
+    c = conn or db.connect()
+    if _room_housekeeping_unavailable(c, room_id):
+        return False
     q = """SELECT COUNT(*) FROM reservations WHERE room_id=?
            AND status IN ('Reserved','Checked In')
            AND NOT (check_out_date <= ? OR check_in_date >= ?)"""
@@ -2986,9 +3210,9 @@ def check_room_availability(room_id, ci, co, exclude_res_id=None):
     if exclude_res_id is not None:
         q += " AND id != ?"
         p.append(exclude_res_id)
-    if db.connect().execute(q, p).fetchone()[0] != 0:
+    if c.execute(q, p).fetchone()[0] != 0:
         return False
-    if _room_has_active_block(room_id, ci, co):
+    if _room_has_active_block(room_id, ci, co, conn=c):
         return False
     return True
 
@@ -3167,6 +3391,84 @@ def generate_housekeeping_tasks_for_dirty_rooms(due_at=""):
     return created
 
 
+def _insert_reservation_tx(
+    conn,
+    *,
+    guest_id,
+    guest_name,
+    source,
+    source_detail,
+    market_segment,
+    room_id,
+    rate_plan_id,
+    agreed_nightly_rate,
+    tax,
+    check_in,
+    check_out,
+    notes,
+    booking_notes,
+    pricing_snapshot_json,
+    deposit_amount=0.0,
+):
+    """INSERT a reservation (+ accommodation charge and optional deposit) on ``conn``.
+
+    The caller owns the transaction. Keeping this separate from
+    :func:`create_reservation` lets booking-request approval create every room
+    reservation atomically: any failure rolls all of them back. Room-overlap
+    aborts raised by the DB guard are translated by the callers.
+    """
+    cur = conn.execute(
+        """INSERT INTO reservations
+        (guest_id, guest_name, source, source_detail, market_segment, room_id, rate_plan_id, agreed_nightly_rate, tax_amount,
+         check_in_date, check_out_date, status, notes, booking_notes, pricing_snapshot_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Reserved', ?, ?, ?)""",
+        (
+            guest_id,
+            guest_name,
+            source,
+            source_detail,
+            market_segment,
+            room_id,
+            rate_plan_id,
+            agreed_nightly_rate,
+            tax["service"] + tax["vat"] + tax["city_tax"],
+            check_in,
+            check_out,
+            notes,
+            booking_notes,
+            pricing_snapshot_json,
+        ),
+    )
+    rid = cur.lastrowid
+    _post(
+        cur,
+        "RES",
+        rid,
+        "CHARGE",
+        "Accommodation",
+        tax["net"],
+        tax["service"],
+        tax["vat"],
+        tax["city_tax"],
+        "",
+        f"Accommodation Res #{rid} - {guest_name}",
+    )
+    if deposit_amount > 0:
+        # Atomic reservation + deposit + ledger share the canonical payment transaction.
+        _record_payment_tx(
+            conn,
+            rid,
+            deposit_amount,
+            "Cash",
+            notes="Deposit at booking",
+            payment_type="Deposit",
+            allocation_json={"accommodation": round(float(deposit_amount), 2)},
+            check_reservation=False,
+            ledger_description=f"Deposit Res #{rid}",
+        )
+    return rid
+
+
 def create_reservation(
     guest_name,
     source,
@@ -3208,9 +3510,25 @@ def create_reservation(
         raise ValueError(f"Stay must be at most {get_setting('max_nights')} nights.")
     if rate_plan_id is not None and not isinstance(rate_plan_id, int):
         rate_plan_id = None
-    allow_over = get_setting("allow_overbooking", "false") == "true"
-    if not allow_over and not check_room_availability(room_id, ci, co):
-        raise ValueError("Room is already booked for these dates.")
+    # P2-15: explicit existence checks. Legacy SQLite schemas do not enforce the
+    # reservations.room_id FK, so a bad id would otherwise create an orphan row.
+    if db.connect().execute("SELECT 1 FROM rooms WHERE id=?", (room_id,)).fetchone() is None:
+        raise ValueError("Room not found.")
+    if (
+        rate_plan_id is not None
+        and db.connect().execute("SELECT 1 FROM rate_plans WHERE id=?", (rate_plan_id,)).fetchone() is None
+    ):
+        raise ValueError("Rate plan not found.")
+    # P2-1: the DB overlap guard (db.py triggers) now always aborts overlapping
+    # active reservations, so `allow_overbooking` can no longer bypass a
+    # double-booking. The setting is warning-only: keep reading it so operators
+    # who still have it enabled see why it has no effect, but never skip the
+    # availability check or try to bypass the trigger.
+    if get_setting("allow_overbooking", "false") == "true":
+        logger.warning(
+            "allow_overbooking is enabled but the database room-overlap guard cannot be bypassed; "
+            "overlapping reservations will still be rejected."
+        )
     if guest_id is None:
         gid, canon, _ = find_or_create_guest(guest_name)
     else:
@@ -3239,56 +3557,36 @@ def create_reservation(
         require_limit = None
     if require_limit is not None:
         require_limit("reservations", requested=1, label="Reservation")
-    with db.transaction() as conn:
-        cur = conn.execute(
-            """INSERT INTO reservations
-            (guest_id, guest_name, source, source_detail, market_segment, room_id, rate_plan_id, agreed_nightly_rate, tax_amount,
-             check_in_date, check_out_date, status, notes, booking_notes, pricing_snapshot_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Reserved', ?, ?, ?)""",
-            (
-                gid,
-                canon,
-                source,
-                source_detail,
-                market_segment,
-                room_id,
-                rate_plan_id,
-                agreed_nightly_rate,
-                tax["service"] + tax["vat"] + tax["city_tax"],
-                ci,
-                co,
-                notes,
-                booking_notes,
-                pricing_snapshot_json,
-            ),
-        )
-        rid = cur.lastrowid
-        _post(
-            cur,
-            "RES",
-            rid,
-            "CHARGE",
-            "Accommodation",
-            tax["net"],
-            tax["service"],
-            tax["vat"],
-            tax["city_tax"],
-            "",
-            f"Accommodation Res #{rid} - {canon}",
-        )
-        if deposit_amount > 0:
-            # Atomic reservation + deposit + ledger share the canonical payment transaction.
-            _record_payment_tx(
+    try:
+        with db.transaction() as conn:
+            # P2-1: availability is checked INSIDE the write transaction.
+            # BEGIN IMMEDIATE serializes writers, so two concurrent creates for
+            # the same room/dates cannot both pass this check; the DB trigger
+            # is the final backstop if a writer bypasses this path.
+            if not check_room_availability(room_id, ci, co, conn=conn):
+                raise ValueError("Room is already booked for these dates.")
+            rid = _insert_reservation_tx(
                 conn,
-                rid,
-                deposit_amount,
-                "Cash",
-                notes="Deposit at booking",
-                payment_type="Deposit",
-                allocation_json={"accommodation": round(float(deposit_amount), 2)},
-                check_reservation=False,
-                ledger_description=f"Deposit Res #{rid}",
+                guest_id=gid,
+                guest_name=canon,
+                source=source,
+                source_detail=source_detail,
+                market_segment=market_segment,
+                room_id=room_id,
+                rate_plan_id=rate_plan_id,
+                agreed_nightly_rate=agreed_nightly_rate,
+                tax=tax,
+                check_in=ci,
+                check_out=co,
+                notes=notes,
+                booking_notes=booking_notes,
+                pricing_snapshot_json=pricing_snapshot_json,
+                deposit_amount=deposit_amount,
             )
+    except sqlite3.IntegrityError as exc:
+        if db.ROOM_OVERLAP_MESSAGE in str(exc):
+            raise ValueError("Room is already booked for these dates.") from exc
+        raise
     _audit("reservation_create", "reservation", rid, canon)
     return rid
 
@@ -3326,13 +3624,25 @@ def _ensure_checkout_housekeeping_task(reservation_id, room_id):
         return None
 
 
-def update_reservation_status(rid, new_status):
+def update_reservation_status(rid, new_status, *, override=False, password=None):
     row = db.connect().execute("SELECT status, room_id FROM reservations WHERE id=?", (rid,)).fetchone()
     if not row:
         raise ValueError("Reservation not found.")
     current = row["status"]
     if new_status not in STATUS_TRANSITIONS.get(current, []):
         raise ValueError(f"Cannot move from '{current}' to '{new_status}'.")
+    if new_status == "Checked Out":
+        # P2-7: enforce checkout_requires_payment at the single status chokepoint
+        # (not only in checkout_reservation) so no caller can skip the balance
+        # check. An explicit override must carry a valid super password and is
+        # recorded in the audit trail.
+        needs_override, bal, _thresh = checkout_requires_override(rid)
+        if needs_override and not override:
+            raise ValueError(f"Unpaid balance {fmt(bal)} requires override.")
+        if override:
+            if not password or not verify_password(password):
+                raise PermissionError("Invalid super password.")
+            _audit("checkout_override", "reservation", rid, f"balance {bal}")
     with db.transaction() as conn:
         conn.execute("UPDATE reservations SET status=? WHERE id=?", (new_status, rid))
         if new_status in ("Checked Out", "Cancelled", "No-Show"):
@@ -3357,11 +3667,9 @@ def checkout_reservation(rid, override=False, password=None):
     needs_override, bal, _thresh = checkout_requires_override(rid)
     if needs_override and not override:
         raise ValueError(f"Unpaid balance {fmt(bal)} requires override.")
-    if override:
-        if not password or not verify_password(password):
-            raise PermissionError("Invalid super password.")
-        _audit("checkout_override", "reservation", rid, f"balance {bal}")
-    update_reservation_status(rid, "Checked Out")
+    # update_reservation_status re-checks the setting and records the override
+    # (password verification + audit) so every checkout path is covered.
+    update_reservation_status(rid, "Checked Out", override=override, password=password)
     return {"rid": rid, "balance": round(bal, 2), "override": bool(override)}
 
 
@@ -3434,34 +3742,48 @@ def _terminate_reservation_with_policy(
     refund_note_prefix,
     missing_policy_status_check=None,
 ):
-    row = db.connect().execute("SELECT status FROM reservations WHERE id=?", (rid,)).fetchone()
-    if not row:
-        raise ValueError(not_found_msg)
-    if target_status not in STATUS_TRANSITIONS.get(row["status"], []):
-        raise ValueError(invalid_transition_msg(row["status"]))
+    # Password gate is state-independent and stays outside the write lock; the
+    # status guard is re-read INSIDE the transaction below so two concurrent
+    # cancels cannot both pass it (BEGIN IMMEDIATE serializes writers).
     if _reservation_has_payments(rid) and not verify_password(password or ""):
         raise PermissionError(password_required_msg)
     policy = get_setting(policy_setting_key, policy_default)
     with db.transaction() as conn:
+        row = conn.execute("SELECT status FROM reservations WHERE id=?", (rid,)).fetchone()
+        if not row:
+            raise ValueError(not_found_msg)
+        if target_status not in STATUS_TRANSITIONS.get(row["status"], []):
+            raise ValueError(invalid_transition_msg(row["status"]))
         cur = conn.cursor()
-        _paid, refund = _cancellation_refund_amount(cur, rid, policy)
+        paid, refund = _cancellation_refund_amount(cur, rid, policy)
+        kept = round(max(0.0, paid - refund), 2)
         _reverse_charges_for_reservation(cur, rid)
         _void_pos_for_reservation(cur, rid)
         _reverse_reservation_services(cur, rid)
         _reverse_reservation_discounts(cur, rid)
         if refund > 0:
-            _record_refund_tx(
+            _refund_reservation_payments_tx(
                 conn,
                 rid,
                 refund,
-                "Cash",
                 notes=f"{refund_note_prefix}: {policy}",
-                allocation_json="{}",
-                shift_id=None,
-                check_paid=False,
-                ledger_description=f"Refund Res #{rid}",
-                ledger_ref_type="PAY",
-                normalize_allocation=False,
+                keep_deposits=(policy == "keep_deposit"),
+            )
+        if kept > 0:
+            # Kept deposit/night is revenue, not an orphan PAYMENT row: post the
+            # matching charge so P&L shows it and the kept payment is matched.
+            _post(
+                cur,
+                "RES",
+                rid,
+                "CHARGE",
+                "Cancellation Fee",
+                kept,
+                0,
+                0,
+                0,
+                "",
+                f"Cancellation fee Res #{rid} ({policy})",
             )
         conn.execute("UPDATE reservations SET status=? WHERE id=?", (target_status, rid))
         conn.execute(
@@ -3511,8 +3833,102 @@ def _void_pos_for_reservation(cur, rid):
         _void_pos_item_inner(cur, r)
 
 
+def _active_charge_gross(cur, ref_type, ref_id):
+    """Sum of not-yet-reversed CHARGE gross for a ledger ref (2dp float)."""
+    from ..domain.money import quantize_money
+
+    value = (
+        cur.execute(
+            """SELECT COALESCE(SUM(gl.gross), 0) FROM general_ledger gl
+               WHERE gl.ref_type=? AND gl.ref_id=? AND gl.entry_type='CHARGE' AND gl.reverses_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM general_ledger rev WHERE rev.reverses_id = gl.id)""",
+            (ref_type, ref_id),
+        ).fetchone()[0]
+        or 0
+    )
+    return float(quantize_money(value))
+
+
+def _walkin_pos_payment(cur, pos_id):
+    """Find the walk-in payment covering a POS line (linked at sale time).
+
+    ``complete_walkin_sale`` stores ``WALKIN-POS:<pos ids>`` in the payment
+    reference; partial voids rewrite it to the still-active lines. Returns
+    ``(payment_row, linked_pos_ids)`` or ``(None, set())`` for unlinked/legacy
+    lines (e.g. a walk-in item added without a payment).
+    """
+    rows = cur.execute(
+        """SELECT * FROM payments
+           WHERE reservation_id IS NULL AND voided_at IS NULL AND amount > 0
+             AND payment_type <> 'Refund' AND reference LIKE 'WALKIN-POS:%'
+           ORDER BY id DESC"""
+    ).fetchall()
+    for row in rows:
+        raw = str(row["reference"] or "")[len("WALKIN-POS:") :]
+        ids = {int(x) for x in raw.split(",") if x.strip().isdigit()}
+        if int(pos_id) in ids:
+            return row, ids
+    return None, set()
+
+
+def _compensate_walkin_pos_payment_tx(cur, payment, linked_pos_ids, pos_id, amount):
+    """Reverse/refund the walk-in payment behind a voided POS line (same txn).
+
+    Keeps the original payment row: the whole payment is voided through
+    ``_void_payment_tx`` when this was its last active line and nothing was
+    refunded before; otherwise a linked refund (``refund_of_payment_id``) is
+    posted for the voided line so the ledger nets to zero without over-reversing.
+    """
+    from ..domain.money import quantize_money
+
+    conn = cur.connection
+    pay_id = int(payment["id"])
+    amount = float(quantize_money(amount))
+    if amount <= 0:
+        return None
+    remaining_ids = {int(i) for i in linked_pos_ids} - {int(pos_id)}
+    prior_refunds = conn.execute(
+        "SELECT 1 FROM payments WHERE refund_of_payment_id=? AND voided_at IS NULL LIMIT 1", (pay_id,)
+    ).fetchone()
+    if not remaining_ids and not prior_refunds:
+        _void_payment_tx(conn, pay_id)
+        return pay_id
+    shift_id = _payment_shift_id(payment["method"], payment["shift_id"], auto_link_cash_shift=True)
+    refund_id, _created = _record_refund_tx(
+        conn,
+        None,
+        amount,
+        payment["method"],
+        notes=f"Void walk-in POS #{pos_id}",
+        refund_of_payment_id=pay_id,
+        shift_id=shift_id,
+        check_paid=False,
+        ledger_description=f"Void walk-in POS #{pos_id} (payment #{pay_id})",
+        ledger_ref_type="PAY",
+        normalize_allocation=False,
+        allocation_json="{}",
+    )
+    conn.execute(
+        "UPDATE payments SET reference=? WHERE id=?",
+        (f"WALKIN-POS:{','.join(str(i) for i in sorted(remaining_ids))}", pay_id),
+    )
+    return refund_id
+
+
 def _void_pos_item_inner(cur, pos_row):
     pid = pos_row["id"]
+    walkin_payment = None
+    walkin_pos_ids: set[int] = set()
+    walkin_gross = 0.0
+    try:
+        is_walkin = pos_row["reservation_id"] is None
+    except Exception:
+        is_walkin = False
+    if is_walkin:
+        # Capture the associated walk-in payment/amount before reversing the charge.
+        walkin_payment, walkin_pos_ids = _walkin_pos_payment(cur, pid)
+        if walkin_payment is not None:
+            walkin_gross = _active_charge_gross(cur, "POS", pid)
     _reverse(cur, "POS", pid, entry_type_filter=("CHARGE", "COGS"))
 
     inv_id = None
@@ -3587,6 +4003,8 @@ def _void_pos_item_inner(cur, pos_row):
             (inv_id, qty, ref, bid),
         )
 
+    if walkin_payment is not None:
+        _compensate_walkin_pos_payment_tx(cur, walkin_payment, walkin_pos_ids, pid, walkin_gross)
     cur.execute("UPDATE pos_tabs SET voided_at=datetime('now','localtime') WHERE id=?", (pid,))
 
 
@@ -3823,26 +4241,32 @@ def modify_reservation(
             "",
             f"Modified accommodation Res #{rid}",
         )
-        conn.execute(
-            """UPDATE reservations SET agreed_nightly_rate=?, tax_amount=?,
-                        check_in_date=?, check_out_date=?, room_id=?,
-                        source=?, source_detail=?, market_segment=?, notes=?, booking_notes=?, pricing_snapshot_json=?
-                        WHERE id=?""",
-            (
-                new_rate,
-                tax["service"] + tax["vat"] + tax["city_tax"],
-                new_ci,
-                new_co,
-                new_room_id,
-                new_source,
-                (new_source_detail or "").strip(),
-                (new_market_segment or "").strip(),
-                (new_notes or "").strip(),
-                (new_booking_notes or "").strip(),
-                pricing_snapshot_json,
-                rid,
-            ),
-        )
+        try:
+            conn.execute(
+                """UPDATE reservations SET agreed_nightly_rate=?, tax_amount=?,
+                            check_in_date=?, check_out_date=?, room_id=?,
+                            source=?, source_detail=?, market_segment=?, notes=?, booking_notes=?, pricing_snapshot_json=?
+                            WHERE id=?""",
+                (
+                    new_rate,
+                    tax["service"] + tax["vat"] + tax["city_tax"],
+                    new_ci,
+                    new_co,
+                    new_room_id,
+                    new_source,
+                    (new_source_detail or "").strip(),
+                    (new_market_segment or "").strip(),
+                    (new_notes or "").strip(),
+                    (new_booking_notes or "").strip(),
+                    pricing_snapshot_json,
+                    rid,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            # P2-1: the DB overlap guard is authoritative for updates too.
+            if db.ROOM_OVERLAP_MESSAGE in str(exc):
+                raise ValueError("Room is already booked for these dates.") from exc
+            raise
         if old_room_id != new_room_id:
             conn.execute("UPDATE rooms SET housekeeping_status='Dirty' WHERE id=?", (old_room_id,))
     _audit(
@@ -3901,11 +4325,13 @@ def calculate_charge_tax(charge_type, net, nights=0, taxable=True):
     - accommodation/stay: service + VAT (+ city tax per night) via existing policy.
     - pos/fnb/activity: service + VAT (no city tax) to preserve current POS/folio behavior.
     - service/add-on/other: VAT only when taxable (current extra-service behavior).
+
+    All amounts are Decimal-quantized (ROUND_HALF_UP, 2dp) and gross is the sum
+    of the returned components; floats are returned for caller compatibility.
     """
-    try:
-        net = round(float(net or 0), 2)
-    except Exception:
-        net = 0.0
+    from ..domain.money import quantize_money, to_decimal
+
+    net = float(quantize_money(net))
     charge_type = (charge_type or "").strip().lower()
     if not taxable:
         return {"net": net, "service": 0.0, "vat": 0.0, "city_tax": 0.0, "gross": net, "charge_type": charge_type}
@@ -3916,17 +4342,17 @@ def calculate_charge_tax(charge_type, net, nights=0, taxable=True):
         t = calculate_tax(net, 0)
         # no per-night city tax for POS/F&B lines
         t["city_tax"] = 0.0
-        t["gross"] = round(t["net"] + t["service"] + t["vat"], 2)
+        t["gross"] = float(quantize_money(t["net"] + t["service"] + t["vat"]))
         return {**t, "charge_type": charge_type}
     # services/add-ons/packages/custom taxable charges: VAT-only by current policy
     cfg = get_tax_config()
-    vat = round(net * cfg["vat_rate"], 2)
+    vat = quantize_money(to_decimal(net) * (to_decimal(cfg["vat_rate"]) or 0))
     return {
         "net": net,
         "service": 0.0,
-        "vat": vat,
+        "vat": float(vat),
         "city_tax": 0.0,
-        "gross": round(net + vat, 2),
+        "gross": float(quantize_money(to_decimal(net) + vat)),
         "charge_type": charge_type or "service",
     }
 
@@ -4734,9 +5160,10 @@ def create_inventory_batch(
     if password == "__session__":
         if not is_session_unlocked():
             raise PermissionError("Session is locked. Unlock settings first.")
-    elif password is not None and password != "":
-        if not verify_password(password):
-            raise PermissionError("Invalid super password.")
+    elif not password:
+        raise PermissionError("Super password required to receive inventory.")
+    elif not verify_password(password):
+        raise PermissionError("Invalid super password.")
     try:
         qty = float(quantity)
     except Exception:
@@ -5112,7 +5539,7 @@ def _add_pos_item_tx(
         inv = conn.execute("SELECT * FROM inventory WHERE id=?", (inv_id,)).fetchone()
         if not inv or not inv["active"]:
             raise ValueError("Inventory item not found or inactive.")
-        allow_neg = get_setting("allow_negative_stock", "false") == "true"
+        allow_neg = str(get_setting("allow_negative_stock", "false")).lower() == "true"
         recipe = _recipe_components(conn, inv_id)
         # Determine batch tracking: explicit batch, tracked item, or existing active batches
         has_batches = bool(batch_id or lot_code)
@@ -5298,10 +5725,13 @@ def _add_pos_item_tx(
             for b, take in allocs:
                 if remaining_qty <= 0:
                     break
-                take_int_i = int(round(float(take)))
+                # Batch quantities may be fractional (kg/L) while POS lines are
+                # whole units: take only whole units, never more than the batch
+                # actually holds, so quantity_remaining can never go negative.
+                avail = max(0.0, float(b["quantity_remaining"] or 0))
+                take_int_i = min(int(avail + 1e-9), int(float(take) + 1e-9), remaining_qty)
                 if take_int_i <= 0:
                     continue
-                take_int_i = min(take_int_i, remaining_qty)
                 net_l = float(price_dec * take_int_i)
                 tax_l = calculate_charge_tax("pos", net_l, nights=0, taxable=True)
                 bcost = float(b["unit_cost"] or inv["unit_cost"] or 0)
@@ -5361,13 +5791,19 @@ def _add_pos_item_tx(
                     (inv_id, take_int_i, f"POS #{pid} lot {lot_code_val}", b["id"], bcost),
                 )
                 remaining_qty -= take_int_i
-            # Handle overflow remainder when negative stock is allowed (aggregate/unbatched trace for remainder).
-            overflow_qty = int(round(float(overflow))) if overflow > 1e-9 else 0
-            if overflow_qty > 0 and allow_neg:
-                overflow_qty = min(overflow_qty, remaining_qty) if remaining_qty > 0 else overflow_qty
             if remaining_qty > 0:
-                if allow_neg and overflow_qty > 0:
-                    take_int_i = overflow_qty
+                if not allow_neg:
+                    # Whole-unit POS lines cannot cover the request from fractional
+                    # batches without over-deducting one. Reject instead of going negative.
+                    raise ValueError(
+                        "Cannot sell the requested quantity from fractional batch stock; "
+                        "reduce the quantity or adjust the batch."
+                    )
+                # Negative stock is explicitly allowed: park the remainder on an
+                # aggregate (unbatched) line instead of over-deducting a batch.
+                unbatched_qty = remaining_qty
+                if unbatched_qty > 0:
+                    take_int_i = unbatched_qty
                     net_l = price * take_int_i
                     tax_l = calculate_charge_tax("pos", net_l, nights=0, taxable=True)
                     bcost = float(inv["unit_cost"] or 0)
@@ -5635,6 +6071,7 @@ def complete_walkin_sale(items, method, notes="", payment_type="Payment"):
             method,
             notes=notes or "Walk-in sale",
             payment_type=payment_type or "Payment",
+            reference=f"WALKIN-POS:{','.join(str(i) for i in pos_ids)}" if pos_ids else "",
             auto_link_cash_shift=False,
             check_reservation=False,
         )
@@ -5780,6 +6217,17 @@ def get_recent_inventory_logs(limit=20):
     )
 
 
+def _require_non_negative_number(value, label):
+    """Coerce to float, rejecting non-numeric or negative values."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} must be a number.")
+    if v < 0:
+        raise ValueError(f"{label} cannot be negative.")
+    return v
+
+
 def add_inventory_item(
     name,
     category,
@@ -5800,6 +6248,9 @@ def add_inventory_item(
     _require_super_password(password)
     if not name or not name.strip():
         raise ValueError("Name is required.")
+    stock = _require_non_negative_number(stock, "Stock")
+    unit_cost = _require_non_negative_number(unit_cost, "Unit cost")
+    selling_price = _require_non_negative_number(selling_price, "Selling price")
     # Entitlement check (additive; local mode allows)
     try:
         from app_core.entitlements import check_limit
@@ -5929,6 +6380,7 @@ def update_inventory_item(
     _require_super_password(password)
     if not name or not name.strip():
         raise ValueError("Name is required.")
+    selling_price = _require_non_negative_number(selling_price, "Selling price")
     with db.transaction() as conn:
         # Constant per-field UPDATEs (no dynamically built SQL statements).
         conn.execute(
@@ -6298,7 +6750,8 @@ def restock_inventory(item_id, qty, unit_cost=0.0, password=""):
         unit_cost = float(unit_cost or 0)
     except Exception:
         unit_cost = 0.0
-    # prefer batch-tracked receive
+    # prefer batch-tracked receive (password already verified above; forward it so
+    # create_inventory_batch's own verification sees the same credential)
     batch = create_inventory_batch(
         item_id,
         qty,
@@ -6308,7 +6761,7 @@ def restock_inventory(item_id, qty, unit_cost=0.0, password=""):
         supplier="",
         reference="restock",
         notes="Restock",
-        password=None,
+        password=password,
     )
     _audit(
         "inventory_restock",
@@ -6413,13 +6866,14 @@ def _insert_payment_ledger_tx(
     staff_id="",
     staff_name="",
     amount_cents=0,
+    refund_of_payment_id=None,
 ):
     """Insert one payment row and its ledger posting inside an existing transaction."""
     conn.execute(
         """INSERT INTO payments
         (reservation_id, amount, method, payment_type, notes, idempotency_key, allocation_json, reference, shift_id,
-         currency, staff_id, staff_name, amount_cents)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+         currency, staff_id, staff_name, amount_cents, refund_of_payment_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             reservation_id,
             payment_amount,
@@ -6434,6 +6888,7 @@ def _insert_payment_ledger_tx(
             staff_id,
             staff_name,
             amount_cents,
+            refund_of_payment_id,
         ),
     )
     pid = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
@@ -6503,7 +6958,8 @@ def _record_payment_tx(
 
     Stores amount (display), currency, staff attribution, and integer minor
     units (amount_cents) in one transaction. Enforces reservation lifecycle
-    (no payment on Cancelled/No-Show/Deleted/Checked Out).
+    (no payment on Cancelled/No-Show/Deleted). Checked-out stays stay
+    collectable: a balance left after checkout can still be settled (P2-7).
 
     Returns ``(payment_id, created)``.  ``created=False`` is durable payment
     idempotency replay; callers must not post side effects or audit a second time.
@@ -6528,7 +6984,10 @@ def _record_payment_tx(
         row = conn.execute("SELECT status FROM reservations WHERE id=?", (reservation_id,)).fetchone()
         if not row:
             raise ValueError("Reservation not found.")
-        if row["status"] in ("Cancelled", "No-Show", "Deleted", "Checked Out"):
+        # P2-7: 'Checked Out' is intentionally allowed. Checkout may leave a
+        # balance (when checkout_requires_payment is off or overridden), and
+        # rejecting post-checkout payments made that balance uncollectable.
+        if row["status"] in ("Cancelled", "No-Show", "Deleted"):
             raise ValueError(f"Cannot record payment on a '{row['status']}' reservation.")
     pid = _insert_payment_ledger_tx(
         conn,
@@ -6553,6 +7012,113 @@ def _record_payment_tx(
     return pid, True
 
 
+def _remaining_refundable(conn, payment_id):
+    """Remaining amount of a payment that active (non-voided) refunds have not consumed."""
+    row = conn.execute("SELECT amount, voided_at FROM payments WHERE id=?", (int(payment_id),)).fetchone()
+    if not row or row["voided_at"]:
+        return 0.0
+    original = float(row["amount"] or 0)
+    if original <= 0:
+        return 0.0
+    refunded = (
+        conn.execute(
+            "SELECT COALESCE(SUM(-amount), 0) FROM payments WHERE refund_of_payment_id=? AND voided_at IS NULL",
+            (int(payment_id),),
+        ).fetchone()[0]
+        or 0
+    )
+    return max(0.0, round(original - float(refunded), 2))
+
+
+def _find_refundable_payment(conn, reservation_id, amount):
+    """Newest active payment that can still cover ``amount`` (or None).
+
+    Used to auto-link a refund to its original when the caller did not name one.
+    Returns None when no single payment covers the amount; the global paid check
+    in ``_record_refund_tx`` still applies then.
+    """
+    if reservation_id is None:
+        return None
+    try:
+        target = float(amount or 0)
+    except (TypeError, ValueError):
+        return None
+    rows = conn.execute(
+        """SELECT id FROM payments
+           WHERE reservation_id=? AND voided_at IS NULL AND amount > 0 AND payment_type <> 'Refund'
+           ORDER BY id DESC""",
+        (int(reservation_id),),
+    ).fetchall()
+    for r in rows:
+        if _remaining_refundable(conn, r["id"]) + 1e-9 >= target:
+            return int(r["id"])
+    return None
+
+
+def _refund_reservation_payments_tx(conn, reservation_id, amount, *, notes="", keep_deposits=False):
+    """Refund ``amount`` across a reservation's active payments, preserving method/shift.
+
+    Each refund is a negative payment linked to its original via
+    ``refund_of_payment_id``; cash refunds attach the currently open cash shift
+    (via ``_payment_shift_id``) so drawer reconciliation sees them. With
+    ``keep_deposits`` deposit rows are refunded last, leaving the kept deposit
+    matched to the cancellation-fee charge. Returns the created refund ids.
+    """
+    remaining = round(float(amount or 0), 2)
+    if remaining <= 0:
+        return []
+    # Internal constant ordering only; values stay parameterized.
+    order_sql = "CASE WHEN payment_type='Deposit' THEN 1 ELSE 0 END, id DESC" if keep_deposits else "id DESC"
+    rows = conn.execute(
+        "SELECT id, method, shift_id FROM payments"
+        " WHERE reservation_id=? AND voided_at IS NULL AND amount > 0 AND payment_type <> 'Refund'"
+        f" ORDER BY {order_sql}",  # nosec B608 - constant ORDER BY, no user input
+        (reservation_id,),
+    ).fetchall()
+    created_ids = []
+    for p in rows:
+        if remaining <= 0:
+            break
+        take = round(min(remaining, _remaining_refundable(conn, p["id"])), 2)
+        if take <= 0:
+            continue
+        shift_id = _payment_shift_id(p["method"], p["shift_id"], auto_link_cash_shift=True)
+        refund_id, _created = _record_refund_tx(
+            conn,
+            reservation_id,
+            take,
+            p["method"],
+            notes=f"{notes} (payment #{p['id']})",
+            refund_of_payment_id=p["id"],
+            shift_id=shift_id,
+            check_paid=False,
+            ledger_description=f"Refund Res #{reservation_id}",
+            ledger_ref_type="PAY",
+            normalize_allocation=False,
+            allocation_json="{}",
+        )
+        created_ids.append(refund_id)
+        remaining = round(remaining - take, 2)
+    if remaining > 0:
+        # Legacy/unlinked remainder: still make the guest whole, unlinked.
+        shift_id = _payment_shift_id("Cash", None, auto_link_cash_shift=True)
+        refund_id, _created = _record_refund_tx(
+            conn,
+            reservation_id,
+            remaining,
+            "Cash",
+            notes=notes,
+            shift_id=shift_id,
+            check_paid=False,
+            ledger_description=f"Refund Res #{reservation_id}",
+            ledger_ref_type="PAY",
+            normalize_allocation=False,
+            allocation_json="{}",
+        )
+        created_ids.append(refund_id)
+    return created_ids
+
+
 def _record_refund_tx(
     conn,
     reservation_id,
@@ -6567,11 +7133,14 @@ def _record_refund_tx(
     ledger_description=None,
     ledger_ref_type="PAY",
     normalize_allocation=True,
+    refund_of_payment_id=None,
 ):
     """Insert a negative refund + REFUND ledger posting inside an existing transaction.
 
-    Returns ``(payment_id, created)``; replayed idempotency keys return the
-    original active payment id and ``created=False``.
+    ``refund_of_payment_id`` links the refund to its original payment and caps
+    the refund at that payment's remaining refundable amount. Returns
+    ``(payment_id, created)``; replayed idempotency keys return the original
+    active payment id and ``created=False``.
     """
     amount = float(amount)
     if amount <= 0:
@@ -6584,9 +7153,34 @@ def _record_refund_tx(
         normalized_allocation = allocation_json or "{}"
     if shift_id in ("", 0):
         shift_id = None
+    if refund_of_payment_id in ("", 0):
+        refund_of_payment_id = None
     replay_id = _payment_idempotency_replay(conn, reservation_id, idempotency_key)
     if replay_id is not None:
         return replay_id, False
+    if refund_of_payment_id is None:
+        # Link to the original when a single active payment covers the refund.
+        refund_of_payment_id = _find_refundable_payment(conn, reservation_id, amount)
+    if refund_of_payment_id is not None:
+        refund_of_payment_id = int(refund_of_payment_id)
+        orig = conn.execute(
+            "SELECT id, reservation_id, amount, voided_at FROM payments WHERE id=?", (refund_of_payment_id,)
+        ).fetchone()
+        if not orig:
+            raise ValueError("Original payment not found.")
+        if orig["voided_at"]:
+            raise ValueError("Cannot refund a voided payment.")
+        if float(orig["amount"] or 0) <= 0:
+            raise ValueError("Cannot refund a refund.")
+        if (
+            reservation_id is not None
+            and orig["reservation_id"] is not None
+            and int(orig["reservation_id"]) != int(reservation_id)
+        ):
+            raise ValueError("Refund does not belong to this reservation.")
+        remaining = _remaining_refundable(conn, refund_of_payment_id)
+        if round(amount, 2) > round(remaining + 1e-9, 2):
+            raise ValueError(f"Refund exceeds remaining refundable amount ({remaining:.2f}).")
     if check_paid:
         paid = (
             conn.execute(
@@ -6612,6 +7206,7 @@ def _record_refund_tx(
         ledger_ref_type=ledger_ref_type,
         ledger_entry_type="REFUND",
         ledger_description=ledger_description or f"Refund via {method} Res #{reservation_id}: {notes}",
+        refund_of_payment_id=refund_of_payment_id,
     )
     return pid, True
 
@@ -6752,7 +7347,7 @@ def get_reservation_payment_summary(reservation_id):
     rid = int(reservation_id)
     conn = db.connect()
     rows = conn.execute(
-        """SELECT id, reservation_id, amount, method, payment_type, notes, reference, idempotency_key, allocation_json, voided_at, at
+        """SELECT id, reservation_id, amount, method, payment_type, notes, reference, idempotency_key, allocation_json, voided_at, at, refund_of_payment_id
            FROM payments WHERE reservation_id=? ORDER BY id DESC""",
         (rid,),
     ).fetchall()
@@ -6788,6 +7383,7 @@ def record_refund(
     reference="",
     allocation_json="{}",
     shift_id=None,
+    refund_of_payment_id=None,
 ):
     _require_super_password(password)
     if amount <= 0:
@@ -6806,6 +7402,7 @@ def record_refund(
             shift_id=shift_id,
             check_paid=True,
             ledger_ref_type="PAY",
+            refund_of_payment_id=refund_of_payment_id,
         )
     if created:
         _audit("refund", "payment", pid, f"{amount} via {method}" + (f" shift={shift_id}" if shift_id else ""))
@@ -7248,7 +7845,14 @@ def get_balance_breakdown(rid):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def get_general_ledger_summary():
+def get_general_ledger_summary(start=None, end=None):
+    """Ledger totals, optionally limited to ``[start, end]`` (inclusive dates).
+
+    Without a range this is the all-time summary (unchanged). With a range every
+    ledger aggregate is date-filtered, and the A/R balance only counts
+    reservations whose stay overlaps the range, so a period-labelled summary
+    never mixes in all-time figures (P2-17).
+    """
     conn = db.connect()
     charge_types = _net_types(("CHARGE",))
     exp_types = _net_types(("EXPENSE",))
@@ -7256,40 +7860,48 @@ def get_general_ledger_summary():
     cph = ",".join("?" * len(charge_types))
     eph = ",".join("?" * len(exp_types))
     gph = ",".join("?" * len(cogs_types))
+    date_sql = ""
+    date_params: tuple = ()
+    if start and end:
+        date_sql = " AND date(at) BETWEEN date(?) AND date(?)"
+        date_params = (start, end)
 
     revenue = (
         conn.execute(
-            f"SELECT COALESCE(SUM(net + service), 0) FROM general_ledger WHERE entry_type IN ({cph})",  # nosec B608
-            charge_types,
+            f"SELECT COALESCE(SUM(net + service), 0) FROM general_ledger WHERE entry_type IN ({cph}){date_sql}",  # nosec B608
+            (*charge_types, *date_params),
         ).fetchone()[0]
         or 0
     )
     expenses = (
         conn.execute(
-            f"SELECT COALESCE(SUM(net), 0) FROM general_ledger WHERE entry_type IN ({eph})",  # nosec B608
-            exp_types,
+            f"SELECT COALESCE(SUM(net), 0) FROM general_ledger WHERE entry_type IN ({eph}){date_sql}",  # nosec B608
+            (*exp_types, *date_params),
         ).fetchone()[0]
         or 0
     )
     cogs = (
         conn.execute(
-            f"SELECT COALESCE(SUM(net), 0) FROM general_ledger WHERE entry_type IN ({gph})",  # nosec B608
-            cogs_types,
+            f"SELECT COALESCE(SUM(net), 0) FROM general_ledger WHERE entry_type IN ({gph}){date_sql}",  # nosec B608
+            (*cogs_types, *date_params),
         ).fetchone()[0]
         or 0
     )
 
     cash_types = _net_types(("PAYMENT", "REFUND", "EXPENSE", "ASSET_IN"))
     csh = ",".join("?" * len(cash_types))
-    _cash_in_sql = f"SELECT COALESCE(SUM(CASE WHEN gross > 0 THEN gross ELSE 0 END), 0) FROM general_ledger WHERE entry_type IN ({csh})"  # nosec B608
-    cash_in = conn.execute(_cash_in_sql, cash_types).fetchone()[0] or 0
-    _cash_out_sql = f"SELECT COALESCE(SUM(CASE WHEN gross < 0 THEN -gross ELSE 0 END), 0) FROM general_ledger WHERE entry_type IN ({csh})"  # nosec B608
-    cash_out = conn.execute(_cash_out_sql, cash_types).fetchone()[0] or 0
+    _cash_in_sql = f"SELECT COALESCE(SUM(CASE WHEN gross > 0 THEN gross ELSE 0 END), 0) FROM general_ledger WHERE entry_type IN ({csh}){date_sql}"  # nosec B608
+    cash_in = conn.execute(_cash_in_sql, (*cash_types, *date_params)).fetchone()[0] or 0
+    _cash_out_sql = f"SELECT COALESCE(SUM(CASE WHEN gross < 0 THEN -gross ELSE 0 END), 0) FROM general_ledger WHERE entry_type IN ({csh}){date_sql}"  # nosec B608
+    cash_out = conn.execute(_cash_out_sql, (*cash_types, *date_params)).fetchone()[0] or 0
 
     ar = 0.0
-    for row in conn.execute(
-        "SELECT id FROM reservations WHERE status IN ('Reserved','Checked In','Checked Out')"
-    ).fetchall():
+    _ar_sql = "SELECT id FROM reservations WHERE status IN ('Reserved','Checked In','Checked Out')"
+    _ar_params: tuple = ()
+    if start and end:
+        _ar_sql += " AND check_in_date <= ? AND check_out_date >= ?"
+        _ar_params = (end, start)
+    for row in conn.execute(_ar_sql, _ar_params).fetchall():
         bal = calculate_guest_balance(row["id"])
         if bal > 0:
             ar += bal
@@ -7351,7 +7963,11 @@ def generate_invoice_text(reservation_id, currency=CURRENCY):
     ).fetchone()
     if not r:
         raise ValueError("Reservation not found.")
-    nights = _nights(r["check_in_date"], r["check_out_date"])
+    try:
+        nights = _nights(r["check_in_date"], r["check_out_date"])
+    except ValueError:
+        # Legacy/corrupt stored dates: keep the invoice renderable, as before.
+        nights = 1
     types = _net_types(("CHARGE",))
     ph = ",".join("?" * len(types))  # nosec B608
     _accom_sql = f"SELECT COALESCE(SUM(net),0) AS net, COALESCE(SUM(service),0) AS service, COALESCE(SUM(vat),0) AS vat, COALESCE(SUM(city_tax),0) AS city_tax, COALESCE(SUM(gross),0) AS gross FROM general_ledger WHERE ref_type='RES' AND ref_id=? AND entry_type IN ({ph})"  # nosec B608
@@ -7679,21 +8295,21 @@ def get_front_desk_summary():
 
 
 def get_dashboard_day_snapshot(today=None):
-    """Return dashboard day lists (arrivals, departures, in-house) using app DATE_FMT/today semantics."""
+    """Return dashboard day lists (arrivals, departures, in-house) using app DATE_FMT/today semantics.
+
+    Single implementation: delegates to ``reports_metrics.arrivals_in_house_departures``
+    (which preserves this function's legacy ordering and in-house semantics).
+    """
+    from .reports_metrics import arrivals_in_house_departures
+
     day = str(today or datetime.now().strftime(DATE_FMT))
-    conn = db.connect()
-    arr = conn.execute(
-        "SELECT id, guest_name, room_id, check_in_date, check_out_date, status FROM reservations WHERE check_in_date=? AND status IN ('Reserved','Checked In') ORDER BY id DESC",
-        (day,),
-    ).fetchall()
-    dep = conn.execute(
-        "SELECT id, guest_name, room_id, check_in_date, check_out_date, status FROM reservations WHERE check_out_date=? AND status IN ('Reserved','Checked In','Checked Out') ORDER BY id DESC",
-        (day,),
-    ).fetchall()
-    inh = conn.execute(
-        "SELECT id, guest_name, room_id, check_in_date, check_out_date, status FROM reservations WHERE status='Checked In' ORDER BY id DESC"
-    ).fetchall()
-    return {"date": day, "arrivals": arr, "departures": dep, "in_house": inh}
+    snap = arrivals_in_house_departures(day)
+    return {
+        "date": snap["date"],
+        "arrivals": snap["arrivals"],
+        "departures": snap["departures"],
+        "in_house": snap["in_house"],
+    }
 
 
 def _front_desk_row(res_row, day, bucket):
@@ -7849,12 +8465,15 @@ def get_front_desk_ops(day=None):
 
 
 def get_rooms_available_between(ci, co):
-    """Rooms free for [ci,co) considering reservations and active room blocks (OOO/OOS)."""
+    """Rooms free for [ci,co) considering reservations, active room blocks (OOO/OOS) and housekeeping OOO."""
+    _hk_filter = (
+        "AND lower(trim(COALESCE(r.housekeeping_status, ''))) NOT IN ('out of order', 'out of service')"
+    )
     try:
         return (
             db.connect()
             .execute(
-                """SELECT r.id, r.room_number, r.room_type, r.base_price, r.housekeeping_status
+                f"""SELECT r.id, r.room_number, r.room_type, r.base_price, r.housekeeping_status
                FROM rooms r
                WHERE r.id NOT IN (
                    SELECT room_id FROM reservations
@@ -7866,7 +8485,8 @@ def get_rooms_available_between(ci, co):
                    WHERE status='active'
                      AND NOT (end_date <= ? OR start_date >= ?)
                )
-               ORDER BY r.room_number""",
+               {_hk_filter}
+               ORDER BY r.room_number""",  # nosec B608 - constant filter, values parameterized
                 (ci, co, ci, co),
             )
             .fetchall()
@@ -7876,11 +8496,11 @@ def get_rooms_available_between(ci, co):
         return (
             db.connect()
             .execute(
-                """SELECT r.id, r.room_number, r.room_type, r.base_price, r.housekeeping_status
+                f"""SELECT r.id, r.room_number, r.room_type, r.base_price, r.housekeeping_status
                FROM rooms r WHERE r.id NOT IN (
                    SELECT room_id FROM reservations WHERE status IN ('Reserved','Checked In')
                    AND NOT (check_out_date <= ? OR check_in_date >= ?)
-               ) ORDER BY r.room_number""",
+               ) {_hk_filter} ORDER BY r.room_number""",  # nosec B608 - constant filter, values parameterized
                 (ci, co),
             )
             .fetchall()
@@ -7902,50 +8522,28 @@ def get_upcoming_reservations_for_room(room_id):
 
 
 def get_occupancy_for_window(start, end):
-    d1 = datetime.strptime(start, DATE_FMT)
-    d2 = datetime.strptime(end, DATE_FMT)
-    days = max(1, (d2 - d1).days + 1)
-    total_rooms = db.connect().execute("SELECT COUNT(*) FROM rooms").fetchone()[0]
-    trn = total_rooms * days
-    rows = (
-        db.connect()
-        .execute(
-            """SELECT check_in_date, check_out_date FROM reservations
-        WHERE status IN ('Reserved','Checked In','Checked Out')
-        AND NOT (check_out_date <= ? OR check_in_date >= ?)""",
-            (start, end),
-        )
-        .fetchall()
-    )
-    occupied = 0
-    for r in rows:
-        a = max(datetime.strptime(r["check_in_date"], DATE_FMT), d1)
-        b = min(datetime.strptime(r["check_out_date"], DATE_FMT), d2 + timedelta(days=1))
-        if b > a:
-            occupied += (b - a).days
-    rev = (
-        db.connect()
-        .execute(
-            """SELECT COALESCE(SUM(net + service), 0) FROM general_ledger
-        WHERE entry_type IN ('CHARGE','VOID_CHARGE') AND category='Accommodation' AND ref_type='RES'
-        AND ref_id IN (
-            SELECT id FROM reservations
-            WHERE status IN ('Reserved','Checked In','Checked Out')
-            AND NOT (check_out_date <= ? OR check_in_date >= ?)
-        )""",
-            (start, end),
-        )
-        .fetchone()[0]
-    )
-    pct = (occupied / trn * 100) if trn else 0
-    adr = (rev / occupied) if occupied else 0
-    revpar = (rev / trn) if trn else 0
+    """Occupancy/ADR/RevPAR for [start, end].
+
+    Single implementation: delegates to ``reports_metrics.occupancy_adr_revpar``
+    and maps its result back to this function's legacy key names/rounding so
+    callers (report_occupancy, datasets, assistant tools) keep identical output.
+
+    Only difference: an inverted range (start > end) now yields an all-zero
+    result (the canonical helper's contract) instead of a nonsensical
+    one-room-night denominator.
+    """
+    from .reports_metrics import occupancy_adr_revpar
+
+    m = occupancy_adr_revpar(start, end)
+    trn = int(m.get("available_room_nights") or 0)
+    occupied = int(m.get("occupied_room_nights") or 0)
+    rev = float(m.get("room_revenue") or 0.0)
     return {
-        "pct": round(pct, 1),
+        "pct": round((occupied / trn * 100) if trn else 0, 1),
         "occupied": occupied,
         "total_room_nights": trn,
-        "adr": round(adr, 2),
-        "revpar": round(revpar, 2),
+        "adr": round((rev / occupied) if occupied else 0, 2),
+        "revpar": round((rev / trn) if trn else 0, 2),
     }
 
 
@@ -8982,7 +9580,7 @@ def _export_metadata(preset, start, end, extra=None):
 
 
 def dataset_financial_summary(start, end):
-    summary = _svc_attr("get_general_ledger_summary", get_general_ledger_summary)()
+    summary = _svc_attr("get_general_ledger_summary", get_general_ledger_summary)(start=start, end=end)
     return {
         "period": {"start": start, "end": end},
         "summary": summary,

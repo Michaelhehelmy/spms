@@ -11,7 +11,7 @@ import pytest
 
 from playwright.sync_api import expect
 
-from conftest import (
+from tests.e2e.conftest import (
     TEST_PASSWORD,
     _fill_create_form,
     caption,

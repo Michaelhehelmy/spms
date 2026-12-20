@@ -102,6 +102,12 @@
         // Ignore registration failures (e.g. non-HTTPS contexts where SW is unsupported)
       });
     });
+    // After lock/logout there must be no stale app shell: drop cached assets.
+    if (window.location.pathname === '/unlock') {
+      navigator.serviceWorker.ready.then(function (reg) {
+        if (reg.active) reg.active.postMessage({ type: 'clear-cache' });
+      }).catch(function () {});
+    }
   }
 
   // Theme: system default (prefers-color-scheme) with light/dark override, persisted locally.

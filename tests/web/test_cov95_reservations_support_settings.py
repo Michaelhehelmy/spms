@@ -253,6 +253,8 @@ def test_settings_branding_targeted_branches(client, monkeypatch):
     assert r.status_code == 200
     r = client.post("/settings/users/logout", data={"csrf": token}, follow_redirects=True)
     assert r.status_code == 200
+    # P6-5: logout locks the session; re-unlock for the remaining protected actions.
+    token = set_session(client, unlocked=True)
 
     # seed export success redirect (420)
     monkeypatch.setattr(sb.services, "export_seed_config", lambda: "/tmp/seed-config.json")

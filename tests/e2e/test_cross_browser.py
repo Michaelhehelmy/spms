@@ -19,7 +19,8 @@ def _setup_unlock(page, e2e_server):
     page.select_option('select[name="animation"]', "reveal")
     if page.locator('input[name="password"]').count() > 0:
         page.fill('input[name="password"]', "e2e-pass-123")
-        page.fill('input[name="confirm_password"]', "e2e-pass-123")
+        if page.locator('input[name="confirm_password"]').count() > 0:
+            page.fill('input[name="confirm_password"]', "e2e-pass-123")
     page.click('button[type="submit"]:not(.ghost)')
     page.wait_for_url(lambda url: url == base + "/", wait_until="domcontentloaded")
     page.goto(base + "/unlock")

@@ -21,8 +21,11 @@ metrics: route labels are coarse path groups, and business gauges are counts.
 | `spms_backup_age_hours` | gauge | - | Age of the newest local backup (when one exists). |
 
 Health probes: `GET /health`, `/healthz` (liveness), `/readyz` (readiness with checks).
-`/metrics` is safe to expose to a scraper; keep it behind Cloudflare Access or
-an internal network if you consider counts sensitive.
+`GET /metrics` requires auth whenever the deployment enforces it: set
+`SPMS_METRICS_TOKEN` and scrape with a bearer token (or `x-metrics-token`);
+without a token it needs an unlocked/privileged session, and on a plain local
+install it stays public. Keep it behind Cloudflare Access or an internal
+network if you consider counts sensitive.
 
 ## 2) Scrape configuration (Prometheus)
 
@@ -31,6 +34,8 @@ scrape_configs:
   - job_name: spms
     metrics_path: /metrics
     scheme: https
+    authorization:
+      credentials: "${SPMS_METRICS_TOKEN}"  # when the endpoint is token-protected
     static_configs:
       - targets: ["spms.example.com"]
 ```

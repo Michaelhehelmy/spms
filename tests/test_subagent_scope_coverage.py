@@ -70,13 +70,19 @@ def _mk_tracked_item(name="ItemX", stock=0.0, cost=2.0, price=5.0):
 
 def _mk_reservation(status="Checked In"):
     room_id = db.connect().execute("SELECT id FROM rooms ORDER BY id LIMIT 1").fetchone()["id"]
+    # Each call gets a non-overlapping stay window (the DB room-overlap guard
+    # rejects overlapping active reservations for the same room, issue #152 P2-1).
+    _mk_reservation.seq = getattr(_mk_reservation, "seq", 0) + 1
+    base = datetime(2026, 1, 1) + timedelta(days=10 * _mk_reservation.seq)
+    ci = base.strftime("%Y-%m-%d")
+    co = (base + timedelta(days=2)).strftime("%Y-%m-%d")
     with db.transaction() as conn:
         conn.execute("INSERT INTO guests (canonical_name) VALUES ('Scope Guest')")
         gid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
         conn.execute(
             """INSERT INTO reservations (guest_id, guest_name, room_id, agreed_nightly_rate, check_in_date, check_out_date, status)
-               VALUES (?, 'Scope Guest', ?, 100.0, '2026-01-01', '2026-01-03', ?)""",
-            (gid, room_id, status),
+               VALUES (?, 'Scope Guest', ?, 100.0, ?, ?, ?)""",
+            (gid, room_id, ci, co, status),
         )
         return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import os
 import smtplib
+import ssl
 from email.message import EmailMessage
 from typing import Any
 
@@ -65,14 +66,17 @@ def send_email(to: str, subject: str, text: str, html: str | None = None) -> dic
         msg.add_alternative(str(html), subtype="html")
 
     try:
+        # Verified TLS for both implicit TLS (465) and STARTTLS (587): the
+        # default context validates the certificate chain and hostname.
+        tls_context = ssl.create_default_context()
         if use_ssl:
-            client: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=20)
+            client: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=20, context=tls_context)
         else:
             client = smtplib.SMTP(host, port, timeout=20)
         with client:
             client.ehlo()
             if use_tls and not use_ssl:
-                client.starttls()
+                client.starttls(context=tls_context)
                 client.ehlo()
             if user and password:
                 client.login(user, password)

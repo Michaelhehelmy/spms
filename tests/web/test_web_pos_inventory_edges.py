@@ -30,7 +30,7 @@ def test_pos_inventory_helpers_and_page_branches(client, monkeypatch):
         inv_id = None
     if inv_id:
         try:
-            services.receive_inventory_batch(int(inv_id), 1, 1.0, lot_code="LOT-TST", expiry_date="2099-12-31")
+            services.receive_inventory_batch(int(inv_id), 1, 1.0, lot_code="LOT-TST", expiry_date="2099-12-31", password="testpass")
             row = db.connect().execute("SELECT id, lot_code FROM inventory_batches ORDER BY id DESC LIMIT 1").fetchone()
             if row:
                 t1 = pr._batch_trace(batch_id=row["id"])

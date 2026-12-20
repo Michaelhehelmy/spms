@@ -10,7 +10,7 @@ import os
 import pytest
 
 
-from conftest import (
+from tests.e2e.conftest import (
     TEST_PASSWORD,
     caption,
     demo_install_cursor,

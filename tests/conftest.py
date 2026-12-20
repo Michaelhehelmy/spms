@@ -24,14 +24,23 @@ if str(ROOT) not in sys.path:
 import pytest
 from app_core import services, db, paths
 
-TEST_PASSWORD = "e2e-pass-123"
-
 # Compatibility aliases for tests that do `import services`/`import db`
 sys.modules.setdefault("services", services)
 sys.modules.setdefault("db", db)
 sys.modules.setdefault("paths", paths)
 
-from datetime import timedelta
+# Shared helpers live in tests/helpers.py so they can be imported in both
+# pytest import modes without relying on the ambiguous top-level `conftest`
+# module name (P7-1). Re-exported here for backwards compatibility.
+from tests.helpers import (  # noqa: E402
+    TEST_PASSWORD,
+    count_ledger,
+    default_stay,
+    future_date,
+    get_guest_count,
+    make_reservation,
+    sum_ledger,
+)
 
 
 @pytest.fixture
@@ -140,41 +149,4 @@ def two_tenants(clean_db):
     for slug in slugs:
         _tenant.provision_tenant_data(slug, name=slug.replace("-", " ").title())
     yield slugs
-
-
-# ─────────────────────────────────────────────────────────────────────────
-# Helper constructors
-# ─────────────────────────────────────────────────────────────────────────
-
-
-def make_reservation(
-    rate=100.0, ci="2026-12-01", co="2026-12-03", room_id=1, guest="Test Guest", deposit=0.0, source="Direct"
-):
-    """Create a reservation with sensible defaults. Room 1 = seed room 101."""
-    return services.create_reservation(guest, source, room_id, None, rate, ci, co, deposit)
-
-
-def count_ledger(entry_type=None, ref_type=None):
-    q = "SELECT COUNT(*) FROM general_ledger WHERE 1=1"
-    p = []
-    if entry_type:
-        q += " AND entry_type=?"
-        p.append(entry_type)
-    if ref_type:
-        q += " AND ref_type=?"
-        p.append(ref_type)
-    return db.connect().execute(q, p).fetchone()[0]
-
-
-def sum_ledger(column, entry_type=None):
-    q = f"SELECT COALESCE(SUM({column}), 0) FROM general_ledger"
-    p = []
-    if entry_type:
-        q += " WHERE entry_type=?"
-        p.append(entry_type)
-    return db.connect().execute(q, p).fetchone()[0]
-
-
-def get_guest_count():
-    return db.connect().execute("SELECT COUNT(*) FROM guests").fetchone()[0]
 

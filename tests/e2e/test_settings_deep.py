@@ -327,7 +327,11 @@ def test_user_add_login_wrong_password_logout_flow(e2e_server, page, setup_app, 
 
     page.get_by_role("button", name="Logout user session").click()
     _wait(page)
-    expect(page.get_by_text("User session cleared").first).to_be_visible()
+    # P6-5: logout locks the whole browser session, so the users page is
+    # unlock-gated again; unlock and confirm the login form is back.
+    page.wait_for_url(lambda url: "/unlock" in url, timeout=15000)
+    unlock()
+    page.goto(base + "/settings/users")
     expect(page.get_by_role("button", name="Login as user")).to_be_visible()
 
 

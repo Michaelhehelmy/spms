@@ -456,6 +456,12 @@ async def setup_wizard_post(request: Request):
                 raise ValueError("Super password must be at least 8 characters.")
             if new_password != confirm_password:
                 raise ValueError("Passwords do not match.")
+        else:
+            # P0-6: an install that already has a super password must prove it
+            # before setup can change branding; CSRF alone is not enough.
+            existing_password = str(form.get("password") or "")
+            if not existing_password or not services.verify_password(existing_password):
+                raise ValueError("Super password is required to change setup.")
         services.apply_branding_settings(
             name,
             form_str(form, "tagline"),
@@ -840,11 +846,16 @@ async def rate_rule_edit(request: Request, rule_id: int):
 async def settings_users_login(request: Request):
     form = await deps.require_csrf_form(request)
     try:
+        # P6-4: same in-process limiter/lockout helpers as the super-password
+        # path, on a dedicated bucket so user logins cannot lock out /unlock.
+        deps.enforce_auth_rate_limit(request, "login")
         deps.enforce_turnstile(request, form, action="login")
         user = services.verify_user_password(form.get("username", ""), form.get("user_password", ""))
         if not user:
+            deps.record_auth_failure(request, "login")
             deps.add_flash(request, "Invalid user credentials or inactive user.", "error")
         else:
+            deps.clear_auth_failures(request, "login")
             deps.set_current_user(request, user)
             try:
                 raw_username = user.get("username")
@@ -868,7 +879,10 @@ async def settings_users_login(request: Request):
                 "success",
             )
     except Exception as e:
-        deps.add_flash(request, str(e), "error")
+        msg = str(getattr(e, "detail", e))
+        if "Too many attempts" not in msg:
+            deps.record_auth_failure(request, "login")
+        deps.add_flash(request, msg, "error")
     r = deps.redirect("/settings/users")
     deps.save_session(r, deps.get_session(request))
     return r
@@ -897,7 +911,10 @@ async def settings_users_logout(request: Request):
                 )
             except Exception:
                 pass
-        deps.add_flash(request, "User session cleared. Existing unlock flow unchanged.", "success")
+        # P6-5: logging out must also drop the app unlock state, otherwise the
+        # browser stays privileged after the user session is gone.
+        deps.lock(request)
+        deps.add_flash(request, "User session cleared and app locked.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
     r = deps.redirect("/settings/users")

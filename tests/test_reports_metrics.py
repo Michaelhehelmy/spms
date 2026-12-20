@@ -6,7 +6,7 @@ import pytest
 
 from app_core import db, services
 from app_core.services import reports_metrics as rm
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def _d(offset: int) -> str:

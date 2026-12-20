@@ -4,7 +4,7 @@ import pytest
 from app_core import services
 from app_core import db
 from app_core.db import connect, transaction
-from conftest import make_reservation
+from tests.helpers import make_reservation
 from datetime import datetime, timedelta
 from unittest.mock import patch
 

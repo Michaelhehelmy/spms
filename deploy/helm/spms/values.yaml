@@ -11,6 +11,8 @@ nameOverride: ""
 fullnameOverride: ""
 
 serviceAccount:
+  # When create=true a ServiceAccount is rendered (name defaults to the fullname);
+  # set name to use an existing ServiceAccount instead.
   create: false
   name: ""
 
@@ -72,7 +74,10 @@ env:
 secret:
   create: true
   existingSecret: ""
-  webSecretKey: "" # set to a strong random value (or use existingSecret)
+  # Set to a strong random value (or use existingSecret). When empty, a value
+  # is generated once and reused on upgrades (secret.yaml looks up the existing
+  # Secret) so sessions are not invalidated by `helm upgrade`.
+  webSecretKey: ""
 
 nodeSelector: {}
 tolerations: []

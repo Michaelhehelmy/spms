@@ -17,7 +17,7 @@ from urllib.parse import quote_plus
 import pytest
 from playwright.sync_api import expect
 
-from conftest import ROOT, SERVER_ENV
+from tests.e2e.conftest import ROOT, SERVER_ENV
 
 
 def _date(offset: int) -> str:

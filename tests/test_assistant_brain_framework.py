@@ -3,7 +3,7 @@ import json
 import pytest
 
 from app_core.assistant import brain as brain_mod
-from app_core.assistant import executor, tool_registry, workflow_engine
+from app_core.assistant import executor, tool_registry
 from app_core.assistant.brain import (
     BRAIN_VERSION,
     Brain,
@@ -15,7 +15,6 @@ from app_core.assistant.brain import (
     validate_brain,
 )
 from app_core.assistant.tool_registry import ToolRegistry, register_tools_dict
-from app_core.assistant.workflow_engine import WorkflowEngine
 
 
 def _sample_tools():
@@ -223,38 +222,6 @@ def test_executor_knowledge_and_composite(tmp_path, monkeypatch):
     assert bad["ok"] is False
 
 
-def test_workflow_engine_basic():
-    brain = {
-        "skills": [
-            {
-                "id": "wf",
-                "enabled": True,
-                "entry_state": "s1",
-                "states": {
-                    "s1": {"required": ["x"], "gate": "required_fields_present", "next": "s2"},
-                    "s2": {"gate": "owner_approved", "next_on_approved": "done", "next_on_rejected": "s1"},
-                    "done": {"terminal": True},
-                },
-            }
-        ]
-    }
-    eng = WorkflowEngine()
-    st = eng.start(brain, "wf", data={"spec": {"x": 1}})
-    assert st.current_state == "s1"
-    st = eng.advance(brain, st)
-    assert st.current_state == "s2"
-    st = eng.advance(brain, st)
-    assert st.status == "waiting_approval"
-    eng.set_data(st, "approval", {"approved": True})
-    st = eng.advance(brain, st, event="approved")
-    assert st.status == "completed"
-
-    st2 = eng.start(brain, "wf", data={"spec": {}})
-    st2 = eng.advance(brain, st2)
-    assert st2.errors
-
-    with pytest.raises(ValueError):
-        eng.start(brain, "missing")
 
 
 def test_brain_validation_and_normalize_branches():
@@ -375,49 +342,6 @@ def test_executor_validate_args_types(tmp_path, monkeypatch):
     assert bad2["error"] == "invalid_args"
 
 
-def test_workflow_engine_gates_and_branches():
-    eng = WorkflowEngine()
-    brain = {"skills":[{"id":"wf","entry_state":"s1","states":{
-        "s1":{"gate":"type_allowed","next":"s2"},
-        "s2":{"gate":"plan_has_files_tests_risks","next":"s3"},
-        "s3":{"gate":"checks_pass","next_on_pass":"s4","next_on_fail":"s1"},
-        "s4":{"gate":"owner_approved","next_on_approved":"done","next_on_rejected":"s1"},
-        "done":{"terminal":True}
-    }}]}
-    st = eng.start(brain, "wf", data={"spec":{"type":"bad"}})
-    st = eng.advance(brain, st)
-    assert "unsupported type" in st.errors[0]
-    st.data["spec"]["type"] = "native"
-    st = eng.advance(brain, st)
-    assert st.current_state == "s2"
-    st = eng.advance(brain, st)
-    assert "plan missing" in st.errors[0]
-    st.data["plan"] = {"files":["a"],"tests":["t"],"risks":["r"]}
-    st = eng.advance(brain, st)
-    assert st.current_state == "s3"
-    st = eng.advance(brain, st)
-    assert "validation checks not passing" in st.errors[0]
-    st.data["validation"] = {"ok": True}
-    st = eng.advance(brain, st)
-    assert st.current_state == "s4"
-    st = eng.advance(brain, st)
-    assert st.status == "waiting_approval"
-    st.data["approval"] = {"rejected": True}
-    st = eng.advance(brain, st, event="rejected")
-    assert st.current_state == "s1" or st.errors
-
-    # unknown gate / missing workflow / invalid state / no transition
-    brain2 = {"skills":[{"id":"wf2","entry_state":"a","states":{"a":{"gate":"nope","next":"b"},"b":{}}}]}
-    st2 = eng.start(brain2, "wf2")
-    st2 = eng.advance(brain2, st2)
-    assert any("unknown gate" in e for e in st2.errors)
-    st2.current_state = "missing"
-    st2 = eng.advance(brain2, st2)
-    assert st2.status == "failed"
-    brain3 = {"skills":[{"id":"wf3","entry_state":"a","states":{"a":{"gate":"always_pass"}}}]}
-    st3 = eng.start(brain3, "wf3")
-    st3 = eng.advance(brain3, st3)
-    assert st3.status == "failed"
 
 
 def test_brain_get_brain_and_sync_paths(tmp_path, monkeypatch):
@@ -461,17 +385,6 @@ def test_executor_composite_and_template_paths(tmp_path, monkeypatch):
     assert res["outputs"]["s2"]["ok"] is True and res["outputs"]["s2"]["result"] == 5
 
 
-def test_workflow_engine_more_branches():
-    eng = WorkflowEngine()
-    brain = {"skills":[{"id":"wf","entry_state":"a","states":{"a":{"gate":"always_pass","next_on_pass":"b"},"b":{"terminal":True}}}]}
-    st = eng.start(brain, "wf")
-    st = eng.advance(brain, st)
-    assert st.status == "completed"
-    st2 = eng.start(brain, "wf")
-    st2.status = "completed"
-    assert eng.advance(brain, st2).status == "completed"
-    step = eng.current_step(brain, st2)
-    assert step is None or isinstance(step, dict)
 
 
 def test_brain_load_validation_warning_and_cache(tmp_path, monkeypatch):
@@ -523,25 +436,6 @@ def test_executor_scoring_and_template_paths(tmp_path, monkeypatch):
     assert executor._template_value({"a":["${args.x}"]}, args={"x":1}, steps={}, ctx={}) == {"a":[1]}
 
 
-def test_workflow_engine_current_step_and_failures():
-    eng = WorkflowEngine()
-    brain = {"skills":[{"id":"wf","entry_state":"a","states":{"a":{"gate":"always_pass"}}}]}
-    st = eng.start(brain, "wf")
-    step = eng.current_step(brain, st)
-    assert step and step["name"] == "a"
-    assert eng.current_step({"skills":[]}, st) is None
-    st.current_state = "missing"
-    assert eng.current_step(brain, st) is None
-    st2 = eng.start(brain, "wf")
-    st2 = eng.advance(brain, st2)
-    assert st2.status == "failed"  # no transition
-    st3 = eng.start(brain, "wf")
-    st3.current_state = "missing"
-    st3 = eng.advance(brain, st3)
-    assert st3.status == "failed"
-    st4 = eng.start(brain, "wf")
-    st4.status = "completed"
-    assert eng.advance(brain, st4).status == "completed"
 
 
 def test_brain_validation_warning_path(tmp_path, monkeypatch):
@@ -582,23 +476,3 @@ def test_executor_more_branches(tmp_path, monkeypatch):
     assert bad.get("error") == "invalid_args"
     res = executor.execute("comp5", {}, brain=br)
     assert res["ok"] is True
-
-
-def test_workflow_more_missing_paths():
-    eng = WorkflowEngine()
-    brain = {"skills":[{"id":"wf","entry_state":"a","states":{"a":{"gate":"always_pass","next":"b"},"b":{}}}]}
-    st = eng.start(brain, "wf")
-    # current_step missing workflow
-    st.skill_id = "missing"
-    assert eng.current_step(brain, st) is None
-    st.skill_id = "wf"
-    st.current_state = "zzz"
-    assert eng.current_step(brain, st) is None
-    st2 = eng.start(brain, "wf")
-    st2.skill_id = "missing"
-    st2 = eng.advance(brain, st2)
-    assert st2.status == "failed"
-    st3 = eng.start(brain, "wf")
-    st3.current_state = "zzz"
-    st3 = eng.advance(brain, st3)
-    assert st3.status == "failed"

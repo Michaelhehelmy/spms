@@ -74,7 +74,7 @@ from urllib.parse import urlencode, urlparse
 
 from playwright.sync_api import expect
 
-from conftest import ROOT, SERVER_ENV, TEST_PASSWORD
+from tests.e2e.conftest import ROOT, SERVER_ENV, TEST_PASSWORD
 
 _READ_PROMPT = "Who owes money?"  # deterministic offline prompt from the deep tests
 _PAYMENT_PHRASE = "Record a payment of amount 10 cash for reservation #{rid}"

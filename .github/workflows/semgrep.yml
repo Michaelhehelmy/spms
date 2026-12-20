@@ -50,6 +50,7 @@ jobs:
             --exclude-rule python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query \
             --exclude-rule python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected \
             --exclude-rule python.lang.security.audit.httpsconnection-detected.httpsconnection-detected \
+            --error \
             --sarif --output semgrep.sarif \
             --exclude data --exclude models --exclude .git --exclude .pytest_cache \
             --exclude ui/web/static/turnstile-api.js \

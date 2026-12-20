@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app_core import assistant, services
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def test_recent_grounded_read_tools_direct(clean_db):

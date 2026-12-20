@@ -2,7 +2,7 @@
 
 import pytest
 from app_core import services
-from conftest import get_guest_count
+from tests.helpers import get_guest_count
 
 
 def test_create_new_guest(clean_db):

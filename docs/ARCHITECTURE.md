@@ -28,7 +28,7 @@ Design intent: keep business rules and data access centralized in `app_core` so 
 │  ├─ db.py                    # SQLite connection/schema/migrations/helpers
 │  ├─ paths.py                 # Data dirs/paths, runtime permissions/readiness helpers
 │  ├─ services/                # Business logic/services facade + modules (and monolith internals)
-│  ├─ assistant/               # Grounded read-only assistant (NLU/tools/engine/runtime/formatting)
+│  ├─ assistant/               # Grounded assistant (read tools + guarded write proposals)
 │  ├─ updater.py               # Git/release update checks, cached notices, ff-only apply
 │  ├─ doctor.py                # Health/integrity/backup-verify/update-status checks
 │  └─ barcodes*.py             # Barcode/batch/label related logic (as implemented)
@@ -60,9 +60,14 @@ Design intent: keep business rules and data access centralized in `app_core` so 
 - **Rule:** validate inputs, enforce business invariants, and keep UIs thin. Parameterize SQL and avoid injection.
 
 ### Assistant (`assistant/`)
-- **Grounded, read-only** assistant over real app data/tools/services.
-- Components include NLU/routing, tool execution, formatting, feedback/corrections, and runtime/engine orchestration.
-- Supports response modes (e.g. deterministic core, talking rephrase via compatible endpoint, tool-calling mode) as configured; must not invent data or perform unsafe mutations.
+- **Grounded, read-first** assistant over real app data/tools/services; write actions are proposal-only until the user allows them.
+- Components include NLU/routing, tool execution, formatting, feedback/corrections, runtime/engine orchestration, and the proposal/policy/executor path (`actions.py`, `action_validation.py`, `policy.py`).
+- Supports response modes (e.g. deterministic core, talking rephrase via compatible endpoint, tool-calling mode) as configured; must not invent data.
+- Write path: proposal with read-only prechecks and policy evaluation → explicit Allow → re-validation, server-derived proofs, and idempotent execution through `app_core.commands.execute_action`. Service-level proofs are never bypassed. See `assistant.md` §1.2/§2.2.
+
+### Job queue (`jobs.py`)
+- `SaaSJobQueue` persists jobs in `saas_jobs`. Since schema v36 (`db.py` `_migrate_to_36`) the table includes `available_at`, `lease_expires_at`, `claimed_by`, `claim_token`, and `claimed_at` (on top of the v28 base columns).
+- `claim_next()` claims a due pending job or reclaims a running job whose lease expired, records `lease_expires_at`, and increments `attempts`; retry/backoff sets `available_at`, and completion clears both. On legacy DBs without those columns the queue degrades to plain dequeue semantics.
 
 ### Updater (`updater.py`)
 - **Git installs:** checks commits/changelog and applies **fast-forward-only** updates; preserves runtime data; restart required after apply.
@@ -113,7 +118,7 @@ Design intent: keep business rules and data access centralized in `app_core` so 
 
 - **New domain capability:** add/extend service logic in `app_core/services` (+ DB/schema changes/migrations in `db.py` if needed) → expose in web route/template and/or web route/template → add tests and docs.
 - **New web endpoint/page:** route in `ui/web/routes/*`, template/partial in `ui/web/templates/*`, enforce CSRF/unlock/rate-limit/path safety as appropriate, update `docs/web_authz_matrix.md` if authz posture changes.
-- **New assistant capability:** add grounded read-only tool/NLU mapping in `app_core/assistant/*`, keep responses factual and policy-compliant, add seeds/tests/eval updates.
+- **New assistant capability:** add a grounded read tool/NLU mapping in `app_core/assistant/*`; write actions must go through the proposal/policy/executor path (proofs, idempotency, post-verification), with seeds/tests/eval updates.
 - **Install/update/ops:** scripts in `scripts/`, docs in `docs/`, CI in `.github/workflows/`.
 - **Native releases:** `docs/NATIVE_BUILDS.md`, `.github/workflows/release-native.yml`, landing page asset detection in `index.html`.
 
@@ -122,4 +127,4 @@ Design intent: keep business rules and data access centralized in `app_core` so 
 - SQLite web runtime: `--workers 1`
 - Runtime data preserved across updates/builds/scripts (use `PM_DATA_DIR` appropriately)
 - CSRF + unlock/sensitive-action protections and safe file/redirect handling in web
-- Grounded, read-only assistant behavior (no invented data, no unsafe mutations)
+- Grounded assistant behavior (no invented data; writes only through proposal → Allow → proof-checked, idempotent execution)

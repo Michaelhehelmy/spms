@@ -2,5 +2,6 @@ apiVersion: v2
 name: spms
 description: SPMS (Super Property Management System) web app - single-replica SQLite deployment
 type: application
-version: 0.1.0
+# Keep chart/app version aligned with pyproject.toml, rpm and deb builds.
+version: 1.2.2
 appVersion: "1.2.2"

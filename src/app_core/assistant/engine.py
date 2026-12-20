@@ -18,6 +18,23 @@ from .tools import execute_tool
 logger = logging.getLogger(__name__)
 
 
+# P5-1: a read lead-in ("show/list/display/what/...") means the message asks for
+# information even when it contains write-ish keywords ("new order", "status").
+# Write proposals are only considered when the message does not open as a read
+# request, unless the NLU explicitly classified it as a write intent.
+_READ_LEAD_IN_RE = re.compile(
+    r"^(?:please\s+|kindly\s+|hey\s+|hi\s+)?"
+    r"(?:show|list|display|what|which|who|where|when|how|tell|find|search|view|see|look|open|"
+    r"print|summari[sz]e|report|count|is|are|was|were|do|does|did|give)\b",
+    re.I,
+)
+_WRITE_INTENT_PREFIXES = ("propose_", "execute_")
+
+
+def _looks_like_read_request(text: str) -> bool:
+    return bool(_READ_LEAD_IN_RE.match(_norm_text(text)))
+
+
 def _assistant_writes_enabled() -> bool:
     """Assistant write proposals require the explicit top toggle (default off)."""
     try:
@@ -183,6 +200,11 @@ def _extract_write_args(text: str, slots: dict, ui_context=None):
 def _maybe_propose_action(intent, text, slots, ui_context=None):
     """Return a proposed-action chat result for supported write intents, else None."""
     tl = _norm_text(text)
+    # P5-1: read routing wins over write-proposal heuristics. "show me the new
+    # order" contains "new"/"order" but asks for a read, not a create.
+    explicit_write_intent = str(intent or "").startswith(_WRITE_INTENT_PREFIXES)
+    if _looks_like_read_request(tl) and not explicit_write_intent:
+        return None
     args = _extract_write_args(text, slots, ui_context=ui_context)
     action_type = None
 

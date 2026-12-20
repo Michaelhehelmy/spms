@@ -1020,17 +1020,184 @@ def _read_business_profile(raw: Mapping[str, Any], ctx: ActionContext) -> dict[s
     return {"result": services.get_business_profile(), "effects": {}}
 
 
-def _read_service(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    """Read-only passthrough to a named ``app_core.services`` read function.
+# P5-11: explicit allow-list of read-only ``app_core.services`` entry points
+# reachable through the generic ``service_read`` passthrough.  Extend this
+# curated tuple when a new read model is needed; never widen it to writes.
+_SERVICE_READ_ALLOWLIST: tuple[str, ...] = (
+    "assistant_find_guests",
+    "assistant_get_guest_last_visit",
+    "assistant_get_top_items_for_reservation",
+    "assistant_get_top_items_last_visit",
+    "assistant_reservation_summary",
+    "calculate_guest_balance",
+    "calculate_tax",
+    "check_room_availability",
+    "dataset_decision_support_v1",
+    "dataset_financial_summary",
+    "get_activity",
+    "get_activity_stats",
+    "get_all_guests",
+    "get_all_rate_plans",
+    "get_all_rooms",
+    "get_approval",
+    "get_audit_log",
+    "get_balance_breakdown",
+    "get_business_profile",
+    "get_cash_shift_reconciliation",
+    "get_expense_categories",
+    "get_expiring_batches",
+    "get_front_desk_arrivals",
+    "get_front_desk_departures",
+    "get_front_desk_in_house",
+    "get_front_desk_summary",
+    "get_general_ledger_summary",
+    "get_guest_by_id",
+    "get_guest_history_by_id",
+    "get_guest_portfolio",
+    "get_inventory_batch",
+    "get_inventory_item",
+    "get_inventory_items",
+    "get_inventory_warnings",
+    "get_occupancy_for_window",
+    "get_open_cash_shift",
+    "get_order_by_number",
+    "get_payment",
+    "get_payments_for_reservation",
+    "get_pos_items_for_reservation",
+    "get_public_product",
+    "get_recent_expenses",
+    "get_recent_ledger",
+    "get_recent_payments",
+    "get_reservation",
+    "get_reservation_group",
+    "get_reservation_group_membership",
+    "get_room",
+    "get_rooms_available_between",
+    "get_setting",
+    "get_web_order",
+    "list_activities",
+    "list_activity_bookings",
+    "list_analytics_presets",
+    "list_approvals",
+    "list_cash_movements",
+    "list_cash_shifts",
+    "list_discount_vouchers",
+    "list_housekeeping_tasks",
+    "list_inventory_batches",
+    "list_meals",
+    "list_night_audit_runs",
+    "list_packages",
+    "list_pricing_rules",
+    "list_public_products",
+    "list_rate_plans",
+    "list_rate_rules",
+    "list_reservation_discounts",
+    "list_reservation_groups",
+    "list_reservation_packages",
+    "list_reservation_services",
+    "list_room_blocks",
+    "list_service_catalog",
+    "list_walkin_payments",
+    "list_walkin_pos",
+    "list_web_orders",
+    "order_stats",
+    "quote_product_price",
+    "report_cash_flow",
+    "report_cash_shifts_summary",
+    "report_daily_ops",
+    "report_front_desk_summary",
+    "report_housekeeping_ops",
+    "report_night_audit_summary",
+    "report_occupancy",
+    "report_packages_summary",
+    "report_payment_methods",
+    "report_pl_statement",
+    "report_reservation_group_folio",
+    "report_reservation_groups",
+    "report_vat",
+    "resolve_barcode",
+    "search_inventory",
+    "search_reservations",
+    "trace_barcode",
+    "verify_ledger_integrity",
+)
 
-    ``service`` must name an existing read service; no write can be invoked
-    because non-callable attributes and unknown names are rejected and the
-    action itself is ``read_only``.  Inputs remain plain data.
+# Verb tokens that mark a method as mutating regardless of prefix games.
+_SERVICE_READ_WRITE_VERBS = frozenset(
+    {
+        "add",
+        "apply",
+        "approve",
+        "assign",
+        "cancel",
+        "charge",
+        "clear",
+        "close",
+        "create",
+        "delete",
+        "disable",
+        "drop",
+        "edit",
+        "enable",
+        "execute",
+        "import",
+        "increment",
+        "decrement",
+        "insert",
+        "issue",
+        "mark",
+        "merge",
+        "move",
+        "open",
+        "pay",
+        "post",
+        "process",
+        "record",
+        "refund",
+        "reject",
+        "remove",
+        "rename",
+        "reset",
+        "restore",
+        "save",
+        "send",
+        "set",
+        "submit",
+        "toggle",
+        "truncate",
+        "update",
+        "upload",
+        "upsert",
+        "void",
+        "write",
+    }
+)
+_SERVICE_READ_DESTRUCTIVE_TOKENS = frozenset({"delete", "drop", "truncate", "void", "purge", "wipe"})
+
+
+def _is_mutating_service_name(name: str) -> bool:
+    lowered = (name or "").lower()
+    tokens = [t for t in lowered.split("_") if t]
+    if not tokens:
+        return True
+    if tokens[0] in _SERVICE_READ_WRITE_VERBS:
+        return True
+    return any(t in _SERVICE_READ_DESTRUCTIVE_TOKENS for t in tokens[1:])
+
+
+def _read_service(raw: Mapping[str, Any], ctx: ActionContext) -> dict[str, Any]:
+    """Read-only passthrough to an allowlisted ``app_core.services`` read function.
+
+    P5-11: only explicit read methods are reachable.  Unknown names and
+    mutating methods (``add_*``, ``delete_*``, ``set_*``, ``update_*``,
+    ``void_*``, ...) are rejected even though the action itself is read-only.
     """
     name = _text(raw.get("service"), field_name="service", required=True)
-    if name.startswith("_"):
+    if name.startswith("_") or _is_mutating_service_name(name):
         raise ActionError(f"unknown read service '{name}'", code="unknown_action")
     provider = _service_provider()
+    if provider is services and name not in _SERVICE_READ_ALLOWLIST:
+        raise ActionError(f"unknown read service '{name}'", code="unknown_action")
     fn = getattr(provider, name, None)
     if not callable(fn):
         raise ActionError(f"unknown read service '{name}'", code="unknown_action")

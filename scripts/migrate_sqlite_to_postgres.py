@@ -9,6 +9,8 @@ SAFE BY DEFAULT:
 - Execute copies every table into a staging schema inside ONE Postgres
   transaction, verifies per-table SHA-256 content checksums against SQLite,
   and rolls the whole import back on any mismatch/error (schema included).
+- PK/UNIQUE/FK constraints and plain indexes are recreated after the data
+  copy; NUMERIC(p,s) types and per-type defaults are preserved.
 
 Examples:
   python3 scripts/migrate_sqlite_to_postgres.py
@@ -99,9 +101,69 @@ def _table_columns(conn: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
                 "notnull": bool(r[3]),
                 "default": r[4],
                 "pk": bool(r[5]),
+                # 1-based position inside a (possibly composite) PRIMARY KEY; 0 = not part of it.
+                "pk_position": int(r[5] or 0),
             }
         )
     return cols
+
+
+def _table_indexes(conn: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
+    """Indexes/unique constraints for a table (including implicit UNIQUE indexes)."""
+    index_sql = "".join(["PRAGMA index_list(", _quote_ident(name), ")"])
+    out: list[dict[str, Any]] = []
+    for r in conn.execute(index_sql).fetchall():
+        idx_name = str(r[1])
+        info_sql = "".join(["PRAGMA index_info(", _quote_ident(idx_name), ")"])
+        cols = [str(x[2]) for x in conn.execute(info_sql).fetchall() if x[2] is not None]
+        if not cols:
+            continue
+        out.append(
+            {
+                "name": idx_name,
+                "unique": bool(r[2]),
+                "origin": str(r[3]) if len(r) > 3 else "c",  # pk | u (UNIQUE) | c (CREATE INDEX)
+                "partial": bool(r[4]) if len(r) > 4 else False,
+                "columns": cols,
+            }
+        )
+    return out
+
+
+def _table_foreign_keys(conn: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
+    """Foreign keys for a table, grouped by SQLite's FK id (composite FKs stay together)."""
+    fk_sql = "".join(["PRAGMA foreign_key_list(", _quote_ident(name), ")"])
+    grouped: dict[int, dict[str, Any]] = {}
+    for r in conn.execute(fk_sql).fetchall():
+        fid = int(r[0])
+        seq = int(r[1])
+        entry = grouped.setdefault(
+            fid,
+            {
+                "id": fid,
+                "table": str(r[2]),
+                "columns": [],
+                "referenced_columns": [],
+                "on_update": str(r[5] or "NO ACTION"),
+                "on_delete": str(r[6] or "NO ACTION"),
+                "match": str(r[7] or "NONE"),
+            },
+        )
+        entry["columns"].append((seq, str(r[3])))
+        entry["referenced_columns"].append((seq, str(r[4]) if r[4] is not None else None))
+    out: list[dict[str, Any]] = []
+    for fid in sorted(grouped):
+        fk = grouped[fid]
+        fk["columns"] = [c for _, c in sorted(fk["columns"])]
+        fk["referenced_columns"] = [c for _, c in sorted(fk["referenced_columns"])]
+        out.append(fk)
+    return out
+
+
+def _primary_key_columns(columns: list[dict[str, Any]]) -> list[str]:
+    pk = [c for c in columns if int(c.get("pk_position") or 0) > 0]
+    pk.sort(key=lambda c: int(c.get("pk_position") or 0))
+    return [str(c["name"]) for c in pk]
 
 
 def _row_count(conn: sqlite3.Connection, name: str) -> int:
@@ -276,6 +338,10 @@ def collect_report(sqlite_path: Path, *, include_checksums: bool = True) -> dict
                 "row_count": count,
                 "columns": cols,
                 "sql": _table_sql(conn, name),
+                # Schema objects recreated after the data copy (see _pg_schema_objects_sql).
+                "primary_key": _primary_key_columns(cols),
+                "indexes": _table_indexes(conn, name),
+                "foreign_keys": _table_foreign_keys(conn, name),
             }
             if include_checksums:
                 entry["checksum"] = _table_checksum(conn, name, cols)
@@ -305,7 +371,9 @@ def collect_report(sqlite_path: Path, *, include_checksums: bool = True) -> dict
             "tables": tables,
             "warnings": [
                 "Dry-run only. No Postgres writes performed.",
-                "Review type mappings, constraints, indexes, and sequences before any real migration.",
+                "PK/UNIQUE/FK constraints and plain indexes are recreated after the data copy; "
+                "partial indexes are reported but skipped (their predicate is not exposed by PRAGMA). "
+                "CHECK constraints and untranslatable expression defaults are not carried over.",
             ],
         }
         return report
@@ -342,39 +410,184 @@ def _quote_pg(identifier: str) -> str:
 
 
 def _pg_type(sqlite_type: str | None) -> str:
-    base = re.split(r"[\s(]", str(sqlite_type or "").strip().upper(), maxsplit=1)[0]
+    """Map a SQLite declared type to Postgres, preserving NUMERIC precision/scale."""
+    raw = re.sub(r"\s+", " ", str(sqlite_type or "").strip().upper())
+    if not raw:
+        return "TEXT"
+    base = re.split(r"[\s(]", raw, maxsplit=1)[0]
+    match = re.search(r"\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)", raw)
+    if base in ("NUMERIC", "DECIMAL"):
+        if match:
+            if match.group(2) is not None:
+                return f"NUMERIC({int(match.group(1))},{int(match.group(2))})"
+            return f"NUMERIC({int(match.group(1))})"
+        return "NUMERIC"
+    if raw.startswith("UNSIGNED BIG INT"):
+        return "BIGINT"
+    if raw.startswith("DOUBLE"):
+        return "DOUBLE PRECISION"
+    if raw.startswith(("VARYING CHARACTER", "NATIVE CHARACTER")):
+        return "TEXT"
     return _PG_TYPE_MAP.get(base, "TEXT")
 
 
-def _pg_default(raw: Any) -> str | None:
-    """Only carry over defaults that are unambiguous across engines."""
+def _strip_default_parens(value: str) -> str:
+    s = value.strip()
+    while len(s) >= 2 and s.startswith("(") and s.endswith(")"):
+        depth = 0
+        balanced = True
+        for i, ch in enumerate(s):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and i != len(s) - 1:
+                    balanced = False
+                    break
+        if not balanced:
+            break
+        s = s[1:-1].strip()
+    return s
+
+
+def _pg_default(raw: Any, pg_type: str | None = None) -> str | None:
+    """Translate a SQLite default into a Postgres literal appropriate for the mapped type."""
     if raw is None:
         return None
-    s = str(raw).strip()
+    s = _strip_default_parens(str(raw))
     if not s or s.lower() == "null":
         return None
-    if s.lower() in ("current_timestamp", "current_date", "current_time"):
-        return s.upper()
-    if re.fullmatch(r"-?\d+(\.\d+)?", s):
+    pg = str(pg_type or "").upper()
+    is_bool = pg.startswith("BOOLEAN")
+    is_text = pg.startswith(("TEXT", "VARCHAR", "CHAR", "CLOB"))
+    is_temporal = pg.startswith(("DATE", "TIMESTAMP", "TIME"))
+    low = s.lower()
+    if low in ("current_timestamp", "current_date", "current_time"):
+        return low.upper()
+    if is_temporal and low in ("datetime('now')", 'datetime("now")'):
+        return "CURRENT_TIMESTAMP"
+    if is_temporal and low in ("date('now')", 'date("now")'):
+        return "CURRENT_DATE"
+    if low in ("true", "false"):
+        return low.upper()
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", s):
+        if is_bool:
+            # SQLite stores booleans as 0/1; Postgres rejects BOOLEAN DEFAULT 0.
+            return "FALSE" if Decimal(s) == 0 else "TRUE"
+        if is_text:
+            # Postgres cannot coerce an integer literal into a text default.
+            return "'" + s + "'"
+        if is_temporal:
+            # A bare number has no unambiguous date/timestamp meaning.
+            return None
         return s
     if (s.startswith("'") and s.endswith("'")) or (s.startswith('"') and s.endswith('"')):
-        return "'" + s[1:-1].replace("'", "''") + "'"
+        inner = s[1:-1].replace("''", "'")
+        if is_bool:
+            flag = inner.strip().lower()
+            if flag in ("1", "true", "t", "yes", "on"):
+                return "TRUE"
+            if flag in ("0", "false", "f", "no", "off"):
+                return "FALSE"
+        return "'" + inner.replace("'", "''") + "'"
     return None
 
 
 def _pg_create_table_sql(schema: str, table: str, columns: list[dict[str, Any]]) -> str:
     defs = []
     for col in columns:
-        piece = f"{_quote_pg(col['name'])} {_pg_type(col.get('type'))}"
+        pg_type = _pg_type(col.get("type"))
+        piece = f"{_quote_pg(col['name'])} {pg_type}"
         if col.get("notnull"):
             piece += " NOT NULL"
-        default = _pg_default(col.get("default"))
+        default = _pg_default(col.get("default"), pg_type)
         if default is not None:
             piece += f" DEFAULT {default}"
         defs.append(piece)
     if not defs:
         raise ValueError(f"table {table!r} has no columns")
     return f"CREATE TABLE {_quote_pg(schema)}.{_quote_pg(table)} ({', '.join(defs)})"
+
+
+_FK_ACTIONS = {"NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"}
+
+
+def _pg_constraint_sql(
+    schema: str, table: str, columns: list[dict[str, Any]], indexes: list[dict[str, Any]]
+) -> list[str]:
+    """PK/UNIQUE constraints and plain indexes, created after the data copy."""
+    target = f"{_quote_pg(schema)}.{_quote_pg(table)}"
+    stmts: list[str] = []
+    pk_cols = _primary_key_columns(columns)
+    if pk_cols:
+        pkey_name = (table + "_pkey")[:63]
+        stmts.append(
+            f"ALTER TABLE {target} ADD CONSTRAINT {_quote_pg(pkey_name)} "
+            f"PRIMARY KEY ({', '.join(_quote_pg(c) for c in pk_cols)})"
+        )
+    unique_n = 0
+    for idx in indexes:
+        # UNIQUE table constraints have origin "u"; unique indexes created with
+        # CREATE UNIQUE INDEX have origin "c" and are recreated as indexes below.
+        if idx.get("origin") != "u" or not idx.get("unique"):
+            continue
+        unique_n += 1
+        name = str(idx.get("name") or "")
+        if not name or name.startswith("sqlite_autoindex"):
+            name = f"{table}_{unique_n}_key"
+        stmts.append(
+            f"ALTER TABLE {target} ADD CONSTRAINT {_quote_pg(name[:63])} "
+            f"UNIQUE ({', '.join(_quote_pg(c) for c in idx.get('columns') or [])})"
+        )
+    for idx in indexes:
+        if idx.get("origin") != "c":
+            continue
+        if idx.get("partial"):
+            # PRAGMA does not expose the partial-index predicate; turning it into
+            # a full index would change uniqueness semantics, so it is skipped.
+            continue
+        name = str(idx.get("name") or f"{table}_idx")[:63]
+        unique = "UNIQUE " if idx.get("unique") else ""
+        cols = ", ".join(_quote_pg(c) for c in idx.get("columns") or [])
+        stmts.append(f"CREATE {unique}INDEX {_quote_pg(name)} ON {target} ({cols})")
+    return stmts
+
+
+def _pg_foreign_key_sql(schema: str, table: str, foreign_keys: list[dict[str, Any]]) -> list[str]:
+    """FK constraints, added only after every table has been copied."""
+    target = f"{_quote_pg(schema)}.{_quote_pg(table)}"
+    stmts: list[str] = []
+    for fk in foreign_keys:
+        cols = [str(c) for c in (fk.get("columns") or [])]
+        ref_cols = fk.get("referenced_columns") or []
+        if not cols:
+            continue
+        name = (f"{table}_{'_'.join(cols)}_fkey")[:63]
+        clause = (
+            f"ALTER TABLE {target} ADD CONSTRAINT {_quote_pg(name)} "
+            f"FOREIGN KEY ({', '.join(_quote_pg(c) for c in cols)}) "
+            f"REFERENCES {_quote_pg(schema)}.{_quote_pg(str(fk.get('table')))}"
+        )
+        if ref_cols and all(ref_cols):
+            clause += f" ({', '.join(_quote_pg(str(c)) for c in ref_cols)})"
+        on_update = str(fk.get("on_update") or "NO ACTION").upper()
+        on_delete = str(fk.get("on_delete") or "NO ACTION").upper()
+        if on_update in _FK_ACTIONS and on_update != "NO ACTION":
+            clause += f" ON UPDATE {on_update}"
+        if on_delete in _FK_ACTIONS and on_delete != "NO ACTION":
+            clause += f" ON DELETE {on_delete}"
+        stmts.append(clause)
+    return stmts
+
+
+def _canon_number(value: Any) -> str:
+    try:
+        d = value if isinstance(value, Decimal) else Decimal(str(value))
+    except Exception:
+        return str(value)
+    if not d.is_finite():
+        return str(d)
+    return format(d.normalize(), "f")
 
 
 def _canon_value(value: Any) -> Any:
@@ -387,8 +600,13 @@ def _canon_value(value: Any) -> Any:
         return value.isoformat(sep=" ")
     if isinstance(value, date):
         return value.isoformat()
-    if isinstance(value, Decimal):
-        return str(value)
+    # SQLite booleans are integers (0/1) while Postgres returns bool.
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    # SQLite returns int/float, Postgres returns Decimal for NUMERIC: normalize
+    # scale so 1.50 and 1.5 compare equal.
+    if isinstance(value, (int, float, Decimal)):
+        return _canon_number(value)
     return value
 
 
@@ -430,6 +648,8 @@ def _execute_postgres(
     src = _connect_sqlite(src_path)
     started = time.time()
     per_table: list[dict[str, Any]] = []
+    # FK constraints are added only after every table exists (order-independent).
+    fk_statements: list[str] = []
     try:
         with psycopg.connect(postgres_url) as conn:
             with conn.cursor() as cur:
@@ -445,14 +665,15 @@ def _execute_postgres(
                     col_names = [str(c["name"]) for c in columns]
                     if not col_names:
                         continue
-                    pk_cols = [str(c["name"]) for c in columns if c.get("pk")] or col_names
+                    real_pk_cols = _primary_key_columns(columns)
+                    order_cols = real_pk_cols or col_names
                     select_sql = (
                         "SELECT "
                         + ", ".join(_quote_ident(c) for c in col_names)
                         + " FROM "
                         + _quote_ident(name)
                         + " ORDER BY "
-                        + ", ".join(_quote_ident(c) for c in pk_cols)
+                        + ", ".join(_quote_ident(c) for c in order_cols)
                     )
                     cur.execute(_pg_create_table_sql(schema, name, columns))
                     copy_sql = (
@@ -470,7 +691,7 @@ def _execute_postgres(
                     verify_sql = (
                         f"SELECT {', '.join(_quote_pg(c) for c in col_names)} "
                         f"FROM {_quote_pg(schema)}.{_quote_pg(name)} "
-                        f"ORDER BY {', '.join(_quote_pg(c) for c in pk_cols)}"
+                        f"ORDER BY {', '.join(_quote_pg(c) for c in order_cols)}"
                     )
                     cur.execute(verify_sql)
                     h_src = hashlib.sha256()
@@ -510,9 +731,18 @@ def _execute_postgres(
                             f"checksum mismatch for table {name!r} "
                             f"(source rows={n_src}, target rows={n_pg}); rolling back"
                         )
+                    # Recreate PK/UNIQUE constraints and indexes after the copy;
+                    # FKs are queued until every table exists.
+                    for stmt in _pg_constraint_sql(
+                        schema, name, columns, table.get("indexes") or []
+                    ):
+                        cur.execute(stmt)
+                    fk_statements.extend(
+                        _pg_foreign_key_sql(schema, name, table.get("foreign_keys") or [])
+                    )
                     # Preserve id continuity for single-column integer PKs.
-                    if len(pk_cols) == 1:
-                        pk = pk_cols[0]
+                    if len(real_pk_cols) == 1:
+                        pk = real_pk_cols[0]
                         pk_type = next((c.get("type") for c in columns if c["name"] == pk), "")
                         if _pg_type(pk_type) in ("BIGINT", "NUMERIC"):
                             seq = f"{schema}_{name}_{pk}_seq"[:63]
@@ -533,6 +763,9 @@ def _execute_postgres(
                                 f"SET DEFAULT nextval('{seq_literal}'::regclass)"
                             )
                             cur.execute(alter_sql)
+                # All tables are copied; now enforce cross-table foreign keys.
+                for stmt in fk_statements:
+                    cur.execute(stmt)
         return {
             "ok": True,
             "mode": "execute",

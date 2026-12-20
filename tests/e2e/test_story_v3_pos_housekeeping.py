@@ -8,7 +8,7 @@ import pytest
 
 from playwright.sync_api import expect
 
-from conftest import TEST_PASSWORD
+from tests.e2e.conftest import TEST_PASSWORD
 from flows.common import ensure_demo_ready, maybe_caption, nav_click
 from flows.housekeeping import (
     create_room_block,

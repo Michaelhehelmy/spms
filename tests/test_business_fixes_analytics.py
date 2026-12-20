@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from app_core import services
 from app_core import db
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def test_modify_reservation_does_not_double_count_balance(clean_db):
@@ -39,11 +39,13 @@ def test_invoice_reflects_modified_accommodation_net(clean_db):
 
 
 def test_modify_reservation_respects_allow_overbooking(clean_db):
+    # Issue #152 (P2-1): overbooking is no longer possible; the modify path
+    # surfaces the friendly overlap error instead of a raw IntegrityError.
     services.set_setting("allow_overbooking", "true")
     make_reservation(ci="2026-12-10", co="2026-12-12", room_id=2)
-    rid = services.create_reservation("B", "Direct", 2, None, 100.0, "2026-12-10", "2026-12-12")
-    services.modify_reservation(rid, 120.0, "2026-12-10", "2026-12-13", 2, "testpass")
-    assert services.get_reservation(rid)["agreed_nightly_rate"] == 120.0
+    rid = make_reservation(ci="2026-12-20", co="2026-12-22", room_id=2)
+    with pytest.raises(ValueError, match="already booked"):
+        services.modify_reservation(rid, 120.0, "2026-12-10", "2026-12-13", 2, "testpass")
 
 
 def test_estimate_cancellation_outcome_uses_policy(clean_db):

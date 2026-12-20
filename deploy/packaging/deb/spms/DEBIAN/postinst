@@ -12,12 +12,30 @@ fi
 mkdir -p /var/lib/spms /etc/spms
 chown -R spms:spms /var/lib/spms
 
-# Create default env file if missing (admin must set a strong secret)
+generate_secret() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import secrets; print(secrets.token_hex(32))' && return 0
+  fi
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32 && return 0
+  fi
+  if [ -r /dev/urandom ]; then
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' && echo && return 0
+  fi
+  return 1
+}
+
+# Create default env file if missing (real random session secret, not a placeholder)
 if [ ! -f /etc/spms/spms.env ]; then
-  cat > /etc/spms/spms.env <<'EOF'
+  SESSION_SECRET=""
+  SESSION_SECRET="$(generate_secret)" || SESSION_SECRET=""
+  if [ -z "$SESSION_SECRET" ]; then
+    echo "ERROR: could not generate a session secret; set PM_WEB_SECRET_KEY in /etc/spms/spms.env before starting SPMS." >&2
+  fi
+  cat > /etc/spms/spms.env <<EOF
 # SPMS environment (edit before starting service)
 PM_DATA_DIR=/var/lib/spms
-PM_WEB_SECRET_KEY=change-me-to-a-long-random-secret
+PM_WEB_SECRET_KEY=${SESSION_SECRET}
 PM_WEB_COOKIE_SECURE=1
 HOST=127.0.0.1
 PORT=8000
@@ -30,7 +48,7 @@ fi
 echo "SPMS installed to /opt/spms"
 echo "Next steps:"
 echo "  1) python3 -m venv /opt/spms/.venv && /opt/spms/.venv/bin/pip install -r /opt/spms/requirements.txt"
-echo "  2) Edit /etc/spms/spms.env (set strong PM_WEB_SECRET_KEY, bind/TLS settings)"
+echo "  2) Edit /etc/spms/spms.env (bind/TLS settings; PM_WEB_SECRET_KEY was generated randomly)"
 echo "  3) systemctl daemon-reload && systemctl enable --now spms-web"
 echo "SQLite safety: service must run with --workers 1"
 

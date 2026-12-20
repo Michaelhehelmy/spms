@@ -21,29 +21,20 @@ The suite runs headless; `pytest -p no:randomly` is not needed.
 
 ## Coverage by area
 
-| File | Area |
+| Area | Files |
 |---|---|
-| `tests/e2e/test_auth_setup.py` | setup wizard, unlock success/wrong password/lock, sensitive-action guard, session expiry |
-| `tests/e2e/test_dashboard_nav.py` | dashboard widgets, 10 nav links, mobile viewport |
-| `tests/e2e/test_dashboard_ops.py` | dashboard Arrivals/Departures/Stayovers sections, day filter (?day=) |
-| `tests/e2e/test_guests.py` | guest search, 360° portfolio (+ profile/trips/POS/payments sections), profile edit |
-| `tests/e2e/test_guest_portfolio_invoices.py` | guest portfolio: invoice files listed per stay |
-| `tests/e2e/test_reservations.py` | create reservation, detail page, record payment, pricing quote, check-in/check-out via detail, reservation groups create/add, invoice generation from folio |
-| `tests/e2e/test_pos_inventory.py` | POS sell page, add custom item to cart, clear cart, inventory search, walk-in sale flow |
-| `tests/e2e/test_pos_activities.py` | POS Activities tab: register forms + registered activities |
-| `tests/e2e/test_housekeeping.py` | housekeeping page, create task, generate tasks for dirty rooms |
-| `tests/e2e/test_housekeeping_blocks.py` | room block create + resolve (password-protected) |
-| `tests/e2e/test_accounting_reports.py` | accounting overview/expenses/payments/shifts, shift movement, P&L report, refund flow, void expense, night audit run, ledger tab |
-| `tests/e2e/test_assistant.py` | assistant page, ask route via session, send via UI, clear chat |
-| `tests/e2e/test_csrf.py` | CSRF: tampered token → 400, missing token → 400 |
-| `tests/e2e/test_reports_extended.py` | reports: analytics export, invoices list shows generated reservation invoice |
-| `tests/e2e/test_settings_admin.py` | settings: apply branding, Backup now, add room (Rooms & Plans tab), add rate plan (Rooms & Plans → Rate Plans) |
-| `tests/e2e/test_settings_data.py` | Settings Seed & Data tab: loads, inventory CSV export (current + template), seed config JSON export |
-| `tests/e2e/test_settings_users.py` | Users & Roles admin: page loads, add user via UI (super password) |
-| `tests/e2e/test_settings_support.py` | settings general + save via UI, support report page |
-| `tests/e2e/test_pwa_a11y.py` | manifest + icon assets, no console errors on key pages, mobile viewport smoke, keyboard navigation |
-| `tests/e2e/test_network_errors.py` | friendly error flash on invalid input, unknown route returns 404 |
-| `tests/e2e/test_cross_browser.py` | chromium + firefox + webkit smoke on key pages (optional browsers, see below) |
+| Auth/session | `test_auth_setup.py`, `test_auth_recovery_gate.py`, `test_mfa_unlock.py`, `test_csrf.py`, `test_playwright_required.py` |
+| Dashboard/navigation/UI | `test_dashboard_nav.py`, `test_dashboard_ops.py`, `test_dark_light_theme.py`, `test_pwa_a11y.py`, `test_a11y.py` |
+| Guests/reservations | `test_guests_crm.py`, `test_e2e_guests.py`, `test_guest_portfolio_invoices.py`, `test_e2e_reservations.py`, `test_reservations_lifecycle.py` |
+| POS/inventory/housekeeping | `test_pos_inventory.py`, `test_pos_inventory_deep.py`, `test_pos_activities.py`, `test_housekeeping.py`, `test_housekeeping_deep.py`, `test_housekeeping_blocks.py` |
+| Accounting/reports/settings | `test_accounting_reports.py`, `test_accounting_deep.py`, `test_cash_shifts_settings_e2e.py`, `test_reports_extended.py`, `test_reports_exports.py`, `test_settings_admin.py`, `test_settings_data.py`, `test_settings_deep.py`, `test_settings_support.py`, `test_settings_users.py` |
+| Assistant | `test_e2e_assistant.py`, `test_assistant_deep.py`, `test_assistant_proposals_e2e.py`, `test_assistant_policy_tenant_e2e.py`, `test_assistant_training_models_e2e.py`, `test_assistant_widget_e2e.py` |
+| Public/storefront | `test_public_booking_flow.py`, `test_public_page_mobile.py`, `test_storefront_journey.py`, `test_booking_requests_manager.py` |
+| SaaS/tenancy | `test_tenant_onboarding.py`, `test_tenant_routing_register.py` |
+| Cross-cutting | `test_cross_browser.py`, `test_network_errors.py`, `test_crosscutting_resilience.py`, `test_support_files.py` |
+| Demo/story recordings (optional) | `test_demo_videos.py`, `test_demo_combined_videos.py`, `test_demo_full_app_walkthrough.py`, `test_story_*.py` |
+
+Shared flows live in `tests/e2e/flows/`.
 
 ## Harness (`tests/e2e/conftest.py`)
 
@@ -84,7 +75,7 @@ On failure, `dist/e2e-artifacts/<test-name>/` contains `screenshot.png`, `video.
 
 ## CI
 
-`.github/workflows/e2e.yml` runs the suite on PR/main: checkout → setup-python 3.12 → create `.venv-build` (runtime + dev hash-pinned deps) + `playwright==1.65.2` → `playwright install chromium --with-deps` → `pytest tests/e2e -q`; failure artifacts are uploaded as `e2e-artifacts`.
+`.github/workflows/e2e.yml` runs the suite on push to `main` and on PRs: checkout → setup-python 3.12 → create `.venv-build` from hash-pinned `requirements/runtime-linux-cp312.txt`, `requirements/dev-linux-cp312.txt`, and `requirements/e2e-linux-cp312.txt` → `playwright install --with-deps chromium firefox webkit` → `pytest tests/e2e -q`; failure artifacts are uploaded as `e2e-artifacts`.
 
 ## Notes
 

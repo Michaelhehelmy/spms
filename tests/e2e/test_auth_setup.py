@@ -78,7 +78,8 @@ def test_session_expires_after_idle(e2e_server, page, setup_app, unlock):
     # The app slides activity on requests; with a 1-minute (minimum) session
     # timeout and >60s of no traffic, the next request re-locks the browser.
     conn = sqlite3.connect(e2e_server.data_dir / "property_manager.db")
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('session_timeout_min', '1')")
+    # P6-1: the catalog key is authoritative (legacy session_timeout_min is a fallback).
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('session_timeout_minutes', '1')")
     conn.commit()
     conn.close()
     page.wait_for_timeout(65_000)

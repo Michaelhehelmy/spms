@@ -169,7 +169,7 @@ def test_mcp_confirm_requires_unlock_proof(clean_db, monkeypatch):
         },
         source="mcp",
     )
-    res = server.call_tool("confirm_action", {"action_id": "act_unlock_1", "proofs": {}})
+    res = server.call_tool("confirm_action", {"action_id": "act_unlock_1", "proofs": {}, "confirm": True}, ctx={"actor": "mcp:tester"})
     assert res["ok"] is False
     assert res["error"] == "proof_required"
 

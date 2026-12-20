@@ -188,46 +188,50 @@ def confirm_enrollment(code: str) -> dict[str, Any]:
 
 
 def verify_code(code: str) -> bool:
-    """Verify a TOTP code (replay-protected) or consume a backup code."""
+    """Verify a TOTP code (replay-protected) or consume a backup code.
+
+    The state read and the consumption write happen inside a single
+    ``BEGIN IMMEDIATE`` transaction, so concurrent TOTP/backup-code attempts
+    cannot both succeed or lose a backup code.
+    """
     from . import db
 
     candidate = str(code or "").strip()
     if not candidate:
         return False
     try:
-        meta = _read_meta()
+        with db.transaction() as conn:
+            meta = _read_meta(conn)
+            if meta.get("mfa_enabled") != "1" or not meta.get("mfa_totp_secret"):
+                return True
+            secret = meta.get("mfa_totp_secret") or ""
+            counter = verify_totp(secret, candidate)
+            if counter is not None:
+                try:
+                    last = int(meta.get("mfa_last_counter") or 0)
+                except ValueError:
+                    last = 0
+                if counter <= last:
+                    return False  # replayed/older code
+                conn.execute(
+                    "INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('mfa_last_counter', ?)",
+                    (str(counter),),
+                )
+                return True
+            # Backup code (single use).
+            hashes = _backup_hashes(meta)
+            candidate_hash = _hash_backup_code(candidate)
+            for idx, stored in enumerate(hashes):
+                if hmac.compare_digest(stored, candidate_hash):
+                    remaining = hashes[:idx] + hashes[idx + 1 :]
+                    conn.execute(
+                        "INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('mfa_backup_codes', ?)",
+                        (json.dumps(remaining),),
+                    )
+                    return True
+            return False
     except Exception:
         return False
-    if meta.get("mfa_enabled") != "1" or not meta.get("mfa_totp_secret"):
-        return True
-    secret = meta.get("mfa_totp_secret") or ""
-    counter = verify_totp(secret, candidate)
-    if counter is not None:
-        try:
-            last = int(meta.get("mfa_last_counter") or 0)
-        except ValueError:
-            last = 0
-        if counter <= last:
-            return False  # replayed/older code
-        with db.transaction() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('mfa_last_counter', ?)",
-                (str(counter),),
-            )
-        return True
-    # Backup code (single use).
-    hashes = _backup_hashes(meta)
-    candidate_hash = _hash_backup_code(candidate)
-    for idx, stored in enumerate(hashes):
-        if hmac.compare_digest(stored, candidate_hash):
-            remaining = hashes[:idx] + hashes[idx + 1 :]
-            with db.transaction() as conn:
-                conn.execute(
-                    "INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('mfa_backup_codes', ?)",
-                    (json.dumps(remaining),),
-                )
-            return True
-    return False
 
 
 def disable(password: str) -> dict[str, Any]:

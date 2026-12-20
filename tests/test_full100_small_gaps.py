@@ -80,7 +80,7 @@ def test_support_small_branches(monkeypatch):
     out = support._safe_readiness_summary()
     assert out["db_initialized"] is False
 
-    monkeypatch.setattr(support.urllib.request, "build_opener", lambda: (_ for _ in ()).throw(RuntimeError("net")))
+    monkeypatch.setattr(support.urllib.request, "build_opener", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("net")))
     res = support.upload_support_report({"ok": True}, upload_url="https://example.invalid/report")
     assert res["ok"] is False
     assert "net" in res["error"]

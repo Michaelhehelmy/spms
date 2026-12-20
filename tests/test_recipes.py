@@ -2,7 +2,7 @@
 
 import pytest
 from app_core import db, services
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def _inv(name, stock=10.0, cost=5.0, price=20.0, unit="pcs", cat="F&B"):

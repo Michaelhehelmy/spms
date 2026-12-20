@@ -416,19 +416,27 @@ def record_support_report(report: dict[str, Any]) -> Path:
     return path
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects: a report upload must stay on the validated origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ARG002
+        return None
+
+
 def upload_support_report(report: dict[str, Any], upload_url: str | None = None) -> dict[str, Any]:
     """Upload a sanitized support report to the landing page report endpoint."""
     url = (upload_url or os.environ.get("SPMS_REPORT_UPLOAD_URL") or DEFAULT_REPORT_UPLOAD_URL).strip()
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("https", "http") or not parsed.netloc:
+    # https only: the report can contain diagnostics; plain http would expose them.
+    if parsed.scheme != "https" or not parsed.netloc:
         return {"ok": False, "error": "invalid_upload_url"}
     body = json.dumps(sanitize_for_report(report), ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST")
     req.add_header("Content-Type", "application/json")
     req.add_header("User-Agent", "spms-support-report/1")
     try:
-        opener = urllib.request.build_opener()
-        with opener.open(req, timeout=20) as resp:  # nosec B310 - scheme validated above
+        opener = urllib.request.build_opener(_NoRedirectHandler)
+        with opener.open(req, timeout=20) as resp:  # nosec B310 - https validated above
             raw = resp.read().decode("utf-8", errors="ignore")
             data = json.loads(raw) if raw else {}
             ok = bool(resp.status >= 200 and resp.status < 300 and data.get("ok", True))

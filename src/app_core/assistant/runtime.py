@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import time
 from pathlib import Path
 
 from .. import services
@@ -19,6 +21,11 @@ from .executor import search_knowledge
 logger = logging.getLogger(__name__)
 
 _LOCAL_LLM_CACHE = None
+_LOCAL_LLM_CACHE_CFG: tuple[str, int] | None = None
+_LOCAL_LLM_FAILED_AT: float | None = None
+_LOCAL_LLM_FAILURES = 0
+_LOCAL_LLM_BACKOFF_BASE = 30.0
+_LOCAL_LLM_BACKOFF_MAX = 600.0
 
 
 def _pkg():
@@ -206,21 +213,118 @@ def get_llm_config() -> dict:
 
 
 def _get_local_llm():
-    global _LOCAL_LLM_CACHE
+    """Load the local GGUF model, invalidating the cache when path/config changes.
+
+    P5-10: a failed load is not cached forever - it is retried after an
+    exponential backoff, and immediately when the model path or n_ctx changes.
+    """
+    global _LOCAL_LLM_CACHE, _LOCAL_LLM_CACHE_CFG, _LOCAL_LLM_FAILED_AT, _LOCAL_LLM_FAILURES
     cfg = _llm_config()
     if not cfg.get("local_available"):
         return None
-    if _LOCAL_LLM_CACHE is not None:
-        return _LOCAL_LLM_CACHE or None
+    model_path = str(Path(cfg["model_path"]).expanduser())
+    cache_cfg = (model_path, int(cfg.get("n_ctx") or 2048))
+    cached = _LOCAL_LLM_CACHE
+    if cached is not None:
+        if cached is not False:
+            if _LOCAL_LLM_CACHE_CFG == cache_cfg:
+                return cached
+            logger.info("assistant: local LLM config changed; reloading model %s", model_path)
+            _LOCAL_LLM_CACHE = None
+        else:
+            changed = _LOCAL_LLM_CACHE_CFG != cache_cfg
+            backoff = min(
+                _LOCAL_LLM_BACKOFF_MAX, _LOCAL_LLM_BACKOFF_BASE * (2 ** max(0, _LOCAL_LLM_FAILURES - 1))
+            )
+            elapsed = None if _LOCAL_LLM_FAILED_AT is None else (time.monotonic() - _LOCAL_LLM_FAILED_AT)
+            if not changed and (elapsed is None or elapsed < backoff):
+                return None
+            logger.info("assistant: retrying local LLM load from %s", model_path)
+            _LOCAL_LLM_CACHE = None
     try:
         from llama_cpp import Llama  # type: ignore
 
-        mp = str(Path(cfg["model_path"]).expanduser())
-        _LOCAL_LLM_CACHE = Llama(model_path=mp, n_ctx=int(cfg.get("n_ctx") or 2048), verbose=False)
+        _LOCAL_LLM_CACHE = Llama(model_path=model_path, n_ctx=cache_cfg[1], verbose=False)
+        _LOCAL_LLM_CACHE_CFG = cache_cfg
+        _LOCAL_LLM_FAILED_AT = None
+        _LOCAL_LLM_FAILURES = 0
         return _LOCAL_LLM_CACHE
     except Exception:
+        logger.warning("assistant: local LLM model failed to load from %s; will retry with backoff", model_path, exc_info=True)
         _LOCAL_LLM_CACHE = False
+        _LOCAL_LLM_CACHE_CFG = cache_cfg
+        _LOCAL_LLM_FAILED_AT = time.monotonic()
+        _LOCAL_LLM_FAILURES += 1
         return None
+
+
+_NUMBER_TOKEN_RE = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?![\w])")
+
+_DECISION_MARKER_GROUPS = {
+    "deny": (
+        "denied",
+        "deny",
+        "blocked",
+        "cannot",
+        "can't",
+        "not allowed",
+        "disabled",
+        "forbidden",
+        "refused",
+        "rejected",
+    ),
+    "confirm": ("confirm", "proposed", "pending", "requires", "review", "allow"),
+    "success": ("executed", "completed", "done", "succeeded", "saved", "created", "recorded", "updated", "deleted"),
+}
+
+
+def _normalized_numbers(text: str) -> set[int | float]:
+    out: set[int | float] = set()
+    for raw in _NUMBER_TOKEN_RE.findall(text or ""):
+        try:
+            val = float(raw.replace(",", ""))
+        except ValueError:
+            continue
+        out.add(int(val) if val.is_integer() else round(val, 6))
+    return out
+
+
+def _decision_markers(text: str) -> set[str]:
+    low = (text or "").lower()
+    return {name for name, markers in _DECISION_MARKER_GROUPS.items() if any(m in low for m in markers)}
+
+
+def _validate_rephrase(grounded: str, candidate: str) -> tuple[bool, str]:
+    """P5-7: cheap check that a rephrase preserves grounded facts and decisions.
+
+    Numbers/IDs/amounts from the grounded answer must all survive, no
+    significant new number may appear, and a deny/confirmation decision may
+    not be upgraded to success. Prompt-injection output that changes facts is
+    rejected and the grounded answer stays authoritative.
+    """
+    grounded = grounded or ""
+    candidate = (candidate or "").strip()
+    if not candidate:
+        return False, "empty rephrase"
+    if not grounded.strip():
+        return True, ""
+    grounded_numbers = _normalized_numbers(grounded)
+    candidate_numbers = _normalized_numbers(candidate)
+    missing = grounded_numbers - candidate_numbers
+    if missing:
+        return False, f"dropped grounded number(s): {sorted(missing)[:5]}"
+    invented = candidate_numbers - grounded_numbers
+    # Small list counts ("1 tip", "2 next steps") are harmless; amounts/IDs are not.
+    significant = {n for n in invented if not (isinstance(n, int) and 0 <= n <= 3)}
+    if significant:
+        return False, f"invented number(s): {sorted(significant)[:5]}"
+    grounded_decisions = _decision_markers(grounded)
+    candidate_decisions = _decision_markers(candidate)
+    if "deny" in grounded_decisions and "deny" not in candidate_decisions:
+        return False, "dropped a deny/blocked decision"
+    if "success" not in grounded_decisions and "success" in candidate_decisions:
+        return False, "claimed success the grounded answer did not"
+    return True, ""
 
 
 def _local_llm_generate(prompt: str, max_tokens: int = 512, temperature: float = 0.2) -> str | None:
@@ -319,7 +423,12 @@ def talking_rephrase(message: str, core_result: dict, config: dict | None = None
         gen = getattr(_pkg(), "_local_llm_generate", _local_llm_generate)
         txt = gen(prompt, max_tokens=500, temperature=0.2)
         if txt:
-            return txt.strip()
+            # P5-7: the grounded answer stays authoritative; a rephrase that
+            # changes numbers/IDs/amounts or the deny/allow decision is dropped.
+            valid, reason = _validate_rephrase(core_answer, txt)
+            if valid:
+                return txt.strip()
+            logger.warning("assistant: rejected ungrounded rephrase (%s); using grounded answer", reason)
     # Deterministic local fallback (always available)
     return _local_talking_rephrase(message, core_result)
 

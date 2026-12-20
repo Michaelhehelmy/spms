@@ -30,6 +30,29 @@ from ui.web.route_utils import flash_redirect, guarded_unlock_redirect, htmx_par
 
 logger = logging.getLogger(__name__)
 
+# P5-5: fields the server owns. A client-supplied ui_context may never assert
+# these - they are always derived from the verified web session (or omitted).
+_SERVER_OWNED_UI_CONTEXT_KEYS = frozenset(
+    {
+        "unlocked",
+        "actor",
+        "actor_user_id",
+        "actor_role",
+        "session_id",
+        "pending_action",
+        "proofs",
+        "confirmed",
+        "ui_confirmed",
+    }
+)
+
+
+def _client_ui_context(raw: Any) -> dict[str, Any]:
+    """Sanitize a client-supplied ui_context: keep display hints, drop auth facts."""
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(k): v for k, v in raw.items() if str(k) not in _SERVER_OWNED_UI_CONTEXT_KEYS}
+
 
 def _call_assistant_chat(message: str, history: list[dict], ui_context: dict | None) -> Any:
     """Call canonical chat, or adapt explicitly known legacy signatures."""
@@ -556,9 +579,11 @@ async def assistant_ask(request: Request):
     raw_ctx = form.get("ui_context")
     if raw_ctx:
         try:
-            ui_context = json.loads(raw_ctx) if isinstance(raw_ctx, str) else raw_ctx
+            parsed_ctx = json.loads(raw_ctx) if isinstance(raw_ctx, str) else raw_ctx
         except Exception:
-            ui_context = None
+            parsed_ctx = None
+        # P5-5: server-owned auth fields are stripped here and re-derived below.
+        ui_context = _client_ui_context(parsed_ctx)
 
     hist = _history(request)
     result = {
@@ -577,22 +602,22 @@ async def assistant_ask(request: Request):
         chat_ctx: dict[str, Any] = dict(ui_context) if isinstance(ui_context, Mapping) else {}
         if pending_action and "pending_action" not in chat_ctx:
             chat_ctx["pending_action"] = pending_action
-        # V1/V2 context for policy/memory
+        # V1/V2 context for policy/memory: server-derived values always win.
         try:
             sess = deps.get_session(request)
             if sess.get("assistant_session_id"):
-                chat_ctx.setdefault("session_id", sess.get("assistant_session_id"))
+                chat_ctx["session_id"] = sess.get("assistant_session_id")
             else:
                 import secrets as _sec
 
                 sess["assistant_session_id"] = _sec.token_urlsafe(16)
-                chat_ctx.setdefault("session_id", sess.get("assistant_session_id"))
-            chat_ctx.setdefault("unlocked", bool(deps.is_unlocked(request)))
+                chat_ctx["session_id"] = sess.get("assistant_session_id")
+            chat_ctx["unlocked"] = bool(deps.is_unlocked(request))
             try:
                 actor = deps.current_actor(request)
-                chat_ctx.setdefault("actor", actor.get("actor"))
-                chat_ctx.setdefault("actor_user_id", actor.get("actor_user_id"))
-                chat_ctx.setdefault("actor_role", actor.get("actor_role"))
+                chat_ctx["actor"] = actor.get("actor")
+                chat_ctx["actor_user_id"] = actor.get("actor_user_id")
+                chat_ctx["actor_role"] = actor.get("actor_role")
             except Exception:
                 pass
         except Exception:
@@ -748,6 +773,21 @@ async def assistant_ask(request: Request):
             }
         result.setdefault("ui_actions", [])
 
+        # P5-8: the chat runtime reports when a "cancel" message actually
+        # cancelled the pending action server-side; mirror that into the web
+        # session (and durable store) instead of only updating UI state.
+        if bool(result.get("clear_pending_action")):
+            try:
+                _cancelled_id = str(
+                    (pending_action or {}).get("action_id") or (pending_action or {}).get("id") or ""
+                )
+                clear_pending_action(request)
+                if _cancelled_id:
+                    cancel_pending_action_durable(_cancelled_id, reason="cancelled_by_user_chat")
+            except Exception:
+                logger.debug("assistant chat cancel: failed to clear pending action", exc_info=True)
+            pending_action = None
+
         # Slot-filling draft persistence
         try:
             draft_data = (result.get("data") or {}).get("write_draft") if isinstance(result.get("data"), dict) else None
@@ -774,7 +814,7 @@ async def assistant_ask(request: Request):
                 pending_action = get_pending_action(request)
             else:
                 pending_action = set_pending_action(
-                    request, proposed if isinstance(proposed, dict) else {"raw": proposed}, ui_context=ui_context
+                    request, proposed if isinstance(proposed, dict) else {"raw": proposed}, ui_context=chat_ctx
                 )
                 result["proposed_action"] = pending_action
         else:
@@ -1146,6 +1186,12 @@ async def assistant_action_confirm(request: Request):
 
     hist = _history(request)
     exec_result = None
+    # P5-5: a pending action created before the ui_context sanitization landed
+    # may still carry client-supplied auth claims. Strip them before the
+    # executor merges the stored context with the server-derived one.
+    if isinstance(pending.get("ui_context"), Mapping):
+        pending = dict(pending)
+        pending["ui_context"] = _client_ui_context(pending["ui_context"])
     try:
         sess = deps.get_session(request)
         actor = {}
@@ -1185,12 +1231,15 @@ async def assistant_action_confirm(request: Request):
             "answer": "Failed to execute action due to an internal error. Please try again or check logs.",
             "error": "internal_error",
             "ui_actions": [],
-            "terminal": True,
+            # P5-3: not terminal - the pending action stays so the user can retry.
+            "terminal": False,
         }
 
     ok = bool(exec_result.get("ok", False))
-    terminal_failure = bool(exec_result.get("terminal")) or not ok
-    # Clear on success or terminal failure; keep pending for retryable failures if explicitly marked non-terminal
+    # P5-3: a failed execution is retryable by default, so keep the pending
+    # action. Only success or an explicitly terminal outcome clears it; explicit
+    # user cancellation is handled by /assistant/action/cancel.
+    terminal_failure = bool(exec_result.get("terminal"))
     if ok or terminal_failure:
         clear_pending_action(request)
     pending_after = get_pending_action(request)

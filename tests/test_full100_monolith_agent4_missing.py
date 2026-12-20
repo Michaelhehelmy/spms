@@ -127,7 +127,7 @@ class TestPOSBatchAndNegativePaths:
     def test_post_pos_sale_tracked_item_no_batches_negative_stock_allowed(self, unlocked, monkeypatch):
         # tracked item with no batches + allow_negative_stock => aggregate fallback branch
         item_id = _mk_inventory_item("NegTracked", stock=0, unit_cost=2.5, selling_price=5.0, track_batches=1)
-        monkeypatch.setattr(services, "get_setting", lambda k, d="": "true" if k == "allow_negative_stock" else d)
+        services.set_setting("allow_negative_stock", "true")
 
         rid = make_reservation(rate=100.0, ci="2026-12-01", co="2026-12-03", deposit=0.0)
         res = services.add_pos_item(rid, "NegTracked sale", 2, 5.0, inv_id=item_id)
@@ -141,7 +141,7 @@ class TestPOSBatchAndNegativePaths:
 
     def test_post_pos_sale_specific_batch_insufficient_raises(self, unlocked):
         item_id = _mk_inventory_item("BatchItem", stock=0, unit_cost=1.0, selling_price=3.0, track_batches=1)
-        bid = int(services.create_inventory_batch(item_id=item_id, quantity=1, unit_cost=1.0, reference="seed")["id"])
+        bid = int(services.create_inventory_batch(item_id=item_id, quantity=1, unit_cost=1.0, reference="seed", password="testpass")["id"])
         rid = make_reservation(rate=100.0, ci="2026-12-01", co="2026-12-03", deposit=0.0)
         services.set_setting("allow_negative_stock", "false")
 
@@ -311,7 +311,7 @@ class TestMorePOSAndMealBranches:
     def test_post_pos_sale_recipe_batch_tracked_insufficient_raises(self, unlocked, monkeypatch):
         # Ingredient is batch-tracked and has a batch but not enough qty -> overflow branch (4274)
         ing_id = _mk_inventory_item("Cheese", stock=0, unit_cost=1.0, selling_price=0.0, track_batches=1)
-        services.create_inventory_batch(item_id=ing_id, quantity=1, unit_cost=1.0, reference="seed")
+        services.create_inventory_batch(item_id=ing_id, quantity=1, unit_cost=1.0, reference="seed", password="testpass")
         meal = services.create_meal(
             name="Pizza",
             description="",
@@ -330,7 +330,7 @@ class TestMorePOSAndMealBranches:
     def test_post_pos_sale_specific_batch_id_invalid_string_still_uses_batches(self, unlocked, monkeypatch):
         # invalid batch_id string hits spec parse exception (4389-4390) then falls back to FEFO
         item_id = _mk_inventory_item("Juice", stock=0, unit_cost=1.0, selling_price=3.0, track_batches=1)
-        services.create_inventory_batch(item_id=item_id, quantity=5, unit_cost=1.0, reference="seed")
+        services.create_inventory_batch(item_id=item_id, quantity=5, unit_cost=1.0, reference="seed", password="testpass")
         rid = make_reservation(rate=100.0, ci="2026-12-01", co="2026-12-03", deposit=0.0)
         monkeypatch.setattr(services, "get_setting", lambda k, d="": "false" if k == "allow_negative_stock" else d)
 

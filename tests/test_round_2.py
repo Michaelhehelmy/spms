@@ -5,7 +5,7 @@ from unittest.mock import patch, MagicMock
 from app_core import services
 from app_core import db
 from app_core.db import connect, transaction
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -94,11 +94,12 @@ def test_create_reservation_plan_zero_fails_fk(clean_db):
         services.create_reservation("X", "Direct", 1, 0, 100, "2026-12-01", "2026-12-03")
 
 
-def test_overbooking_allowed_setting_true(clean_db):
+def test_overbooking_rejected_setting_true(clean_db):
+    # Issue #152 (P2-1): DB overlap guard is authoritative (allow_overbooking is warning-only).
     services.set_setting("allow_overbooking", "true")
     make_reservation(ci="2026-12-01", co="2026-12-05", room_id=1)
-    rid = services.create_reservation("Y", "Direct", 1, None, 100, "2026-12-03", "2026-12-07")
-    assert rid > 0
+    with pytest.raises(ValueError, match="already booked"):
+        services.create_reservation("Y", "Direct", 1, None, 100, "2026-12-03", "2026-12-07")
 
 
 def test_modify_same_room(clean_db):
@@ -227,7 +228,8 @@ def test_pos_negative_stock_blocked(clean_db):
 
 
 def test_pos_negative_stock_allowed(clean_db):
-    """Default setting allows negative stock (including batch-tracked overflow)."""
+    """Negative stock (including batch-tracked overflow) requires the opt-in setting."""
+    services.set_setting("allow_negative_stock", "true")
     rid = make_reservation()
     services.add_pos_item(rid, "Milk (1L)", 100, 35, 4)
     stock = connect().execute("SELECT stock_qty FROM inventory WHERE id=4").fetchone()["stock_qty"]

@@ -18,6 +18,13 @@ from .tool_registry import REGISTRY, register_tools_dict
 
 logger = logging.getLogger(__name__)
 
+# P5-9: hard bound on composite step nesting (composites may reference composites).
+_MAX_COMPOSITE_DEPTH = 8
+_COMPOSITE_DEPTH_KEY = "_composite_depth"
+
+# P5-6: proof keys that count as an explicit confirmation for a write tool.
+_CONFIRMATION_PROOF_KEYS = ("confirmed", "ui_confirmed", "approved", "ack", "acknowledged")
+
 
 def _ensure_registry() -> None:
     # Lazy auto-registration; `REGISTRY` is a generated view over the one
@@ -143,11 +150,95 @@ def _resolve_tool_def(tool_id: str, brain=None) -> dict[str, Any] | None:
         "type": "native",
         "handler": tool_id,
         "enabled": True,
-        "read_only": bool(reg.meta.get("read_only", True)),
+        # P5-6: never default an undeclared handler to read-capable.
+        "read_only": bool(reg.meta.get("read_only", False)),
         "description": reg.meta.get("description", ""),
         "args_schema": reg.meta.get("parameters", {"type": "object", "properties": {}}),
         "manifest_declared": False,
     }
+
+
+def _metadata_bool(value: Any, default: bool = False) -> bool:
+    """Parse a metadata boolean without treating the string 'false' as True."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"1", "true", "yes", "on"}:
+            return True
+        if text in {"0", "false", "no", "off", ""}:
+            return False
+    return bool(value)
+
+
+def _ctx_confirmed(ctx: dict[str, Any]) -> bool:
+    """True only when the trusted execution context carries a confirmation proof."""
+    if not isinstance(ctx, dict):
+        return False
+    if ctx.get("confirmed") is True:
+        return True
+    proofs = ctx.get("proofs")
+    if isinstance(proofs, dict) and any(bool(proofs.get(k)) for k in _CONFIRMATION_PROOF_KEYS):
+        return True
+    ui = ctx.get("ui_context")
+    if isinstance(ui, dict):
+        if ui.get("confirmed") is True:
+            return True
+        ui_proofs = ui.get("proofs")
+        if isinstance(ui_proofs, dict) and any(bool(ui_proofs.get(k)) for k in _CONFIRMATION_PROOF_KEYS):
+            return True
+    return False
+
+
+def _enforce_tool_metadata(defn: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any] | None:
+    """P5-6: enforce manifest/read_only metadata before dispatch.
+
+    - A tool declared read-only may never dispatch a write-tier handler.
+    - A write-capable tool requires an explicit confirmation proof in ctx.
+    """
+    tool_id = str(defn.get("id") or "")
+    handler_id = str(defn.get("handler") or tool_id).strip()
+    reg = REGISTRY.get(handler_id) if handler_id else None
+    reg_read_only: bool | None = None
+    reg_tier = "read"
+    if reg is not None:
+        reg_read_only = _metadata_bool(reg.meta.get("read_only"), reg.tier == "read")
+        reg_tier = str(reg.meta.get("tier") or reg.tier or "read")
+
+    declared = defn.get("read_only")
+    if declared is None:
+        if reg is not None:
+            read_only = bool(reg_read_only)
+        else:
+            logger.warning("executor: tool %s declares no read_only metadata; treating as read-only", tool_id)
+            read_only = True
+    else:
+        read_only = _metadata_bool(declared, False)
+
+    if reg is not None and read_only and (reg_read_only is False or reg_tier != "read"):
+        logger.warning(
+            "executor: refusing tool %s: declared read-only but handler %s is registered as %s tier",
+            tool_id,
+            handler_id,
+            reg_tier,
+        )
+        return {
+            "ok": False,
+            "error": "tool_metadata_conflict",
+            "tool": tool_id,
+            "handler": handler_id,
+            "message": f"Tool '{tool_id}' is declared read-only but its handler is registered as a write.",
+        }
+    if not read_only and not _ctx_confirmed(ctx):
+        return {
+            "ok": False,
+            "error": "confirmation_required",
+            "tool": tool_id,
+            "message": f"Tool '{tool_id}' can perform writes and requires explicit confirmation.",
+        }
+    return None
 
 
 def execute(
@@ -168,6 +259,10 @@ def execute(
         }
     if defn.get("enabled", True) is False:
         return {"ok": False, "error": f"Tool '{tool_id}' is disabled", "tool": tool_id}
+
+    metadata_error = _enforce_tool_metadata(defn, ctx)
+    if metadata_error is not None:
+        return metadata_error
 
     arg_errors = _validate_args_basic(defn.get("args_schema"), args)
     if arg_errors:
@@ -264,25 +359,61 @@ class _SafeMap(dict):
 
 
 def _execute_composite(defn: dict[str, Any], args: dict[str, Any], ctx: dict[str, Any], brain) -> dict[str, Any]:
+    # P5-9: bound recursion depth; a composite can reference another composite.
+    depth = 0
+    if isinstance(ctx, dict):
+        try:
+            depth = int(ctx.get(_COMPOSITE_DEPTH_KEY) or 0)
+        except (TypeError, ValueError):
+            depth = 0
+    if depth >= _MAX_COMPOSITE_DEPTH:
+        logger.warning(
+            "executor: composite recursion limit (%s) reached for %s", _MAX_COMPOSITE_DEPTH, defn.get("id")
+        )
+        return {
+            "ok": False,
+            "error": "composite recursion limit exceeded",
+            "tool": defn.get("id"),
+            "steps": [],
+            "outputs": {},
+        }
     steps_def = defn.get("steps") or []
     if not isinstance(steps_def, list) or not steps_def:
         return {"ok": False, "error": "composite tool has no steps", "tool": defn.get("id")}
     outputs: dict[str, Any] = {}
     trace: list[dict[str, Any]] = []
+    failed_steps = 0
+    dispatched_failures = 0
     for i, step in enumerate(steps_def):
         if not isinstance(step, dict):
+            trace.append({"step": i, "ok": False, "error": "invalid step"})
+            failed_steps += 1
             continue
         tool_id = str(step.get("tool") or "").strip()
         if not tool_id:
             trace.append({"step": i, "ok": False, "error": "missing tool"})
+            failed_steps += 1
             continue
         step_args = _template_value(step.get("args") or {}, args=args, steps=outputs, ctx=ctx)
         if not isinstance(step_args, dict):
             step_args = {}
-        res = execute(tool_id, step_args, ctx=ctx, brain=brain)
+        step_ctx = {**(ctx or {}), _COMPOSITE_DEPTH_KEY: depth + 1}
+        res = execute(tool_id, step_args, ctx=step_ctx, brain=brain)
+        step_ok = not (isinstance(res, dict) and (res.get("error") or res.get("ok") is False))
         alias = str(step.get("as") or f"step_{i}")
         outputs[alias] = res
-        trace.append({"step": i, "as": alias, "tool": tool_id, "ok": not (isinstance(res, dict) and res.get("error"))})
-        if step.get("stop_on_error") and isinstance(res, dict) and res.get("error"):
+        trace.append({"step": i, "as": alias, "tool": tool_id, "ok": step_ok})
+        if not step_ok:
+            failed_steps += 1
+            dispatched_failures += 1
+        if step.get("stop_on_error") and not step_ok:
             break
-    return {"ok": True, "tool": defn.get("id"), "steps": trace, "outputs": outputs}
+    return {
+        # P5-9: composite success requires every dispatched step to succeed.
+        "ok": dispatched_failures == 0,
+        "partial_failure": dispatched_failures > 0,
+        "failed_steps": failed_steps,
+        "tool": defn.get("id"),
+        "steps": trace,
+        "outputs": outputs,
+    }

@@ -3,7 +3,7 @@
 import pytest
 from app_core import services
 from app_core.db import connect
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -41,11 +41,13 @@ def test_payment_on_cancelled_reservation(clean_db):
 
 
 def test_payment_on_checkedout_reservation(clean_db):
+    # Issue #152 (P2-7): post-checkout balances remain collectable.
     rid = make_reservation()
     services.update_reservation_status(rid, "Checked In")
     services.update_reservation_status(rid, "Checked Out")
-    with pytest.raises(ValueError):
-        services.record_payment(rid, 100.0, "Cash")
+    services.record_payment(rid, 100.0, "Cash")
+    paid = connect().execute("SELECT amount FROM payments WHERE reservation_id=?", (rid,)).fetchone()
+    assert paid["amount"] == 100.0
 
 
 def test_payment_on_noshow_reservation(clean_db):

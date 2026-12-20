@@ -33,7 +33,7 @@ def test_monolith_resolve_pos_stock_insufficient_specific_batch(clean_db):
     item_id = m.add_inventory_item("BatchWater", "Food", "pcs", 0, 1.0, 2.0, 1, 10, "testpass", track_batches=1)
     if isinstance(item_id, dict):
         item_id = item_id.get("id")
-    batch_id = m.create_inventory_batch(int(item_id), 1, 1.0, supplier="S")
+    batch_id = m.create_inventory_batch(int(item_id), 1, 1.0, supplier="S", password="testpass")
     if isinstance(batch_id, dict):
         batch_id = batch_id.get("id")
     with pytest.raises(ValueError):

@@ -3,7 +3,7 @@
 import pytest
 from app_core import services
 from app_core.db import connect
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def test_full_booking_to_checkout(clean_db):

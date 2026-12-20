@@ -2,7 +2,7 @@ import pytest
 
 import db
 import services
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def test_modify_reservation_pricing_snapshot_fallbacks(monkeypatch, clean_db):

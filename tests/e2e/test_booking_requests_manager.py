@@ -60,7 +60,7 @@ def _seed_room(data_dir: Path) -> int:
 
 def _booking_query(data_dir: Path, reference: str) -> dict:
     code = (
-        f"import json\nfrom app_core import services\nprint(json.dumps(services.get_booking_request({reference!r})))\n"
+        f"import json\nfrom app_core import services\nprint(json.dumps(services.get_booking_request({reference!r}, phone={_PHONE!r})))\n"
     )
     return json.loads(_run_seed(data_dir, code).splitlines()[-1])
 

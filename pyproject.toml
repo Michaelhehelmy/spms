@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spms"
-version = "1.0.0"
+version = "1.2.2"
 description = "SPMS OS — local-first property management with FastAPI/HTMX web UI (shared core, SQLite-safe single-worker web)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -132,3 +132,28 @@ quote-style = "double"
 indent-style = "space"
 line-ending = "auto"
 [tool.coverage.run]
+# Branch-aware coverage (P7-4). `source` mirrors the CI invocation
+# (`--cov=src/app_core --cov=ui`); entry points (launcher.py, main.py and
+# scripts/) live outside it and are covered by their own smoke checks.
+branch = true
+source = ["src/app_core", "ui"]
+# No file is omitted: everything under src/app_core + ui is measurable.
+omit = []
+
+[tool.coverage.report]
+# Floor is branch-aware. The previous line-only gate was 95; with branch=true
+# the same suite necessarily measures lower, so the gate is a realistic branch
+# floor instead of a number that can never pass.
+# Measured 2026-12-20 on a broad 1,767-test subset (cov/full100 families, web,
+# tenant/jobs/mcp/paths/P1/P2 plus the P3/P4 tests): 85.86% combined
+# (8904/11138 branches + 28166/32039 lines). The full suite can only measure
+# higher, so 85 cannot always fail while still catching regressions.
+# NOTE: ci.yml passes --cov-fail-under explicitly, which overrides this value;
+# that workflow line must be aligned with this floor by its owner.
+fail_under = 85
+# Exclude only non-executable guards, never business logic.
+exclude_lines = [
+  "pragma: no cover",
+  "if __name__ == .__main__.:",
+]
+

@@ -30,6 +30,8 @@ from ._monolith import (  # noqa: F401
 
 # Shared read models used identically by app and assistant adapters.
 from .reports_metrics import (  # noqa: F401,E402
+    arrivals_in_house_departures,
+    occupancy_adr_revpar,
     outstanding_balances,
     outstanding_summary,
     reservation_outstanding,
@@ -80,6 +82,9 @@ from .web_orders import (  # noqa: F401,E402
     set_order_payment,
     update_order_status,
 )
+# Canonical order facade (reservation/POS/service/activity/package composition).
+# Exported so application code can `from app_core.services import orders`.
+from . import orders  # noqa: F401,E402
 
 # Common aliases (best-effort compatibility)
 try:

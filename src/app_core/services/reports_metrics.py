@@ -29,6 +29,12 @@ def arrivals_in_house_departures(on_date: Any = None) -> dict[str, Any]:
     """Return arrivals, in-house, and departures for a business date.
 
     Uses existing reservation/check-in/out/status fields and read-only queries.
+
+    Semantics intentionally mirror the legacy dashboard snapshot
+    (``services.get_dashboard_day_snapshot``), which this helper replaced:
+    ``in_house`` lists every ``Checked In`` reservation (including overstays),
+    not only those whose stay covers ``on_date``, and rows are ordered
+    ``id DESC`` so dashboard output stays identical.
     """
     day = _iso_day(on_date)
     conn = db.connect()
@@ -36,22 +42,21 @@ def arrivals_in_house_departures(on_date: Any = None) -> dict[str, Any]:
         """SELECT id, guest_name, room_id, check_in_date, check_out_date, status
            FROM reservations
            WHERE check_in_date=? AND status IN ('Reserved','Checked In')
-           ORDER BY id""",
+           ORDER BY id DESC""",
         (day,),
     ).fetchall()
     departures = conn.execute(
         """SELECT id, guest_name, room_id, check_in_date, check_out_date, status
            FROM reservations
            WHERE check_out_date=? AND status IN ('Reserved','Checked In','Checked Out')
-           ORDER BY id""",
+           ORDER BY id DESC""",
         (day,),
     ).fetchall()
     in_house = conn.execute(
         """SELECT id, guest_name, room_id, check_in_date, check_out_date, status
            FROM reservations
-           WHERE status='Checked In' AND check_in_date <= ? AND check_out_date > ?
-           ORDER BY id""",
-        (day, day),
+           WHERE status='Checked In'
+           ORDER BY id DESC"""
     ).fetchall()
 
     # normalize sqlite3.Row objects to plain dicts for easy reuse
@@ -76,6 +81,12 @@ def occupancy_adr_revpar(start: Any, end: Any) -> dict[str, Any]:
 
     Mirrors existing data sources (rooms/reservations/general_ledger) without
     altering existing report functions.
+
+    Semantics intentionally mirror ``services.get_occupancy_for_window`` (the
+    legacy implementation this helper replaced): the overlap filter treats the
+    window end as exclusive for check-ins (``check_in_date >= end`` is
+    excluded), ``days`` is at least 1, and unparseable stored dates are skipped
+    instead of aborting the whole report.
     """
     d1 = parse_date(start)
     d2 = parse_date(end)
@@ -92,7 +103,7 @@ def occupancy_adr_revpar(start: Any, end: Any) -> dict[str, Any]:
         }
     start_s = d1.strftime(DATE_FMT)
     end_s = d2.strftime(DATE_FMT)
-    days = (d2 - d1).days + 1
+    days = max(1, (d2 - d1).days + 1)
     conn = db.connect()
     total_rooms = conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] or 0
     available_room_nights = int(total_rooms) * int(days)
@@ -100,7 +111,7 @@ def occupancy_adr_revpar(start: Any, end: Any) -> dict[str, Any]:
     rows = conn.execute(
         """SELECT check_in_date, check_out_date FROM reservations
            WHERE status IN ('Reserved','Checked In','Checked Out')
-             AND NOT (check_out_date <= ? OR check_in_date > ?)""",
+             AND NOT (check_out_date <= ? OR check_in_date >= ?)""",
         (start_s, end_s),
     ).fetchall()
     occupied_room_nights = 0
@@ -122,7 +133,7 @@ def occupancy_adr_revpar(start: Any, end: Any) -> dict[str, Any]:
              AND ref_id IN (
                 SELECT id FROM reservations
                 WHERE status IN ('Reserved','Checked In','Checked Out')
-                  AND NOT (check_out_date <= ? OR check_in_date > ?)
+                  AND NOT (check_out_date <= ? OR check_in_date >= ?)
              )""",
             (start_s, end_s),
         ).fetchone()[0]

@@ -138,13 +138,63 @@ def _plan_name_for_context(active_mode: str) -> str:
         from . import tenant
 
         key = tenant.get_current_tenant_id() or tenant.DEFAULT_TENANT_ID
-        row = tenant.get_tenant(key)
+        row = _registry_tenant_row(key)
         name = str((row or {}).get("plan_name") or "").strip()
         if name in PLAN_DEFINITIONS:
             return name
     except Exception:
         pass
     return default
+
+
+def _registry_tenant_row(tenant_key: str) -> dict[str, Any] | None:
+    """Registry row for ``tenant_key`` from the control-plane database.
+
+    ``saas_tenants`` lives in the control (default-tenant) database. Under a
+    tenant request context ``tenant.get_tenant`` would query that tenant's own
+    database, which does not carry its registry row, and the lookup would
+    silently fall back to the mode default plan (P3-7). Read the control DB
+    directly (same approach as ``tenant.tenant_status``) so neither the tenant
+    context nor a ``SPMS_TENANT_ID``-pinned worker can redirect the lookup.
+    """
+    import sqlite3
+    from pathlib import Path
+
+    from . import db as _db
+
+    control = Path(str(getattr(_db, "DB_PATH", "") or ""))
+    if not control.is_file():
+        return None
+    conn = None
+    try:
+        conn = sqlite3.connect(str(control), timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT tenant_key, name, plan_name, status FROM saas_tenants WHERE tenant_key=? LIMIT 1",
+            (str(tenant_key),),
+        ).fetchone()
+        return dict(row) if row is not None else None
+    except sqlite3.Error:
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def resolve_plan(mode_value: str | None = None) -> dict[str, Any]:
+    """Effective plan for this operation (P3-7).
+
+    Production callers should not pass a mode string: with ``mode_value=None``
+    the active tenant's registered ``plan_name`` wins in hosted modes and the
+    mode default applies in local mode. An explicit mode keeps the historic
+    deterministic mode-default plan for scenario tests / CLI diagnostics.
+    """
+    if mode_value is None:
+        return get_plan()
+    return get_plan(mode_value)
 
 
 def _safe_count(sql: str, params: tuple[Any, ...] = ()) -> int | None:
@@ -170,7 +220,8 @@ def _storage_usage() -> tuple[int | None, float | None]:
 
     Counts artifact files (media/exports/invoices/support reports), not the
     SQLite database itself. Returns (None, None) when the backend cannot be
-    scanned cheaply (e.g. R2 without credentials); callers stay permissive.
+    scanned cheaply (e.g. R2 without credentials); check_limit then denies
+    capped resources in hosted modes (P3-7) while local mode stays permissive.
     """
     try:
         from pathlib import Path
@@ -256,20 +307,28 @@ def check_limit(
 ) -> dict[str, Any]:
     """Check whether a resource request is within plan limits.
 
-    In local mode, allows by default (no behavior change).
+    In local mode, allows by default (no behavior change). In hosted modes an
+    unknown usage count is a denial (``usage_unavailable``), never ``0 used``.
     """
     active_mode = _normalize_mode(mode)
-    plan = get_plan(active_mode)
+    plan = resolve_plan(mode)
     limits = plan.get("limits", {})
     limit = limits.get(resource)
 
     # Resolve current usage if not provided.
+    usage_unavailable = False
     if current is None:
-        snapshot = usage_snapshot(tenant_id=tenant_id)
-        counts = snapshot.get("counts", {})
-        current_val = counts.get(resource)
+        try:
+            snapshot = usage_snapshot(tenant_id=tenant_id)
+            counts = snapshot.get("counts", {})
+            current_val = counts.get(resource)
+        except Exception:
+            current_val = None
         if current_val is None:
-            # Unknown resource/count - be permissive in local, permissive scaffold otherwise.
+            # P3-7: a count error must not read as "0 used, allowed". Local
+            # mode stays permissive (self-hosted installs are never limited);
+            # hosted modes deny below when the resource has a known limit.
+            usage_unavailable = True
             current = 0
         else:
             current = int(current_val)
@@ -310,6 +369,21 @@ def check_limit(
             "plan": plan["name"],
             "mode": active_mode,
             "reason": "unlimited",
+        }
+
+    # P3-7: fail closed when usage could not be counted and the plan caps the
+    # resource. Unlimited resources above are unaffected; local mode returned
+    # earlier with its documented always-allow behavior.
+    if usage_unavailable:
+        return {
+            "allowed": False,
+            "resource": resource,
+            "current": None,
+            "limit": int(limit),
+            "remaining": 0,
+            "plan": plan["name"],
+            "mode": active_mode,
+            "reason": "usage_unavailable",
         }
 
     allowed = (current + req) <= int(limit)
@@ -354,9 +428,14 @@ PLAN_FEATURE_DENY: dict[str, set[str] | None] = {
 
 
 def check_feature(feature: str, mode: str | None = None) -> dict[str, Any]:
-    """Check whether the active plan may use a named feature flag."""
+    """Check whether the active plan may use a named feature flag.
+
+    Resolves the tenant's registered plan in hosted modes (see resolve_plan),
+    so a tenant on a restricted plan cannot use api/mcp/backups/exports even
+    when the deployment enables the corresponding SPMS_FEATURE_* flag.
+    """
     active_mode = _normalize_mode(mode)
-    plan = get_plan(active_mode)
+    plan = resolve_plan(mode)
     deny = PLAN_FEATURE_DENY.get(plan["name"])
     if active_mode == "local" or plan.get("unlimited") or deny is None:
         allowed = True
@@ -373,16 +452,35 @@ def check_feature(feature: str, mode: str | None = None) -> dict[str, Any]:
     }
 
 
+def require_feature(feature: str, mode: str | None = None) -> dict[str, Any]:
+    """Enforce a plan feature restriction at a feature entry point.
+
+    Raises ``ValueError`` with a clear message when the active tenant's plan
+    denies ``feature``; returns the check result otherwise. Local mode and
+    unlimited plans are unrestricted. Call this from api/mcp/backups/exports
+    entry points (feature names: ``api``, ``mcp``, ``backups``, ``exports``).
+    """
+    info = check_feature(feature, mode=mode)
+    if not info.get("allowed", False):
+        raise ValueError(
+            f"Feature {info.get('feature')!r} is not available on the current plan "
+            f"(plan={info.get('plan')}). Upgrade the plan to use it."
+        )
+    return info
+
+
 def entitlement_diagnostics() -> dict[str, Any]:
     """Return diagnostics snapshot for entitlements/usage scaffold."""
     active_mode = mode.get_mode()
-    plan = get_plan(active_mode)
+    plan = resolve_plan()
     snapshot = usage_snapshot()
     return {
         "mode": active_mode,
         "plan": plan,
         "usage": snapshot.get("counts", {}),
         "tenant_id": snapshot.get("tenant_id"),
+        # Plan-gated features (api/mcp/backups/exports) for the active tenant.
+        "features": {feature: check_feature(feature) for feature in ("api", "mcp", "backups", "exports")},
         "enforcement": "disabled_in_local" if active_mode == "local" else "scaffold",
         "supported_modes": list(mode.SUPPORTED_MODES),
     }

@@ -1,4 +1,4 @@
-"""tests/e2e/test_guests.py — guests directory/portfolio/edit (app issue #42).
+"""tests/e2e/test_e2e_guests.py — guests directory/portfolio/edit (app issue #42).
 
 Covers: guest search, guest 360 portfolio open, guest profile edit via UI.
 """

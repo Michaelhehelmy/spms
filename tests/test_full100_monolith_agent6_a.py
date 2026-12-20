@@ -32,6 +32,8 @@ def _mk_item(name='ItemA', stock=10, unit_cost=5, selling=10, track=1, active=1)
 
 class _DictRow(dict):
     def __getitem__(self, k):
+        if isinstance(k, int):
+            return list(self.values())[k]
         return super().__getitem__(k)
 
 class _ConnWrap:

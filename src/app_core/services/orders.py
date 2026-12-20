@@ -48,6 +48,12 @@ through to it unchanged. The other delegates have no password parameter.
 The total mixes amounts actually PAID (the walk-in sale, see ``payment_id``)
 with amounts CHARGED to the reservation folio/balance (everything else);
 it is the gross value of the whole order, not an amount due.
+
+Canonical import: ``from app_core.services import orders`` (exported by the
+services facade). This module is the order-composition facade for callers
+that need to build one order out of several heterogeneous item kinds; the
+existing single-purpose commands (``create_reservation``, ``add_pos_item``,
+``book_activity``, ...) remain the primitives it delegates to.
 """
 
 from __future__ import annotations

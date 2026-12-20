@@ -33,10 +33,30 @@ DEMO_DIR = ROOT / "dist" / "demo-videos"
 
 E2E_DEMO = os.environ.get("E2E_DEMO", "").strip().lower() in {"1", "true", "yes", "on", "demo"}
 
-# Demo-video recording scripts live under test discovery for later video creation,
-# but are not part of normal testing. Opt in explicitly with E2E_DEMO=1.
-if not E2E_DEMO:
-    collect_ignore_glob = ["test_demo*"]
+# E2E collection requires Playwright; without it a plain dev install must still
+# run `pytest tests` cleanly (P7-6). Ignore the whole E2E tree instead of letting
+# every test module fail at import time.
+try:  # pragma: no cover - environment dependent
+    import playwright  # noqa: F401
+
+    PLAYWRIGHT_AVAILABLE = True
+except Exception:  # pragma: no cover - environment dependent
+    PLAYWRIGHT_AVAILABLE = False
+
+collect_ignore_glob: list[str] = []
+if not PLAYWRIGHT_AVAILABLE:
+    # Keep one sentinel module so `pytest tests/e2e` reports a skip (exit 0)
+    # instead of "no tests collected" (exit 5).
+    _probe = "test_playwright_required.py"
+    collect_ignore = [
+        str(p.relative_to(Path(__file__).resolve().parent))
+        for p in sorted(Path(__file__).resolve().parent.glob("test_*.py"))
+        if p.name != _probe
+    ]
+elif not E2E_DEMO:
+    # Demo-video recording scripts live under test discovery for later video
+    # creation, but are not part of normal testing. Opt in with E2E_DEMO=1.
+    collect_ignore_glob.append("test_demo*")
 
 SERVER_ENV = {
     "PM_WEB_SECRET_KEY": "e2e-test-secret-" + "x" * 48,
@@ -63,26 +83,8 @@ def is_demo_mode(request=None) -> bool:
     return False
 
 
-# Re-export root tests/conftest.py helpers so `from conftest import ...` in
-# top-level tests still resolves when pytest collects tests/e2e/conftest.py.
-def _reexport_root_conftest():
-    import importlib.util as _ilu
-
-    root = Path(__file__).resolve().parents[1] / "conftest.py"
-    if not root.exists():
-        return
-    spec = _ilu.spec_from_file_location("_root_tests_conftest", root)
-    if spec is None or spec.loader is None:
-        return
-    mod = _ilu.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    for k, v in vars(mod).items():
-        if k.startswith("__"):
-            continue
-        globals().setdefault(k, v)
-
-
-_reexport_root_conftest()
+# Root test helpers now live in tests/helpers.py and are imported from there
+# (or via tests.e2e.conftest), so no conftest-module re-export is needed.
 
 
 def _free_port() -> int:
@@ -595,7 +597,8 @@ def _setup_unlock(page, e2e_server):
     page.select_option('select[name="animation"]', "reveal")
     if page.locator('input[name="password"]').count() > 0:
         page.fill('input[name="password"]', "e2e-pass-123")
-        page.fill('input[name="confirm_password"]', "e2e-pass-123")
+        if page.locator('input[name="confirm_password"]').count() > 0:
+            page.fill('input[name="confirm_password"]', "e2e-pass-123")
     page.click('button[type="submit"]:not(.ghost)')
     page.wait_for_load_state("domcontentloaded")
     if "/recovery-codes" in page.url:
@@ -634,7 +637,8 @@ def setup_app(page, e2e_server):
         page.select_option('select[name="animation"]', "reveal")
         if page.locator('input[name="password"]').count() > 0:
             page.fill('input[name="password"]', TEST_PASSWORD)
-            page.fill('input[name="confirm_password"]', TEST_PASSWORD)
+            if page.locator('input[name="confirm_password"]').count() > 0:
+                page.fill('input[name="confirm_password"]', TEST_PASSWORD)
         page.click('button[type="submit"]:not(.ghost)')
         page.wait_for_load_state("domcontentloaded")
         if "/recovery-codes" in page.url:

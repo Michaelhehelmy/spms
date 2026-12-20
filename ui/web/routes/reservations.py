@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from datetime import datetime, timedelta
 from typing import cast
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, HTTPException, Request
 from app_core import barcodes, services
 from app_core.commands import read_service
 from app_core.db import connect
@@ -31,6 +31,23 @@ def _form_float(form: Mapping[str, object], key: str, default: float = 0.0, *, r
     if raw != "" and raw.strip() == "":
         raise ValueError(f"{key} must be numeric")
     return form_float(form, key, default, required=required)
+
+
+async def _require_folio_unlock(request: Request, rid: int):
+    """Unlock-gated form for folio mutations (P6-9).
+
+    On a locked session the unlock redirect points back at this folio instead
+    of the generic referer/home fallback, so the operator returns where they
+    were after unlocking.
+    """
+    try:
+        return await deps.require_unlocked_form(request, permission="reservations.manage")
+    except HTTPException as exc:
+        if int(getattr(exc, "status_code", 0) or 0) == 303:
+            raise HTTPException(
+                status_code=303, headers={"Location": f"/unlock?next=/reservations/{rid}"}
+            ) from exc
+        raise
 
 
 def _enrich_pos_rows(rows):
@@ -812,7 +829,7 @@ async def book_activity(rid: int, request: Request):
 
 @router.post("/reservations/{rid}/services/add")
 async def add_service(rid: int, request: Request):
-    form = await deps.get_form(request)
+    form = await _require_folio_unlock(request, rid)
     try:
         sid = form_str(form, "service_id", "")
         services.add_reservation_service(
@@ -847,7 +864,7 @@ async def void_service(rid: int, service_line_id: int, request: Request):
 
 @router.post("/reservations/{rid}/discounts/apply")
 async def apply_discount(rid: int, request: Request):
-    form = await deps.get_form(request)
+    form = await _require_folio_unlock(request, rid)
     try:
         services.apply_reservation_discount(
             rid,
@@ -880,7 +897,7 @@ async def void_discount(rid: int, discount_id: int, request: Request):
 
 @router.post("/reservations/{rid}/packages/apply")
 async def apply_package(rid: int, request: Request):
-    form = await deps.get_form(request)
+    form = await _require_folio_unlock(request, rid)
     try:
         services.apply_package_to_reservation(
             rid,

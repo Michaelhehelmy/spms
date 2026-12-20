@@ -200,7 +200,23 @@ def _app_unlock_exempt(path: str) -> bool:
         "/register",
         "/lock",
         "/assistant/state",
+        # P6-6: pre-auth flows must stay reachable when the app-wide unlock
+        # gate is on (you cannot unlock if you have lost the password).
+        "/forgot-password",
+        "/reset-password",
+        "/reset-password/done",
+        "/verify-email",
     ):
+        return True
+    # P6-12: a configured metrics bearer token keeps /metrics scrapeable even
+    # when the single-password app gate protects everything else.
+    if p == "/metrics" and str(os.environ.get("SPMS_METRICS_TOKEN", "") or "").strip():
+        return True
+    # P4-2: MCP HTTP authenticates with its own bearer token on every route
+    # (constant-time compare in mcp_server), never with a browser session, so
+    # the single-password app gate does not apply. Nothing is mounted here
+    # unless SPMS_MCP_HTTP_TOKEN is configured.
+    if p == "/mcp" or p.startswith("/mcp/"):
         return True
     return p.startswith(("/static/", "/public", "/api/public/", "/media/"))
 
@@ -294,6 +310,33 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             sync_from_unified()
         except Exception:
             logger.debug("assistant warmup failed", exc_info=True)
+        # P4-1: the durable job worker is opt-in (SPMS_JOB_WORKER=1, default
+        # off so tests/app factories never leak threads). The web app is the
+        # single SQLite writer, so jobs go through SQLiteJobQueue, and the
+        # process-wide guard in jobs.start_default_job_worker keeps exactly
+        # one daemon worker alive per process.
+        if str(os.environ.get("SPMS_JOB_WORKER", "")).strip().lower() in ("1", "true", "yes", "on"):
+            try:
+                from app_core import jobs as _jobs
+
+                if not db.is_initialized():
+                    logger.warning("web_job_worker_skipped reason=db_not_initialized")
+                else:
+                    _handlers = _jobs.default_job_handlers()
+                    _worker = _jobs.start_default_job_worker(
+                        queue=_jobs.SQLiteJobQueue(),
+                        handlers=_handlers,
+                    )
+                    if _worker is not None:
+                        logger.info(
+                            "web_job_worker_started queue=sqlite thread=%s handlers=%s",
+                            _worker.name,
+                            ",".join(sorted(_handlers)),
+                        )
+                    else:
+                        logger.info("web_job_worker_already_running queue=sqlite")
+            except Exception:
+                logger.exception("web_job_worker_start_failed")
 
     app = FastAPI(title=f"{services.get_app_display_name()} Web UI")
     static_dir = Path(__file__).resolve().parent / "static"
@@ -319,6 +362,72 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         deps.get_session(request)
         deps.csrf_token(request)
         _tenant_token = None
+        # P3-5: a failed tenant resolution must never fall through to the
+        # default tenant's database for a hosted request. Hosted deployments
+        # are strict-tenant, non-local mode, or host-routed; plain local mode
+        # keeps the legacy fallback so a resolution bug cannot brick a
+        # self-hosted single-tenant install.
+        _tenant_fail_closed = str(os.environ.get("SPMS_STRICT_TENANT", "")).strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        try:
+            from app_core import mode as _tenant_mode
+
+            _tenant_fail_closed = _tenant_fail_closed or _tenant_mode.get_mode() != "local"
+        except Exception:
+            pass
+        try:
+            _tenant_fail_closed = _tenant_fail_closed or tenant.tenant_host_routing_enabled()
+        except Exception:
+            pass
+
+        def _tenantless_public_path() -> bool:
+            """True for paths that stay reachable when no tenant resolved.
+
+            Probes and packaged assets never read tenant data. Operator/alias
+            hosts keep their existing public allow-list behavior.
+            """
+            _p = str(request.url.path or "/")
+            if _p in ("/health", "/healthz", "/readyz", "/favicon.ico", "/robots.txt", "/sitemap.xml"):
+                return True
+            if _p.startswith("/static/"):
+                return True
+            try:
+                if tenant.tenant_host_routing_enabled() and tenant.host_is_operator_or_alias(
+                    request.headers.get("host")
+                ):
+                    return _p == "/" or _p == "/register" or _p.startswith(("/public", "/api/public/", "/media/"))
+            except Exception:
+                return False
+            return False
+
+        def _tenant_failure_response(_exc: Exception):
+            """Reject a request whose tenant could not be resolved (P3-5)."""
+            logger.warning(
+                "web_tenant_resolution_failed method=%s path=%s error=%s",
+                request.method,
+                request.url.path,
+                _safe_detail(_exc),
+            )
+            try:
+                _tracing.reset_span(_trace_token)
+            except Exception:
+                pass
+            if "application/json" in (request.headers.get("accept") or ""):
+                return JSONResponse({"detail": "Tenant resolution failed"}, status_code=503)
+            return HTMLResponse(
+                "<!doctype html><html lang='en'><head><meta charset='utf-8'/>"
+                "<meta name='viewport' content='width=device-width, initial-scale=1'/>"
+                "<title>Service unavailable</title></head><body style='font-family:system-ui,sans-serif;"
+                "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px'>"
+                "<div style='text-align:center;max-width:420px'><h1>Service unavailable</h1>"
+                "<p>Tenant routing failed for this request. Please retry shortly.</p></div></body></html>",
+                status_code=503,
+            )
+
         try:
             resolved_tenant = "local-default"
             try:
@@ -326,7 +435,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     resolved_tenant = tenant.resolve_tenant_from_request(request)
                 elif hasattr(tenant, "resolve_tenant_from_headers"):
                     resolved_tenant = tenant.resolve_tenant_from_headers(request.headers)
-            except Exception:
+            except Exception as _resolve_exc:
+                if _tenant_fail_closed and not _tenantless_public_path():
+                    return _tenant_failure_response(_resolve_exc)
+                logger.warning("web_tenant_resolution_fallback error=%s", _safe_detail(_resolve_exc))
                 resolved_tenant = "local-default"
             # Cloudflare Access identity (when enabled) outranks host/header routing,
             # but must agree with a tenant-specific host/alias when both are present.
@@ -365,7 +477,17 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             request.state.cloudflare_access_tenant_mismatch = _tenant_mismatch
             _tenant_token = tenant.set_current_tenant_id(resolved_tenant)
             request.state.tenant_id = tenant.get_current_tenant_id()
-        except Exception:
+        except Exception as _tenant_exc:
+            # P3-5: after resolution, a failure to install the tenant context
+            # must also fail closed in hosted deployments instead of serving
+            # the request under whatever tenant context is left behind.
+            if _tenant_fail_closed:
+                if _tenant_token is not None:
+                    try:
+                        tenant.reset_current_tenant_id(_tenant_token)
+                    except Exception:
+                        pass
+                return _tenant_failure_response(_tenant_exc)
             _tenant_token = None
         if getattr(request.state, "cloudflare_access_tenant_mismatch", False):
             if _tenant_token is not None:
@@ -471,7 +593,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     url=_loc, status_code=int(getattr(_unlock_exc, "status_code", 303) or 303)
                 )
         # Evaluate per-browser unlock expiry and slide activity for unlocked sessions.
-        if deps.is_unlocked(request):
+        # P6-2: the floating assistant widget polls /assistant/state in the
+        # background; that poll is not user activity, so it must not slide the
+        # idle timeout (otherwise the timeout never fires while a tab is open).
+        _activity_path = str(request.url.path or "")
+        if _activity_path != "/assistant/state" and deps.is_unlocked(request):
             deps.touch_web_unlock(request)
             deps.sync_backend_session_if_possible()
         # RBAC groundwork: propagate request actor into service context for auditing (best-effort)
@@ -515,7 +641,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         # (or header fallback); JSON/unsafe API-style requests must include x-csrf-token.
         if request.method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
             path = request.url.path
-            if path not in ("/health", "/healthz"):
+            # P4-2: MCP HTTP requests authenticate with the MCP bearer token
+            # (enforced by the router on every route), not a browser session,
+            # so they carry no CSRF token and must not be blocked here.
+            _is_mcp_path = path == "/mcp" or path.startswith("/mcp/")
+            if path not in ("/health", "/healthz") and not _is_mcp_path:
                 try:
                     ct = (request.headers.get("content-type") or "").lower()
                     token = request.headers.get("x-csrf-token")
@@ -529,6 +659,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                         verified_token = token if isinstance(token, str) else None
                         deps.verify_csrf(request, verified_token)
                         request.state.cached_form = form
+                    else:
+                        # P6-3: never skip CSRF for an unrecognized content type
+                        # (JSON parsers accept text/plain bodies too). Require a
+                        # header token instead of silently allowing the request.
+                        raise HTTPException(status_code=400, detail="Invalid CSRF token")
                 except HTTPException as e:
                     logger.warning(
                         "web_csrf_reject method=%s path=%s status=%s detail=%s",
@@ -763,6 +898,13 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         for _name, _value in _SECURITY_HEADERS.items():
             _set_once(_name, _value)
 
+        # P6-15: the service worker is served from /static/sw.js but registers
+        # with scope "/", which browsers only allow with this header. Keep the
+        # script itself uncached so SW updates are picked up promptly.
+        if str(request.url.path or "") == "/static/sw.js":
+            _set_once("Service-Worker-Allowed", "/")
+            _set_once("Cache-Control", "no-cache")
+
         if request.url.scheme == "https" or (request.headers.get("x-forwarded-proto") or "").lower() == "https":
             _set_once("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
@@ -808,6 +950,21 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         pass
     app.include_router(support.router)
 
+    # P4-2: mount the MCP HTTP surface only when a token is configured. The
+    # router itself requires the token (Authorization: Bearer / X-MCP-Token,
+    # constant-time compare) on every route, so an unauthenticated surface is
+    # never exposed and there is no permanently-401 endpoint when unset.
+    if str(os.environ.get("SPMS_MCP_HTTP_TOKEN", "")).strip():
+        try:
+            from app_core import mcp_server as _mcp_server
+
+            app.include_router(_mcp_server.create_fastapi_router())
+            logger.info("web_mcp_http_mounted path=/mcp auth=bearer_token")
+        except Exception:
+            logger.warning("MCP HTTP router unavailable; /mcp disabled", exc_info=True)
+    else:
+        logger.debug("web_mcp_http_disabled reason=no_token")
+
     @app.get("/health")
     @app.get("/healthz")
     def health_probe():
@@ -832,8 +989,38 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         }
 
     @app.get("/metrics", include_in_schema=False)
-    def metrics_endpoint():
+    def metrics_endpoint(request: Request):
         # Aggregate-only counters/gauges (no identifiers or customer data).
+        # P6-12: metrics expose operational detail, so require auth. A bearer
+        # token (SPMS_METRICS_TOKEN) keeps scrapers working; otherwise an
+        # unlocked browser session is required whenever the deployment
+        # enforces auth (app-wide unlock gate or non-local mode). A plain
+        # local install keeps the historical public probe.
+        _expected = str(os.environ.get("SPMS_METRICS_TOKEN", "") or "").strip()
+        if _expected:
+            import hmac
+
+            _auth = str(request.headers.get("authorization") or "")
+            _provided = _auth[7:].strip() if _auth.lower().startswith("bearer ") else ""
+            if not _provided:
+                _provided = str(request.headers.get("x-metrics-token") or "").strip()
+            if not _provided or not hmac.compare_digest(_provided, _expected):
+                raise HTTPException(
+                    status_code=401,
+                    detail="Metrics authentication required",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+        else:
+            _auth_enforced = deps.require_unlock_for_app_enabled()
+            if not _auth_enforced:
+                try:
+                    from app_core import mode as _mode
+
+                    _auth_enforced = _mode.get_mode() != "local"
+                except Exception:
+                    _auth_enforced = False
+            if _auth_enforced and not deps.has_privileged_access(request):
+                raise HTTPException(status_code=401, detail="Metrics authentication required")
         from app_core import metrics as _metrics
 
         return Response(content=_metrics.render_prometheus(), media_type="text/plain; version=0.0.4")

@@ -161,7 +161,7 @@ def test_public_booking_flow_and_manager_inbox(client):
         follow_redirects=False,
     )
     assert r2.status_code == 303
-    booking = services.get_booking_request(ref)
+    booking = services.get_booking_request(ref, phone="+20 111 222 3333")
     assert booking["status"] == "confirmed"
     assert booking["reservation_ids"]
 

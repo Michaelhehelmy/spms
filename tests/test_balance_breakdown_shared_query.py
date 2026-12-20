@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import app_core.services._monolith as monolith
 from app_core import db, services
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 NORMAL_BREAKDOWN_KEYS = {

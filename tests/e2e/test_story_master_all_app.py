@@ -18,7 +18,7 @@ import pytest
 
 from playwright.sync_api import expect
 
-from conftest import DEMO_DIR, TEST_PASSWORD, record_video
+from tests.e2e.conftest import DEMO_DIR, TEST_PASSWORD, record_video
 from flows.auth import create_super_password, lock, setup_wizard
 from flows.common import assert_url_contains, ensure_demo_ready, maybe_caption, nav_click
 from flows.dashboard import filter_day, overview

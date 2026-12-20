@@ -1,7 +1,7 @@
 import pytest
 import db
 import services
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def test_create_discount_voucher_normalizes_type_and_handles_errors(monkeypatch, clean_db):

@@ -258,6 +258,16 @@ def _payload_hash(action_type: str, args: Mapping[str, Any] | None) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _auto_idempotency_key(action_type: str, action_id: str, payload_hash: str) -> str:
+    """Server-side idempotency key derived from action identity + payload (P5-2).
+
+    Explicit caller keys always win; this is the default so a double-Allow of
+    the same pending action executes exactly once.
+    """
+    raw = f"{_norm_str(action_type)}|{_norm_str(action_id)}|{_norm_str(payload_hash)}"
+    return "auto-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _pending_row_to_dict(row: Any) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -655,7 +665,12 @@ def create_proposal(
 
     ui_ctx = dict(ui_context or {})
     normalized_args = av.normalize_action_args(action_type, args or {})
+    action_id = _generate_action_id()
+    payload_hash = _payload_hash(_map_propose_to_execute(action_type) or action_type, normalized_args)
     idem = _idempotency_key_from({"args": normalized_args, "ui_context": ui_ctx}, ui_ctx, idempotency_key)
+    if not idem:
+        # P5-2: every proposal carries a server-side idempotency key by default.
+        idem = _auto_idempotency_key(action_type, action_id, payload_hash)
     src = _norm_str(source) if source is not None else _action_source({"ui_context": ui_ctx}, ui_ctx)
     sid = _norm_str(session_id) if session_id is not None else _norm_str(ui_ctx.get("session_id"))
     actr = _norm_str(actor) if actor is not None else _norm_str(ui_ctx.get("actor"))
@@ -763,7 +778,6 @@ def create_proposal(
             "policy": pol,
         }
 
-    action_id = _generate_action_id()
     expires_at = av._expires_at(ttl_seconds if ttl_seconds is not None else av.DEFAULT_TTL_SECONDS)
     execute_type = _map_propose_to_execute(action_type)
     required_proofs = list(
@@ -797,7 +811,7 @@ def create_proposal(
         "source": src,
         "session_id": sid,
         "actor": actr,
-        "payload_hash": _payload_hash(execute_type or action_type, normalized_args),
+        "payload_hash": payload_hash,
         # Generated canonical schemas; no per-workflow schema drift.
         "schema": _action_registry.assistant_schema(action_type),
         "preview_schema": _action_registry.preview_schema(action_type),
@@ -1894,11 +1908,21 @@ def execute_pending_action(
     if isinstance(ui_context, Mapping):
         merged_ctx.update(dict(ui_context))
     source = _norm_str(explicit_source) if explicit_source is not None else _action_source(pending_action, merged_ctx)
-    idem_key = _idempotency_key_from(pending_action, merged_ctx, explicit_idempotency_key)
     payload_hash = _norm_str(pending_action.get("payload_hash")) or _payload_hash(
         execute_type, pending_action.get("args") or {}
     )
     action_id = _norm_str(pending_action.get("action_id") or pending_action.get("id"))
+    should_persist = bool(
+        persist
+        or pending_action.get("_durable")
+        or merged_ctx.get("persist_pending_action")
+        or merged_ctx.get("durable_actions")
+    )
+    idem_key = _idempotency_key_from(pending_action, merged_ctx, explicit_idempotency_key)
+    if not idem_key and should_persist:
+        # P5-2: durable assistant writes always get a server-side idempotency
+        # key, so a double-Allow of the same pending action executes once.
+        idem_key = _auto_idempotency_key(execute_type, action_id, payload_hash)
 
     # Durable idempotency replay: if same key was already executed safely, return prior result.
     if idem_key:
@@ -2121,9 +2145,15 @@ def execute_pending_action(
     try:
         exec_out = _EXECUTORS[execute_type](normalized_args, resolved)
         verification = _best_effort_verification(execute_type, normalized_args, exec_out)
+        # P5-4: verification failure must never be masked as ok:True. A result
+        # that still has unverified checks is partial evidence (kept as a
+        # warning); a conclusive failed verification is a hard failure. The
+        # write already happened, so it stays durable/idempotent either way.
+        verification_failed = verification.get("ok", True) is False
+        conclusive_failure = verification_failed and not (verification.get("unverified") or [])
         result = {
-            "ok": True,
-            "status": "executed",
+            "ok": not conclusive_failure,
+            "status": "executed_unverified" if conclusive_failure else "executed",
             "result": exec_out.get("result"),
             "affected_ids": exec_out.get("affected_ids") or {},
             "message": exec_out.get("message") or "Action executed",
@@ -2137,6 +2167,15 @@ def execute_pending_action(
             "idempotency_key": idem_key,
             "source": source,
         }
+        if conclusive_failure:
+            result["error"] = "verification_failed"
+            result["message"] = (
+                "Action executed but post-execution verification failed: "
+                + str(verification.get("message") or "committed state does not match the request")
+            )
+        elif verification_failed:
+            result["verification_warning"] = True
+            result["message"] = str(result["message"]) + " (post-execution verification incomplete)"
         try:
             if policy_engine is not None:
                 policy_engine.log_decision(

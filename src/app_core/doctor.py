@@ -696,7 +696,7 @@ def _config_issues() -> list[dict[str, str]]:
             try:
                 from . import services
 
-                allow_neg = (services.get_setting("allow_negative_stock", "true") or "true").lower() == "true"
+                allow_neg = (services.get_setting("allow_negative_stock", "false") or "false").lower() == "true"
                 if allow_neg:
                     issues.append(
                         {

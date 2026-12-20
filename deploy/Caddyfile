@@ -1,6 +1,8 @@
 # Example Caddy reverse proxy for SPMS cloud/demo deployment.
-# Replace :80 with your domain for automatic HTTPS.
-:80 {
+# Caddy terminates TLS: automatic ACME certificates for a public SPMS_DOMAIN,
+# or its internal CA for localhost. This is why PM_WEB_COOKIE_SECURE=1 is safe
+# (do not run this Caddyfile over plain HTTP).
+{$SPMS_DOMAIN:localhost} {
     encode gzip zstd
     reverse_proxy spms-app:8000
 

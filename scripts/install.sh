@@ -4,9 +4,18 @@
 # - Preserves runtime data (DB/exports/invoices/PM_DATA_DIR) across updates/runs
 # - Safe defaults: Web runs with --workers 1 (SQLite); strong secret + HTTPS for non-local use
 #
-# Usage:
-#   curl -fsSL https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh
+# Usage (preferred: download, verify, then run):
+#   curl -fsSLO https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh
+#   sha256sum install.sh   # compare with the published checksum / release notes
+#   sh install.sh
+# Piping is still possible but executes unverified code immediately:
+#   curl -fsSL .../install.sh | sh
 #   wget -qO-  https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install.sh | sh
+#
+# Setup-script integrity: when setup.sh is not already present in the checkout,
+# install.sh downloads it over HTTPS only and refuses to execute it unless
+#   SETUP_SHA256=<sha256>          verifies the download, or
+#   ALLOW_UNVERIFIED_SETUP=1      explicitly accepts an unverified script.
 #
 # Examples:
 #   curl -fsSL .../install.sh | MODE=web sh
@@ -18,7 +27,8 @@
 #   curl -fsSL .../install.sh | REPAIR=1 sh              # recover dirty/stuck git checkout
 #
 # Env vars: REPO_URL, INSTALL_DIR, BRANCH, GIT_REF, TAG, COMMIT, MODE, ACTION, SKIP_WEB,
-#           HOST, PORT, REPAIR/FORCE_RESET, INSTALL_DEV, RUN_TESTS, PYTHON, PM_DATA_DIR, PM_WEB_SECRET_KEY
+#           HOST, PORT, REPAIR/FORCE_RESET, INSTALL_DEV, RUN_TESTS, PYTHON, PM_DATA_DIR, PM_WEB_SECRET_KEY,
+#           SETUP_SHA256, ALLOW_UNVERIFIED_SETUP, ALLOW_UNPINNED_FALLBACK
 # ACTION: auto|setup|run|deploy (default: auto). MODE: web (legacy values map to web).
 set -eu
 
@@ -33,6 +43,11 @@ SKIP_WEB="${SKIP_WEB:-auto}"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
 REPAIR="${REPAIR:-${FORCE_RESET:-0}}"
+# Optional integrity pin for a remotely fetched setup.sh, and explicit opt-ins
+# for cases that must never happen silently.
+SETUP_SHA256="${SETUP_SHA256:-}"
+ALLOW_UNVERIFIED_SETUP="${ALLOW_UNVERIFIED_SETUP:-0}"
+ALLOW_UNPINNED_FALLBACK="${ALLOW_UNPINNED_FALLBACK:-0}"
 
 log() { printf '%s\n' "==> $*"; }
 warn() { printf '%s\n' "WARNING: $*" >&2; }
@@ -109,22 +124,53 @@ print_ops_guidance() {
   log "If web dependency builds fail (e.g. pydantic-core/Rust wheels on constrained environments), install build deps/Rust or run on a fuller host."
 }
 
+sha256_of() {
+  _file="$1"
+  if have sha256sum; then sha256sum "$_file" | awk '{print $1}'
+  elif have shasum; then shasum -a 256 "$_file" | awk '{print $1}'
+  elif have openssl; then openssl dgst -sha256 "$_file" | awk '{print $NF}'
+  else return 1
+  fi
+}
+
 fetch_setup_if_needed() {
   # If running inside an existing checkout with setup.sh, use it.
   if [ -f "$INSTALL_DIR/scripts/setup.sh" ]; then
     return 0
   fi
   # If local setup.sh missing (e.g. piped and clone failed), try to fetch from pinned ref/branch.
-  TMP_SETUP="${TMPDIR:-/tmp}/spms-setup.sh.$$"
   FETCH_REF="$GIT_REF"
   [ -n "$FETCH_REF" ] || FETCH_REF="$BRANCH"
   SETUP_URL="https://raw.githubusercontent.com/Michaelhehelmy/spms/${FETCH_REF}/scripts/setup.sh"
+  case "$SETUP_URL" in
+    https://*) ;;
+    *) err "Refusing to fetch setup.sh over a non-HTTPS URL: $SETUP_URL"; return 1 ;;
+  esac
+  TMP_SETUP="$(mktemp "${TMPDIR:-/tmp}/spms-setup.sh.XXXXXX")" || return 1
   if have curl; then
-    curl -fsSL "$SETUP_URL" -o "$TMP_SETUP" || return 1
+    curl -fsSL --proto '=https' --tlsv1.2 "$SETUP_URL" -o "$TMP_SETUP" || { rm -f "$TMP_SETUP"; return 1; }
   elif have wget; then
-    wget -qO "$TMP_SETUP" "$SETUP_URL" || return 1
+    wget -qO "$TMP_SETUP" "$SETUP_URL" || { rm -f "$TMP_SETUP"; return 1; }
   else
+    rm -f "$TMP_SETUP"
     return 1
+  fi
+  if [ -n "$SETUP_SHA256" ]; then
+    _actual=""
+    if ! _actual="$(sha256_of "$TMP_SETUP")"; then _actual=""; fi
+    if [ -z "$_actual" ] || [ "$_actual" != "$SETUP_SHA256" ]; then
+      err "setup.sh SHA256 mismatch (expected $SETUP_SHA256, got ${_actual:-unavailable}); refusing to execute it."
+      rm -f "$TMP_SETUP"
+      return 1
+    fi
+    log "Verified setup.sh SHA256 ($SETUP_SHA256)."
+  elif [ "$ALLOW_UNVERIFIED_SETUP" != "1" ]; then
+    err "Refusing to execute an unverified remote setup.sh."
+    err "Set SETUP_SHA256=<sha256 of scripts/setup.sh at the selected ref>, or ALLOW_UNVERIFIED_SETUP=1 to override."
+    rm -f "$TMP_SETUP"
+    return 1
+  else
+    warn "ALLOW_UNVERIFIED_SETUP=1: executing remote setup.sh without integrity verification."
   fi
   chmod +x "$TMP_SETUP" 2>/dev/null
   FETCHED_SETUP="$TMP_SETUP"
@@ -245,10 +291,13 @@ main() {
   [ -n "${PYTHON:-}" ] && export PYTHON
   [ -n "${PM_DATA_DIR:-}" ] && export PM_DATA_DIR
   [ -n "${PM_WEB_SECRET_KEY:-}" ] && export PM_WEB_SECRET_KEY
+  # Explicit opt-in only: setup.sh may fall back to unpinned requirements.txt.
+  export ALLOW_UNPINNED_FALLBACK
 
   log "Running setup script..."
-  sh "$SETUP"
-  rc=$?
+  rc=0
+  sh "$SETUP" || rc=$?
+  if [ -n "${FETCHED_SETUP:-}" ]; then rm -f "$FETCHED_SETUP"; fi
   # If setup returned (e.g. ACTION=setup), optionally offer native build/report for maintainers/community.
   if [ "${BUILD_NATIVE:-ask}" != "0" ] && [ -f "$INSTALL_DIR/scripts/community_native_build.sh" ]; then
     case "${BUILD_NATIVE:-ask}" in

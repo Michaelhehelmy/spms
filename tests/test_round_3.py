@@ -5,7 +5,7 @@ from unittest.mock import patch, MagicMock
 from app_core import services
 from app_core import db
 from app_core.db import connect, transaction
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -117,11 +117,12 @@ def test_create_plan_string_coerced_none(clean_db):
     assert r["rate_plan_id"] is None
 
 
-def test_create_overbooking_allowed(clean_db):
+def test_create_overbooking_rejected(clean_db):
+    # Issue #152 (P2-1): DB overlap guard is authoritative (allow_overbooking is warning-only).
     services.set_setting("allow_overbooking", "true")
     make_reservation(ci="2026-12-01", co="2026-12-05", room_id=1)
-    rid = services.create_reservation("Y", "Direct", 1, None, 100, "2026-12-03", "2026-12-07")
-    assert rid > 0
+    with pytest.raises(ValueError, match="already booked"):
+        services.create_reservation("Y", "Direct", 1, None, 100, "2026-12-03", "2026-12-07")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -166,16 +166,67 @@ def expiry_status(expiry_date: str | None, warn_days: int = 7):
     return "ok", days
 
 
+def _code128_data(code, max_len: int = 80) -> str:
+    """Validate/normalize data for Code128 (printable ASCII only)."""
+    s = normalize_code(code, max_len=max_len) or "CODE"
+    if any(ord(ch) < 32 or ord(ch) > 126 for ch in s):
+        raise ValueError("Code128 can only encode printable ASCII characters")
+    return s
+
+
 def _escpos_text_barcode(code: str, human: str = "") -> bytes:
-    # Simple ESC/POS: center, text, Code128 barcode if supported, fallback to text.
-    # GS k m d... (Code128 = 73) varies; to be broadly safe emit readable label text.
-    lines = []
-    if human:
-        lines.append(human)
-    lines.append(code)
-    txt = "\n".join(lines) + "\n\n\n"
-    # initialize + text
-    return b"\x1b@" + txt.encode("utf-8", errors="replace") + b"\x1dV\x00"
+    """Build an ESC/POS command stream with a real Code128 barcode.
+
+    Returns raw ESC/POS bytes intended for receipt/label printers: initialize,
+    center, human-readable text lines, native Code128 barcode (``GS k 73``),
+    feed and full cut. There is no plain-text fallback: data Code128 cannot
+    encode raises ``ValueError``.
+    """
+    data = _code128_data(code)
+    out = [b"\x1b@", b"\x1ba\x01"]  # initialize + center
+    lines = [sanitize_label_text(ln, max_len=40) for ln in str(human or "").splitlines()]
+    # ESC/POS text is single-byte; keep only ASCII so the stream stays printable.
+    lines = [ln.encode("ascii", "ignore").decode("ascii") for ln in lines if ln][:8]
+    if lines:
+        out.append(("\n".join(lines) + "\n").encode("ascii"))
+    out.append(b"\x1dH\x02")  # human-readable text below the barcode
+    out.append(b"\x1dh\x50")  # barcode height: 80 dots
+    out.append(b"\x1dw\x02")  # module width: 2 dots
+    payload = ("{B" + data).encode("ascii")  # Code Set B selector + data
+    out.append(b"\x1dkI" + bytes([len(payload)]) + payload)  # GS k 73 n {B<data>
+    out.append(b"\n\n\n")
+    out.append(b"\x1dV\x00")  # full cut
+    return b"".join(out)
+
+
+def _tspl_label(code: str, text_label: str) -> str:
+    """TSPL/TSPL2 label program with a real Code128 (``BARCODE ... "128"``)."""
+    data = _code128_data(code)
+    lines = [sanitize_label_text(ln, max_len=48) for ln in str(text_label or "").splitlines()]
+    lines = [ln for ln in lines if ln][:6]
+    out = ["SIZE 50 mm, 40 mm", "GAP 2 mm, 0 mm", "DIRECTION 1", "CLS"]
+    y = 8
+    for ln in lines:
+        out.append(f'TEXT 8,{y},"3",0,1,1,"{ln}"')
+        y += 22
+    out.append(f'BARCODE 8,{y},"128",60,1,0,2,4,"{data}"')
+    out.append("PRINT 1,1")
+    return "\n".join(out) + "\n"
+
+
+def _epl_label(code: str, text_label: str) -> str:
+    """EPL2 label program with a real Code128 (``B ... 1 ...``)."""
+    data = _code128_data(code)
+    lines = [sanitize_label_text(ln, max_len=48) for ln in str(text_label or "").splitlines()]
+    lines = [ln for ln in lines if ln][:6]
+    out = ["N", "q400", "Q280,24"]
+    y = 8
+    for ln in lines:
+        out.append(f'A8,{y},0,3,1,1,N,"{ln}"')
+        y += 22
+    out.append(f'B8,{y},0,1,2,6,70,B,"{data}"')
+    out.append("P1")
+    return "\n".join(out) + "\n"
 
 
 def _get_field(o, k, d=""):
@@ -231,8 +282,18 @@ def render_batch_label_text(item, batch, include_payload: bool = True) -> str:
 
 
 def render_label_for_print(fmt: str, item, batch=None, include_payload: bool = True):
-    """Return (content, is_binary). Tier 0: text/command strings safe for file/raw print."""
+    """Return (content, is_binary) for a label in the requested format.
+
+    Every supported format produces real printer/barcode output (ESC/POS,
+    TSPL, EPL, ZPL command streams) or readable text; unsupported 2D formats
+    raise ``ValueError`` instead of silently degrading to plain text.
+    """
     fmt = normalize_barcode_type(fmt or "code128", default="code128")
+    if fmt in {"qr", "datamatrix"}:
+        raise ValueError(
+            f"Label format '{fmt}' requires a 2D barcode encoder library, which is not available; "
+            "use 'text', 'zpl', 'escpos', 'code128', 'tspl' or 'epl' instead"
+        )
     if batch is not None:
         text_label = render_batch_label_text(item, batch, include_payload=include_payload)
         raw_code = _get_field(batch, "lot_code") or _get_field(batch, "barcode_value") or "CODE"
@@ -243,5 +304,13 @@ def render_label_for_print(fmt: str, item, batch=None, include_payload: bool = T
     if fmt == "zpl":
         zpl = f"^XA^FO30,30^A0N,30,30^FD{code}^FS^FO30,70^BY2^BCN,80,Y,N,N^FD{code}^FS^XZ\n"
         return zpl, False
-    # escpos/text/qr/code128/tspl/epl/datamatrix: readable label content (safe for file/raw text output)
+    if fmt in {"escpos", "code128"}:
+        # code128 is rendered via the native ESC/POS Code128 command stream;
+        # decode ASCII so the existing text-file print pipeline can write it.
+        return _escpos_text_barcode(code, human=text_label).decode("ascii"), False
+    if fmt == "tspl":
+        return _tspl_label(code, text_label), False
+    if fmt == "epl":
+        return _epl_label(code, text_label), False
+    # text: readable label content (safe for file/raw text output)
     return text_label, False

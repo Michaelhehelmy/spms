@@ -22,8 +22,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import re
+import shutil
+import tempfile
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -648,16 +651,46 @@ def _load_jsonl(path: Path) -> list[dict]:
     return rows
 
 
-def _write_jsonl(path: Path, rows: list[dict]) -> None:
+def _backup_existing(path: Path) -> None:
+    """Keep the previous contents next to the new file before replacing it."""
+    if path.exists() and path.is_file():
+        shutil.copy2(path, path.with_name(path.name + ".bak"))
+
+
+def _atomic_write(path: Path, write_fn) -> None:
+    """Write via a temp file in the same directory, fsync, then os.replace.
+
+    A crash mid-write can never leave a truncated tracked file: readers see
+    either the old content or the fully written new content. The original is
+    backed up first as <name>.bak.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
+    _backup_existing(path)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            write_fn(f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    def _write(f) -> None:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
+    _atomic_write(path, _write)
+
 
 def _write_json(path: Path, obj: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _atomic_write(path, lambda f: f.write(json.dumps(obj, indent=2, ensure_ascii=False) + "\n"))
 
 
 def _dedupe_rows(rows: list[dict], key_fn) -> list[dict]:

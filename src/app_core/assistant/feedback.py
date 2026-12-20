@@ -4,6 +4,7 @@ import difflib
 import json
 import logging
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -216,6 +217,35 @@ _SETFIT_CACHE_PATH = None
 _ONNX_CACHE = None
 _ONNX_CACHE_PATH = None
 
+# P5-10: failed optional-model loads are never cached forever. A failure is
+# retried after an exponential backoff, or immediately when the path changes.
+_ML_LOAD_BACKOFF_BASE = 30.0
+_ML_LOAD_BACKOFF_MAX = 600.0
+_SKLEARN_FAILED_AT: float | None = None
+_SKLEARN_FAILURES = 0
+_SETFIT_FAILED_AT: float | None = None
+_SETFIT_FAILURES = 0
+_ONNX_FAILED_AT: float | None = None
+_ONNX_FAILURES = 0
+
+
+def _ml_backoff_seconds(failures: int) -> float:
+    return min(_ML_LOAD_BACKOFF_MAX, _ML_LOAD_BACKOFF_BASE * (2 ** max(0, int(failures) - 1)))
+
+
+def _should_retry_model_load(
+    cache: object, cache_path: str | None, path: str, failed_at: float | None, failures: int
+) -> bool:
+    """True when a cached model failure should be retried now."""
+    if cache is not False:
+        return False
+    if cache_path != path:
+        # Configured path changed: invalidate the failure cache immediately.
+        return True
+    if failed_at is None:
+        return False
+    return (time.monotonic() - failed_at) >= _ml_backoff_seconds(failures)
+
 
 def _bundle_model_paths() -> dict[str, str]:
     try:
@@ -228,16 +258,23 @@ def _bundle_model_paths() -> dict[str, str]:
 
 def clear_ml_caches() -> None:
     global _SKLEARN_CACHE, _SKLEARN_CACHE_PATH, _SETFIT_CACHE, _SETFIT_CACHE_PATH, _ONNX_CACHE, _ONNX_CACHE_PATH
+    global _SKLEARN_FAILED_AT, _SKLEARN_FAILURES, _SETFIT_FAILED_AT, _SETFIT_FAILURES, _ONNX_FAILED_AT, _ONNX_FAILURES
     _SKLEARN_CACHE = None
     _SKLEARN_CACHE_PATH = None
     _SETFIT_CACHE = None
     _SETFIT_CACHE_PATH = None
     _ONNX_CACHE = None
     _ONNX_CACHE_PATH = None
+    _SKLEARN_FAILED_AT = None
+    _SKLEARN_FAILURES = 0
+    _SETFIT_FAILED_AT = None
+    _SETFIT_FAILURES = 0
+    _ONNX_FAILED_AT = None
+    _ONNX_FAILURES = 0
 
 
 def _load_sklearn_router():
-    global _SKLEARN_CACHE, _SKLEARN_CACHE_PATH
+    global _SKLEARN_CACHE, _SKLEARN_CACHE_PATH, _SKLEARN_FAILED_AT, _SKLEARN_FAILURES
     try:
         import joblib  # type: ignore
 
@@ -250,20 +287,36 @@ def _load_sklearn_router():
         )
         pstr = str(path)
         if _SKLEARN_CACHE is not None and _SKLEARN_CACHE_PATH == pstr:
-            return _SKLEARN_CACHE or None
+            if _SKLEARN_CACHE is not False:
+                return _SKLEARN_CACHE
+            if not _should_retry_model_load(
+                _SKLEARN_CACHE, _SKLEARN_CACHE_PATH, pstr, _SKLEARN_FAILED_AT, _SKLEARN_FAILURES
+            ):
+                return None
+            logger.info("assistant: retrying sklearn router load from %s", pstr)
         _SKLEARN_CACHE_PATH = pstr
         if not path.exists():
+            logger.warning(
+                "assistant: optional sklearn intent model not found at %s; will retry with backoff", pstr
+            )
             _SKLEARN_CACHE = False
+            _SKLEARN_FAILED_AT = time.monotonic()
+            _SKLEARN_FAILURES += 1
             return None
         _SKLEARN_CACHE = joblib.load(path)
+        _SKLEARN_FAILED_AT = None
+        _SKLEARN_FAILURES = 0
         return _SKLEARN_CACHE
     except Exception:
+        logger.warning("assistant: optional sklearn intent model failed to load; will retry with backoff", exc_info=True)
         _SKLEARN_CACHE = False
+        _SKLEARN_FAILED_AT = time.monotonic()
+        _SKLEARN_FAILURES += 1
         return None
 
 
 def _load_setfit_router():
-    global _SETFIT_CACHE, _SETFIT_CACHE_PATH
+    global _SETFIT_CACHE, _SETFIT_CACHE_PATH, _SETFIT_FAILED_AT, _SETFIT_FAILURES
     try:
         # Resolve the model dir BEFORE importing setfit (heavy torch-adjacent
         # import): with no local SetFit model present this stays cheap.
@@ -276,17 +329,31 @@ def _load_setfit_router():
         )
         pstr = str(path)
         if _SETFIT_CACHE is not None and _SETFIT_CACHE_PATH == pstr:
-            return _SETFIT_CACHE or None
+            if _SETFIT_CACHE is not False:
+                return _SETFIT_CACHE
+            if not _should_retry_model_load(
+                _SETFIT_CACHE, _SETFIT_CACHE_PATH, pstr, _SETFIT_FAILED_AT, _SETFIT_FAILURES
+            ):
+                return None
+            logger.info("assistant: retrying setfit router load from %s", pstr)
         _SETFIT_CACHE_PATH = pstr
         if not path.exists():
+            logger.warning("assistant: optional setfit intent model not found at %s; will retry with backoff", pstr)
             _SETFIT_CACHE = False
+            _SETFIT_FAILED_AT = time.monotonic()
+            _SETFIT_FAILURES += 1
             return None
         from setfit import SetFitModel  # type: ignore
 
         _SETFIT_CACHE = SetFitModel.from_pretrained(str(path))
+        _SETFIT_FAILED_AT = None
+        _SETFIT_FAILURES = 0
         return _SETFIT_CACHE
     except Exception:
+        logger.warning("assistant: optional setfit intent model failed to load; will retry with backoff", exc_info=True)
         _SETFIT_CACHE = False
+        _SETFIT_FAILED_AT = time.monotonic()
+        _SETFIT_FAILURES += 1
         return None
 
 
@@ -305,11 +372,8 @@ def _load_onnx_router():
     ``<dir>/model.onnx``, ``<dir>/tokenizer.json``, ``<dir>/labels.json``.
     Fully optional: returns None when the runtime or artifact is absent.
     """
-    global _ONNX_CACHE, _ONNX_CACHE_PATH
+    global _ONNX_CACHE, _ONNX_CACHE_PATH, _ONNX_FAILED_AT, _ONNX_FAILURES
     try:
-        import onnxruntime  # type: ignore
-        from tokenizers import Tokenizer  # type: ignore
-
         path = Path(
             _safe_setting("assistant_onnx_model_dir", "")
             or os.environ.get("ASSISTANT_ONNX_MODEL_DIR", "")
@@ -317,15 +381,25 @@ def _load_onnx_router():
         )
         pstr = str(path)
         if _ONNX_CACHE is not None and _ONNX_CACHE_PATH == pstr:
-            return _ONNX_CACHE or None
+            if _ONNX_CACHE is not False:
+                return _ONNX_CACHE
+            if not _should_retry_model_load(_ONNX_CACHE, _ONNX_CACHE_PATH, pstr, _ONNX_FAILED_AT, _ONNX_FAILURES):
+                return None
+            logger.info("assistant: retrying onnx router load from %s", pstr)
         _ONNX_CACHE_PATH = pstr
         model_file = path if path.is_file() else path / "model.onnx"
         base = model_file.parent
         tokenizer_file = base / "tokenizer.json"
         labels_file = base / "labels.json"
         if not (model_file.exists() and tokenizer_file.exists() and labels_file.exists()):
+            logger.warning("assistant: optional onnx intent model not found at %s; will retry with backoff", pstr)
             _ONNX_CACHE = False
+            _ONNX_FAILED_AT = time.monotonic()
+            _ONNX_FAILURES += 1
             return None
+        import onnxruntime  # type: ignore
+        from tokenizers import Tokenizer  # type: ignore
+
         session = onnxruntime.InferenceSession(
             str(model_file), providers=["CPUExecutionProvider"]
         )
@@ -335,9 +409,14 @@ def _load_onnx_router():
             "tokenizer": Tokenizer.from_file(str(tokenizer_file)),
             "labels": labels,
         }
+        _ONNX_FAILED_AT = None
+        _ONNX_FAILURES = 0
         return _ONNX_CACHE
     except Exception:
+        logger.warning("assistant: optional onnx intent model failed to load; will retry with backoff", exc_info=True)
         _ONNX_CACHE = False
+        _ONNX_FAILED_AT = time.monotonic()
+        _ONNX_FAILURES += 1
         return None
 
 

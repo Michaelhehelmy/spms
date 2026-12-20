@@ -113,7 +113,7 @@ SETTINGS_CATALOG = {
     "allow_overbooking": ("Allow Overbooking", "bool", "false", "reservations", ""),
     "low_stock_threshold": ("Default Low Stock", "float", "5", "inventory", ""),
     "overstock_threshold": ("Default Overstock", "float", "100", "inventory", ""),
-    "allow_negative_stock": ("Allow Negative Stock", "bool", "true", "inventory", ""),
+    "allow_negative_stock": ("Allow Negative Stock", "bool", "false", "inventory", ""),
     "language": ("Language", "enum", "en", "system", "", ["en", "ar"]),
     "session_timeout_minutes": ("Session Timeout (min)", "int", "20", "system", "Settings auto-lock"),
     "auto_check_updates": (

@@ -2,7 +2,7 @@
 
 import pytest
 from app_core import services
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def test_invoice_no_attribution(clean_db):

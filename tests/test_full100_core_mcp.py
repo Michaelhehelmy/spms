@@ -62,25 +62,25 @@ def test_mcp_confirm_action_proof_branches(monkeypatch):
     monkeypatch.setattr(actions, "get_action_metadata", bad_meta)
 
     # requires_unlock path but no password (238)
-    no_pw = srv._call_action_tool("confirm_action", {"action_id": "p1", "proofs": {}}, ctx={})
+    no_pw = srv._call_action_tool("confirm_action", {"action_id": "p1", "proofs": {}, "confirm": True}, ctx={"actor": "mcp:test"})
     assert no_pw["error"] == "proof_required"
 
     # invalid proof (241-242)
     monkeypatch.setattr(services, "verify_password", lambda pw: False)
-    bad_pw = srv._call_action_tool("confirm_action", {"action_id": "p1", "proofs": {"password": "bad"}}, ctx={})
+    bad_pw = srv._call_action_tool("confirm_action", {"action_id": "p1", "proofs": {"password": "bad"}, "confirm": True}, ctx={"actor": "mcp:test"})
     assert bad_pw["error"] == "invalid_proof"
 
     # proof_check_failed (249-250)
     def boom_pw(pw):
         raise RuntimeError("boom")
     monkeypatch.setattr(services, "verify_password", boom_pw)
-    err = srv._call_action_tool("confirm_action", {"action_id": "p1", "proofs": {"password": "x"}}, ctx={})
+    err = srv._call_action_tool("confirm_action", {"action_id": "p1", "proofs": {"password": "x"}, "confirm": True}, ctx={"actor": "mcp:test"})
     assert err["error"] == "proof_check_failed"
 
     # success path with valid password (also covers 331 result return style through call_tool)
     monkeypatch.setattr(services, "verify_password", lambda pw: True)
     monkeypatch.setattr(actions, "execute_pending_action", lambda row, **k: {"ok": True, "result": {"done": True}})
-    ok = srv._call_action_tool("confirm_action", {"action_id": "p1", "proofs": {"password": "ok"}}, ctx={})
+    ok = srv._call_action_tool("confirm_action", {"action_id": "p1", "proofs": {"password": "ok"}, "confirm": True}, ctx={"actor": "mcp:test"})
     assert ok["ok"] is True
 
 

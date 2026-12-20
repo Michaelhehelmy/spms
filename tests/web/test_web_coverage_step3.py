@@ -59,7 +59,7 @@ def test_dashboard_and_setup_branches(client):
     assert bad.status_code in (302, 303)
 
     # valid setup
-    ok = _csrf_post(client, "/setup", {"display_name": "Test Property", "tagline": "Hi", "animation": "reveal"})
+    ok = _csrf_post(client, "/setup", {"display_name": "Test Property", "tagline": "Hi", "animation": "reveal", "password": "testpass"})
     assert ok.status_code in (302, 303)
     assert services.is_branding_configured()
 

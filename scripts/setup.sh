@@ -11,6 +11,7 @@
 #   MODE=web|auto ACTION=setup|run|deploy|auto sh scripts/setup.sh
 #   REPO_URL=... INSTALL_DIR=... BRANCH=main GIT_REF=<branch|tag|commit> HOST=0.0.0.0 PORT=8000 sh scripts/setup.sh
 #   REPAIR=1 sh scripts/setup.sh  # recover dirty/stuck git checkout
+#   ALLOW_UNPINNED_FALLBACK=1 sh scripts/setup.sh  # explicitly allow pip fallback to unpinned requirements.txt
 #
 # Examples:
 #   ACTION=setup MODE=web sh scripts/setup.sh
@@ -31,6 +32,9 @@ HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
 if [ -z "${PYTHON:-}" ] && command -v python3.12 >/dev/null 2>&1; then PYTHON=python3.12; else PYTHON="${PYTHON:-python3}"; fi
 REPAIR="${REPAIR:-${FORCE_RESET:-0}}"
+# Falling back from hash-pinned lockfiles to unpinned requirements.txt is
+# never silent: it requires this explicit opt-in.
+ALLOW_UNPINNED_FALLBACK="${ALLOW_UNPINNED_FALLBACK:-0}"
 
 log() { printf '%s\n' "==> $*"; }
 warn() { printf '%s\n' "WARNING: $*" >&2; }
@@ -232,15 +236,26 @@ PY
     log "Skipping runtime dependency install (SKIP_WEB=1). SPMS is web-only and will be unavailable until dependencies are installed."
   elif [ -n "$_rt_lock" ] && [ -f "$_rt_lock" ]; then
     if ! python -m pip install --require-hashes -r "$_rt_lock"; then
-      warn "Hash-pinned runtime dependency installation failed; falling back to requirements.txt."
-      if [ -f requirements.txt ] && ! python -m pip install -r requirements.txt; then
-        warn "Runtime dependency installation failed. SPMS requires web dependencies (FastAPI/Uvicorn/Jinja2/etc.)."
-        warn "Constrained environments (iSH/Termux/older CPU archs, limited build toolchains): some packages (e.g. pydantic-core) may require Rust/cargo or a prebuilt wheel for your Python version/architecture."
-        warn "Install build deps/Rust and retry, or run on a supported host. To continue setup without runtime deps, rerun with SKIP_WEB=1 ACTION=setup."
+      warn "Hash-pinned runtime dependency installation failed."
+      if [ "$ALLOW_UNPINNED_FALLBACK" = "1" ]; then
+        warn "ALLOW_UNPINNED_FALLBACK=1: falling back to UNVERIFIED, unpinned requirements.txt."
+        if [ -f requirements.txt ] && ! python -m pip install -r requirements.txt; then
+          warn "Runtime dependency installation failed. SPMS requires web dependencies (FastAPI/Uvicorn/Jinja2/etc.)."
+          warn "Constrained environments (iSH/Termux/older CPU archs, limited build toolchains): some packages (e.g. pydantic-core) may require Rust/cargo or a prebuilt wheel for your Python version/architecture."
+          warn "Install build deps/Rust and retry, or run on a supported host. To continue setup without runtime deps, rerun with SKIP_WEB=1 ACTION=setup."
+          SKIP_WEB=1
+        fi
+      else
+        warn "Refusing to silently fall back to unpinned requirements.txt."
+        warn "Fix the toolchain and retry, or re-run with ALLOW_UNPINNED_FALLBACK=1 to explicitly allow an unverified install."
+        warn "To continue setup without runtime deps, rerun with SKIP_WEB=1 ACTION=setup."
         SKIP_WEB=1
       fi
     fi
   elif [ -f requirements.txt ]; then
+    if [ -z "$_rt_lock" ]; then
+      warn "No hash-pinned runtime lockfile for this OS/arch/Python ($_pyver); installing UNPINNED requirements.txt."
+    fi
     if ! python -m pip install -r requirements.txt; then
       warn "Runtime dependency installation failed. SPMS requires web dependencies (FastAPI/Uvicorn/Jinja2/etc.)."
       warn "Constrained environments (iSH/Termux/older CPU archs, limited build toolchains): some packages (e.g. pydantic-core) may require Rust/cargo or a prebuilt wheel for your Python version/architecture."
@@ -271,7 +286,22 @@ PY
   if [ "$RUN_TESTS" = "1" ]; then
     log "Running tests..."
     export PYTHONPATH="$INSTALL_DIR/src:$INSTALL_DIR${PYTHONPATH:+:$PYTHONPATH}"
-    python -m pytest -c tests/pytest.ini || warn "Tests failed."
+    if ! python -m pytest --version >/dev/null 2>&1; then
+      warn "RUN_TESTS=1 but pytest is not installed; installing dev/test dependencies (best-effort)..."
+      if [ -n "$_dev_lock" ] && [ -f "$_dev_lock" ]; then
+        python -m pip install --require-hashes -r "$_dev_lock" || warn "Could not install dev/test dependencies."
+      elif [ -f requirements-dev.txt ]; then
+        python -m pip install -r requirements-dev.txt || warn "Could not install dev/test dependencies."
+      else
+        python -m pip install "pytest>=7.0" "httpx>=0.24" || warn "Could not install dev/test dependencies."
+      fi
+    fi
+    # Repo-root pytest.ini is the real config (testpaths=tests); there is no tests/pytest.ini.
+    if python -m pytest -q; then
+      log "Tests passed."
+    else
+      warn "Tests failed."
+    fi
   fi
 }
 

@@ -84,16 +84,30 @@ def datetimeformat(value: Any) -> str:
         return s
 
 
-def render(request: Request, name: str, ctx: dict | None = None, status: int = 200) -> HTMLResponse:
-    templates = request.app.state.templates
-    # Best-effort cached update notice (polling-based). Avoid blocking UI on network issues.
-    update_notice = None
+def _cached_update_notice() -> dict | None:
+    """Return the last cached update notice with no git/network I/O (P6-13).
+
+    ``updater.get_cached_update_notice(force=False)`` still refreshes when the
+    cache is empty or stale, which can block a request render on git commands
+    or network calls. Page renders therefore only read the cache; the
+    background/periodic callers remain responsible for refreshing it.
+    """
     try:
         from app_core import updater
 
-        update_notice = updater.get_cached_update_notice(force=False, timeout=4)
+        cache = getattr(updater, "_UPDATE_CACHE", None)
+        if isinstance(cache, dict):
+            result = cache.get("result")
+            return result if isinstance(result, dict) else None
     except Exception:
-        update_notice = None
+        return None
+    return None
+
+
+def render(request: Request, name: str, ctx: dict | None = None, status: int = 200) -> HTMLResponse:
+    templates = request.app.state.templates
+    # Cached update notice only: never run update checks inside a render.
+    update_notice = _cached_update_notice()
     update_notice_key = _update_notice_key(update_notice)
     show_update_modal = False
     data_contribution_enabled = False

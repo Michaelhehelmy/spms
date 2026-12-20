@@ -6,3 +6,6 @@ pytest-cov>=4.0
 pytest-timeout>=2.3
 pytest-randomly>=3.15
 pytest-xdist>=3.5
+# Property-based tests import hypothesis at module level; CI installs it from
+# requirements/ci-extra-tools.txt, but a plain dev install needs it too.
+hypothesis>=6

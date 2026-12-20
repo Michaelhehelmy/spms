@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from playwright.sync_api import expect
 
-from conftest import TEST_PASSWORD
+from tests.e2e.conftest import TEST_PASSWORD
 from .common import (
     assert_url_contains,
     click_button,

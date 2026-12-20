@@ -4,7 +4,7 @@ import os
 import pytest
 from app_core import services
 from app_core.db import connect
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def test_generate_invoice_basic(clean_db):

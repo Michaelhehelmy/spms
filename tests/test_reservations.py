@@ -3,7 +3,7 @@
 import pytest
 from app_core import services
 from app_core.db import connect
-from conftest import make_reservation, count_ledger
+from tests.helpers import make_reservation, count_ledger
 
 
 def test_create_reservation_success(clean_db):
@@ -80,11 +80,13 @@ def test_room_conflict_raises(clean_db):
         services.create_reservation("Y", "Direct", 1, None, 100, "2026-12-03", "2026-12-07")
 
 
-def test_overbooking_allowed_when_setting_true(clean_db):
+def test_overbooking_rejected_even_when_setting_true(clean_db):
+    # Issue #152 (P2-1): the DB room-overlap guard is authoritative;
+    # allow_overbooking is warning-only and can no longer create double bookings.
     services.set_setting("allow_overbooking", "true")
     make_reservation(ci="2026-12-01", co="2026-12-05", room_id=1)
-    rid = services.create_reservation("Y", "Direct", 1, None, 100, "2026-12-03", "2026-12-07")
-    assert rid > 0
+    with pytest.raises(ValueError, match="already booked"):
+        services.create_reservation("Y", "Direct", 1, None, 100, "2026-12-03", "2026-12-07")
 
 
 def test_create_with_deposit(clean_db):

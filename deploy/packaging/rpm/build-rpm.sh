@@ -36,6 +36,15 @@ tar -C "$ROOT_DIR" \
   --exclude='./coverage.*' \
   --exclude='./**/__pycache__' \
   --exclude='./.pytest_cache' \
+  --exclude='./tests' \
+  --exclude='./docs' \
+  --exclude='./deploy' \
+  --exclude='./models' \
+  --exclude='./co-camp' \
+  --exclude='./assistant_bundles' \
+  --exclude='./website' \
+  --exclude='./build' \
+  --exclude='./.github' \
   -cf - . | tar -C "$SRC_STAGE" -xf -
 tar -C "$TMP_STAGE" -czf "$TARBALL_DIR/${NAME}-${VERSION}.tar.gz" "${NAME}-${VERSION}"
 

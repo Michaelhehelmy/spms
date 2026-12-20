@@ -1,7 +1,7 @@
 import pytest
 import db
 import services
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def _make_item(name="Item", stock=0, track_batches=0, shelf_life_days=None, unit_cost=1.0, selling_price=2.0):

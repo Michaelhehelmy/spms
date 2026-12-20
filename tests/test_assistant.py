@@ -12,7 +12,7 @@ import pytest
 
 from app_core import assistant, services
 from app_core.db import connect
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────

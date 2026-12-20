@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
@@ -54,6 +56,10 @@ RESERVED_TENANT_SLUGS = frozenset(
     }
 )
 _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
+# DNS label: 1-63 chars, alnum/hyphen, no leading/trailing hyphen.
+_HOST_LABEL_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
+
+logger = logging.getLogger(__name__)
 
 _current_tenant_id: ContextVar[str] = ContextVar("spms_current_tenant_id", default=DEFAULT_TENANT_ID)
 
@@ -68,7 +74,12 @@ def tenant_header_enabled() -> bool:
 
 
 def normalize_tenant_key(value: Any, *, default: str = DEFAULT_TENANT_ID) -> str:
-    """Normalize tenant key to a safe, stable string identifier."""
+    """Normalize tenant key to a safe, stable string identifier.
+
+    The result may still contain ``.``, ``_`` or ``:`` - it is NOT a path
+    component. Use ``safe_tenant_slug``/``is_canonical_tenant_key`` before
+    mapping a key to a filesystem directory.
+    """
     raw = str(value or "").strip()
     if not raw:
         return default
@@ -91,11 +102,32 @@ def safe_tenant_slug(value: Any) -> str:
 
     The result is always a single path component (no separators or traversal).
     Returns "" when nothing usable remains.
+
+    This sanitizer is intentionally lossy: ``a:b``, ``a.b`` and ``a-b`` all
+    become ``a-b``. Never use it alone to map a tenant key to a directory;
+    check ``is_canonical_tenant_key`` first (``paths.tenant_data_dir`` does).
     """
     key = normalize_tenant_key(value, default="").lower()
     key = re.sub(r"[^a-z0-9_-]+", "-", key)
     key = re.sub(r"-{2,}", "-", key).strip("-_")
     return key
+
+
+def is_canonical_tenant_key(value: Any) -> bool:
+    """True when value already is its own filesystem slug (round-trip stable).
+
+    Canonical keys use lowercase letters, digits, underscore and single
+    dashes (``[a-z0-9_-]``, already stripped/collapsed). For those keys the
+    tenant→directory mapping is the identity and therefore injective: two
+    different keys can never share a tenant directory. Keys containing
+    ``.``, ``:``, uppercase letters or other separators are rejected because
+    ``safe_tenant_slug`` would rewrite them ambiguously (``a:b`` and ``a-b``
+    both become ``a-b``).
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return False
+    return safe_tenant_slug(raw) == raw
 
 
 def is_valid_tenant_slug(value: Any) -> bool:
@@ -232,6 +264,8 @@ def _registry_alias_map() -> dict[str, str]:
     Tenants declare custom domains via metadata["hostnames"] at provisioning;
     this lets any tenant zone (including other Cloudflare accounts proxied
     through the tunnel/SaaS fallback) resolve without env edits per tenant.
+    Rows are read in tenant id order so a duplicate host always resolves to
+    the same (oldest) tenant; duplicates are logged, never silently dropped.
     Cached for 60s; invalidated on every registry write (provision_tenant).
     """
     global _alias_cache
@@ -248,7 +282,7 @@ def _registry_alias_map() -> dict[str, str]:
         if control.exists():
             conn = sqlite3.connect(str(control), timeout=5.0)
             rows = conn.execute(
-                "SELECT tenant_key, metadata_json FROM saas_tenants WHERE lower(status)='active'"
+                "SELECT tenant_key, metadata_json FROM saas_tenants WHERE lower(status)='active' ORDER BY id ASC"
             ).fetchall()
             for tenant_key, metadata_json in rows:
                 try:
@@ -260,8 +294,20 @@ def _registry_alias_map() -> dict[str, str]:
                     continue
                 for raw_host in hosts:
                     host = _normalize_hostname(raw_host)
-                    if host and "." in host and host not in result:
-                        result[host] = str(tenant_key)
+                    if not host or "." not in host:
+                        continue
+                    owner = str(tenant_key)
+                    previous = result.get(host)
+                    if previous is not None and previous != owner:
+                        logger.warning(
+                            "Tenant hostname %r is claimed by both %r and %r; keeping %r",
+                            host,
+                            previous,
+                            owner,
+                            previous,
+                        )
+                        continue
+                    result[host] = owner
     except Exception:
         result = {}
     finally:
@@ -275,9 +321,24 @@ def _registry_alias_map() -> dict[str, str]:
 
 
 def tenant_alias_map() -> dict[str, str]:
-    """Effective hostname → tenant map: registry aliases, overridden by env."""
+    """Effective hostname → tenant map.
+
+    Precedence: environment aliases (``SPMS_TENANT_HOST_ALIASES``) override
+    registry aliases (tenant metadata) for the same host. A conflicting
+    override is logged, never silently applied.
+    """
     merged = _registry_alias_map()
-    merged.update(_env_alias_map())
+    for host, tenant_key in _env_alias_map().items():
+        previous = merged.get(host)
+        if previous is not None and previous != tenant_key:
+            logger.warning(
+                "Env tenant alias %s=%s overrides registry alias %s=%s",
+                host,
+                tenant_key,
+                host,
+                previous,
+            )
+        merged[host] = tenant_key
     return merged
 
 
@@ -313,8 +374,15 @@ def host_is_operator_or_alias(host: Any) -> bool:
 def resolve_tenant_from_request(request: Any = None) -> str:
     """Resolve tenant from a request-like object (expects `.headers`).
 
-    Precedence (host routing enabled): exact hostname alias → tenant
-    subdomain slug → opt-in header. Host routing disabled: header only.
+    Precedence, highest first (when host routing is enabled):
+
+    1. exact hostname alias (env alias overrides registry alias),
+    2. ``<tenant>.<base-domain>`` slug from the Host header,
+    3. opt-in ``X-SPMS-Tenant`` header (only when 1-2 matched nothing).
+
+    With host routing disabled only the header is consulted. An alias that
+    disagrees with the slug the same host would yield is logged as a warning;
+    the alias still wins so a host never silently flips between tenants.
 
     In strict mode (SPMS_STRICT_TENANT=1), raises TenantResolutionError
     instead of falling back to the default tenant when resolution fails.
@@ -334,12 +402,15 @@ def resolve_tenant_from_request(request: Any = None) -> str:
         except Exception:
             host_value = None
         alias = resolve_tenant_alias(host_value)
-        if alias:
-            resolved = alias
-        else:
-            slug = resolve_tenant_from_host(host_value)
-            if slug:
-                resolved = slug
+        slug = resolve_tenant_from_host(host_value)
+        if alias and slug and alias != slug:
+            logger.warning(
+                "Tenant host %r matches alias %r and slug %r; alias wins (documented precedence)",
+                _normalize_hostname(host_value),
+                alias,
+                slug,
+            )
+        resolved = alias or slug
     if resolved is None:
         if tenant_header_enabled():
             hdr = resolve_tenant_from_headers(headers)
@@ -484,6 +555,21 @@ def _provision_tenant_inner(
     key = normalize_tenant_key(tenant_key, default="")
     if not key:
         raise ValueError("tenant_key is required")
+    if not is_canonical_tenant_key(key):
+        # Keys must already be their own filesystem slug: the mapping is then
+        # the identity and therefore collision-free. Otherwise ``a:b`` and
+        # ``a-b`` would silently share ``tenants/a-b``.
+        raise ValueError(
+            "tenant_key must be a canonical slug (lowercase letters, digits, '_' or '-'), "
+            f"got {tenant_key!r}"
+        )
+    slug = safe_tenant_slug(key)
+    for other_key, _metadata_json in _control_tenant_rows():
+        other = normalize_tenant_key(other_key, default="")
+        if other and other != key and safe_tenant_slug(other) == slug:
+            raise ValueError(
+                f"tenant slug {slug!r} already belongs to tenant {other!r}; refusing to provision {key!r}"
+            )
     db = _db()
     existing = get_tenant(key)
     meta_obj = metadata if isinstance(metadata, dict) else None
@@ -545,6 +631,37 @@ def _control_db_path() -> Path:
     return Path(str(_db().DB_PATH))
 
 
+def _control_tenant_rows() -> list[tuple[str, str]]:
+    """(tenant_key, metadata_json) rows from the control DB.
+
+    Reads the control DB file directly so callers are independent of the
+    current tenant context. A missing DB or ``saas_tenants`` table means no
+    registry exists yet and yields an empty list. Registry errors are raised
+    as ValueError (fail closed for ownership checks).
+    """
+    control = _control_db_path()
+    if not control.exists():
+        return []
+    conn = None
+    try:
+        conn = sqlite3.connect(str(control), timeout=5.0)
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='saas_tenants' LIMIT 1"
+        ).fetchone()
+        if not has_table:
+            return []
+        rows = conn.execute("SELECT tenant_key, metadata_json FROM saas_tenants ORDER BY id ASC").fetchall()
+        return [(str(row[0] or ""), str(row[1] or "")) for row in rows]
+    except sqlite3.Error as exc:
+        raise ValueError(f"Could not read the tenant registry: {exc}") from exc
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def tenant_status(tenant_key: Any) -> str | None:
     """Registration status ('active'/'pending'/'rejected'/...) from the control DB.
 
@@ -586,12 +703,58 @@ def is_tenant_provisioned(tenant_key: Any) -> bool:
     return tenant_status(tenant_key) == "active"
 
 
-def _validate_hostnames(hostnames: Any) -> list[str]:
+def _claimed_hostnames(*, exclude_tenant_key: str = "") -> dict[str, str]:
+    """hostname → tenant_key for custom hosts already registered in the control DB.
+
+    ``exclude_tenant_key`` skips the tenant being provisioned so re-registering
+    its own hosts stays idempotent. Only committed registry rows are visible.
+    """
+    claims: dict[str, str] = {}
+    for tenant_key, metadata_json in _control_tenant_rows():
+        owner = normalize_tenant_key(tenant_key, default="")
+        if not owner or owner == exclude_tenant_key:
+            continue
+        try:
+            meta = json.loads(str(metadata_json or "{}"))
+        except Exception:
+            continue
+        hosts = meta.get("hostnames") if isinstance(meta, dict) else None
+        if not isinstance(hosts, (list, tuple)):
+            continue
+        for raw_host in hosts:
+            host = _normalize_hostname(raw_host)
+            if host and host not in claims:
+                claims[host] = owner
+    return claims
+
+
+def _validate_hostnames(hostnames: Any, *, tenant_key: str | None = None) -> list[str]:
+    """Validate/normalize custom hostnames for one tenant.
+
+    Rejects malformed hosts, the platform base domain and every subdomain of
+    it (``spmsos.com``, ``<slug>.spmsos.com``, ...; this also covers another
+    tenant's implicit slug host), and hosts already claimed by a different
+    tenant in registry metadata. Returns sorted, de-duplicated lowercase
+    hostnames.
+    """
+    base = tenant_base_domain()
+    owner_key = normalize_tenant_key(tenant_key, default="") if tenant_key else ""
+    claimed = _claimed_hostnames(exclude_tenant_key=owner_key)
     out: list[str] = []
     for raw in list(hostnames or []):
         host = _normalize_hostname(raw)
-        if not host or "." not in host or not re.fullmatch(r"[a-z0-9.-]+", host) or ".." in host:
+        if not host or "." not in host or len(host) > 253 or ".." in host:
             raise ValueError(f"Invalid tenant hostname: {raw!r}")
+        if not all(_HOST_LABEL_RE.fullmatch(label) for label in host.split(".")):
+            raise ValueError(f"Invalid tenant hostname: {raw!r}")
+        if host == base or host.endswith("." + base):
+            raise ValueError(
+                f"Hostname {host!r} is part of the platform domain {base!r}; "
+                f"tenant hosts are routed as <tenant>.{base}"
+            )
+        claimed_by = claimed.get(host)
+        if claimed_by is not None and claimed_by != owner_key:
+            raise ValueError(f"Hostname {host!r} is already claimed by tenant {claimed_by!r}")
         if host not in out:
             out.append(host)
     return sorted(out)
@@ -619,7 +782,7 @@ def provision_tenant_data(
 
     from app_core import services
 
-    validated_hosts = _validate_hostnames(hostnames) if hostnames is not None else None
+    validated_hosts = _validate_hostnames(hostnames, tenant_key=slug) if hostnames is not None else None
     if slug == DEFAULT_TENANT_ID:
         with tenant_context(DEFAULT_TENANT_ID):
             services.init_db()
@@ -739,6 +902,39 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
 
 
+EMAIL_VERIFICATION_TTL_MINUTES = 24 * 60
+
+
+def _token_expiry(info: Mapping[str, Any] | None, ttl_minutes: int) -> datetime | None:
+    """Expiry for an emailed token, falling back to issued_at + ttl for legacy tokens."""
+    data = dict(info or {})
+    raw_expires = str(data.get("expires_at") or "").strip()
+    if raw_expires:
+        try:
+            expires = datetime.fromisoformat(raw_expires)
+        except ValueError:
+            return None
+        return expires if expires.tzinfo is not None else expires.replace(tzinfo=timezone.utc)
+    raw_issued = str(data.get("issued_at") or "").strip()
+    if not raw_issued:
+        return None
+    try:
+        issued = datetime.fromisoformat(raw_issued)
+    except ValueError:
+        return None
+    if issued.tzinfo is None:
+        issued = issued.replace(tzinfo=timezone.utc)
+    return issued + timedelta(minutes=max(1, int(ttl_minutes or 1)))
+
+
+def _token_expired(info: Mapping[str, Any] | None, ttl_minutes: int, *, now: datetime | None = None) -> bool:
+    """True unless the token has a parseable, still-valid expiry."""
+    expires = _token_expiry(info, ttl_minutes)
+    if expires is None:
+        return True
+    return (now or datetime.now(timezone.utc)) > expires
+
+
 def issue_email_verification(slug_raw: Any) -> dict[str, Any]:
     """Create a one-time email-verification token for a pending tenant.
 
@@ -753,10 +949,12 @@ def issue_email_verification(slug_raw: Any) -> dict[str, Any]:
         meta = dict(row.get("metadata") or {})
         email = str(meta.get("owner_email") or "")
         token = secrets.token_urlsafe(32)
+        issued_at = datetime.now(timezone.utc)
         meta["email_verification"] = {
             "token_hash": _token_hash(token),
             "email": email,
-            "issued_at": datetime.now(timezone.utc).isoformat(),
+            "issued_at": issued_at.isoformat(),
+            "expires_at": (issued_at + timedelta(minutes=EMAIL_VERIFICATION_TTL_MINUTES)).isoformat(),
         }
         provision_tenant(slug, metadata=meta)
     return {
@@ -779,6 +977,8 @@ def verify_tenant_email(slug_raw: Any, token: Any) -> dict[str, Any]:
         info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
         expected = str((info or {}).get("token_hash") or "")
         if not expected or not hmac.compare_digest(expected, _token_hash(str(token or ""))):
+            raise ValueError("Invalid or expired verification link.")
+        if _token_expired(info, EMAIL_VERIFICATION_TTL_MINUTES):
             raise ValueError("Invalid or expired verification link.")
         meta["email_verified_at"] = datetime.now(timezone.utc).isoformat()
         meta.pop("email_verification", None)
@@ -807,7 +1007,7 @@ def approve_tenant_registration(slug_raw: Any, hostnames: Any = None) -> dict[st
         plan = str(row.get("plan_name") or "local_free")
     provision_tenant_data(slug, name=name, plan_name=plan, metadata=meta, hostnames=hostnames)
     if hostnames is not None:
-        meta["hostnames"] = _validate_hostnames(hostnames)
+        meta["hostnames"] = _validate_hostnames(hostnames, tenant_key=slug)
     meta.update({"approved_at": datetime.now(timezone.utc).isoformat(), "tenant_db": f"tenants/{slug}/property_manager.db"})
     with tenant_context(DEFAULT_TENANT_ID):
         updated = provision_tenant(slug, status="active", metadata=meta)
@@ -826,6 +1026,9 @@ def reject_tenant_registration(slug_raw: Any) -> dict[str, Any]:
 # ── Owner password reset (email token) ───────────────────────────────────
 
 PASSWORD_RESET_TTL_MINUTES = 60
+# Serializes the two-DB reset flow in-process: validate (control DB) → write
+# password (tenant DB) → consume token (control DB).
+_RESET_LOCK = threading.Lock()
 
 
 def issue_password_reset(slug_raw: Any) -> dict[str, Any]:
@@ -858,31 +1061,51 @@ def reset_tenant_owner_password(slug_raw: Any, token: Any, new_password: Any) ->
 
     Invalidates the token, disables MFA (a verified email reset is the
     account-recovery factor), and returns fresh recovery codes once.
+
+    The control DB (token) and tenant DB (password) cannot share a
+    transaction, so the password write happens first and the token is only
+    consumed after it succeeds: a tenant-DB failure leaves the token intact
+    instead of locking the owner out.
     """
     slug = _validate_registration_slug(str(slug_raw or "").strip())
     password = str(new_password or "")
     if len(password) < 6:
         raise ValueError("Password must be at least 6 characters.")
-    with tenant_context(DEFAULT_TENANT_ID):
-        row = get_tenant(slug)
-        if row is None:
-            raise LookupError(f"Unknown tenant registration: {slug}")
-        meta = dict((row or {}).get("metadata") or {})
-        raw_info = meta.get("password_reset")
-        info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
-        expected = str((info or {}).get("token_hash") or "")
-        if not expected or not hmac.compare_digest(expected, _token_hash(str(token or ""))):
-            raise ValueError("Invalid or expired reset link.")
-        try:
-            expires = datetime.fromisoformat(str((info or {}).get("expires_at") or ""))
-        except ValueError:
-            expires = None
-        if expires is None or datetime.now(timezone.utc) > expires:
-            raise ValueError("Invalid or expired reset link.")
-        meta.pop("password_reset", None)
-        provision_tenant(slug, metadata=meta)
-    with tenant_context(slug):
-        from app_core import services
+    with _RESET_LOCK:
+        with tenant_context(DEFAULT_TENANT_ID):
+            row = get_tenant(slug)
+            if row is None:
+                raise LookupError(f"Unknown tenant registration: {slug}")
+            meta = dict((row or {}).get("metadata") or {})
+            raw_info = meta.get("password_reset")
+            info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
+            expected = str((info or {}).get("token_hash") or "")
+            if not expected or not hmac.compare_digest(expected, _token_hash(str(token or ""))):
+                raise ValueError("Invalid or expired reset link.")
+            if _token_expired(info, PASSWORD_RESET_TTL_MINUTES):
+                raise ValueError("Invalid or expired reset link.")
+        # Tenant DB write first: on failure the reset token is still valid.
+        with tenant_context(slug):
+            from app_core import services
 
-        recovery_codes = services.reset_super_password(password, reason="owner-email-reset")
-    return {"tenant_key": slug, "ok": True, "recovery_codes": recovery_codes}
+            recovery_codes = services.reset_super_password(password, reason="owner-email-reset")
+        # Consume the token only after the new password is persisted.
+        token_consumed = True
+        try:
+            with tenant_context(DEFAULT_TENANT_ID):
+                row = get_tenant(slug)
+                meta = dict((row or {}).get("metadata") or {})
+                raw_info = meta.get("password_reset")
+                info = raw_info if isinstance(raw_info, dict) else {}
+                if hmac.compare_digest(str((info or {}).get("token_hash") or ""), expected):
+                    meta.pop("password_reset", None)
+                    provision_tenant(slug, metadata=meta)
+                else:
+                    token_consumed = False
+        except Exception as exc:
+            logger.warning("password reset token cleanup failed for %s: %s", slug, exc)
+            token_consumed = False
+    result: dict[str, Any] = {"tenant_key": slug, "ok": True, "recovery_codes": recovery_codes}
+    if not token_consumed:
+        result["warning"] = "Password changed, but the reset token could not be invalidated; it will expire shortly."
+    return result

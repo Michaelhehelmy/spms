@@ -5,17 +5,22 @@ One-command Windows installer/bootstrap for SPMS (Super Property Management Syst
 - Preserves runtime data (DB/exports/invoices/PM_DATA_DIR)
 - Delegates to setup_windows.ps1 for venv/deps/run (Web: --workers 1)
 
-Usage (PowerShell):
-  irm https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install_windows.ps1 | iex
+Usage (PowerShell, preferred: download, verify, then run):
+  irm https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install_windows.ps1 -OutFile install_windows.ps1
+  Get-FileHash .\install_windows.ps1 -Algorithm SHA256   # compare with the published checksum / release notes
+  powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
+Note: `irm ... | iex` executes the script immediately with no integrity check; only
+use it if you trust the network path and the ref you fetched from.
 
 Examples:
-  $env:ACTION='deploy'; $env:MODE='web'; irm https://raw.githubusercontent.com/Michaelhehelmy/spms/main/scripts/install_windows.ps1 | iex
-  $env:ACTION='deploy'; $env:MODE='web'; $env:HOST='0.0.0.0'; $env:PM_WEB_SECRET_KEY='...'; irm ... | iex
-  $env:GIT_REF='v1.2.3'; irm ... | iex
-  $env:REPAIR='1'; irm ... | iex  # auto-recover dirty/stuck git checkout (resets local source to origin branch)
+  $env:ACTION='deploy'; $env:MODE='web'; .\install_windows.ps1
+  $env:ACTION='deploy'; $env:MODE='web'; $env:HOST='0.0.0.0'; $env:PM_WEB_SECRET_KEY='...'; .\install_windows.ps1
+  $env:GIT_REF='v1.2.3'; .\install_windows.ps1
+  $env:REPAIR='1'; .\install_windows.ps1  # auto-recover dirty/stuck git checkout (resets local source to origin branch)
 
 Env vars: ACTION, MODE, SKIP_WEB, INSTALL_DIR, REPO_URL, BRANCH, GIT_REF/TAG/COMMIT, HOST, PORT,
-          INSTALL_DEV, RUN_TESTS, PYTHON, PM_DATA_DIR, PM_WEB_SECRET_KEY, REPAIR/FORCE_RESET
+          INSTALL_DEV, RUN_TESTS, PYTHON, PM_DATA_DIR, PM_WEB_SECRET_KEY, REPAIR/FORCE_RESET,
+          SETUP_SHA256 (optional pin for scripts\setup_windows.ps1 before it is executed)
 #>
 [CmdletBinding()]
 param(
@@ -196,6 +201,18 @@ try {
 
   $setup = Join-Path $InstallDir 'scripts\setup_windows.ps1'
   if (-not (Test-Path $setup)) { throw "Setup script not found at $setup" }
+  # The setup script comes from the checked-out repo. Optionally verify it
+  # against a published SHA256 before executing it.
+  if ($env:SETUP_SHA256) {
+    $actual = (Get-FileHash -Algorithm SHA256 -Path $setup).Hash.ToLowerInvariant()
+    $expected = $env:SETUP_SHA256.ToLowerInvariant()
+    if ($actual -ne $expected) {
+      throw "setup_windows.ps1 SHA256 mismatch (expected $expected, got $actual); refusing to execute it."
+    }
+    Log "Verified setup_windows.ps1 SHA256 ($expected)."
+  } else {
+    Log "No SETUP_SHA256 pin supplied; executing setup_windows.ps1 from the local checkout (verify the checkout/ref)."
+  }
 
   # Preserve runtime data directories (never delete existing contents)
   foreach ($d in @('data','exports','invoices')) {

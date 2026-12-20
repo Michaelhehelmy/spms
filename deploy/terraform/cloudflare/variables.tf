@@ -2,6 +2,8 @@ variable "cloudflare_api_token" {
   description = "Cloudflare API token (Zone:Read, DNS:Edit, Account: Cloudflare Tunnel/Zero Trust/Access/R2 as used). Prefer the TF_VAR_cloudflare_api_token environment variable."
   type        = string
   sensitive   = true
+  # On Terraform >= 1.10 this can also be marked `ephemeral = true` so it is
+  # never persisted to state or plan files (CI validates with 1.9.8 today).
 }
 
 variable "cloudflare_account_id" {

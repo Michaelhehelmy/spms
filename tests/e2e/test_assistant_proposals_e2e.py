@@ -43,7 +43,7 @@ from urllib.parse import quote_plus
 
 from playwright.sync_api import expect
 
-from conftest import ROOT, SERVER_ENV, TEST_PASSWORD
+from tests.e2e.conftest import ROOT, SERVER_ENV, TEST_PASSWORD
 
 _POST_JS = """async ([url, fields]) => {
   const csrfEl = document.getElementById('csrf-global');

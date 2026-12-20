@@ -142,7 +142,7 @@ def test_row_to_dict_and_resolve_barcode(clean_db):
     assert r3["item"] is not None
 
     # batch resolution (while active)
-    batch = m.create_inventory_batch(inv_id, 3, unit_cost=1.0, lot_code="LOT-ABC-1", expiry_date="2099-12-31")
+    batch = m.create_inventory_batch(inv_id, 3, unit_cost=1.0, lot_code="LOT-ABC-1", expiry_date="2099-12-31", password="testpass")
     bcode = batch.get("lot_code") or batch.get("barcode_value")
     r5 = m.resolve_barcode(bcode)
     assert r5["type"] == "batch"
@@ -170,14 +170,13 @@ def test_inventory_list_batch_and_label_helpers(clean_db, monkeypatch, tmp_path)
         track_batches=1,
         shelf_life_days=30,
     )
-    b1 = m.create_inventory_batch(item_id, 2, unit_cost=1.0, lot_code="TEA-LOT-1", expiry_date="2099-01-01")
+    b1 = m.create_inventory_batch(item_id, 2, unit_cost=1.0, lot_code="TEA-LOT-1", expiry_date="2099-01-01", password="testpass")
     b2 = m.create_inventory_batch(
         item_id,
         1,
         unit_cost=1.0,
         lot_code="TEA-LOT-2",
-        expiry_date=(datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d"),
-    )
+        expiry_date=(datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d"), password="testpass")
     # filters (monolith uses local get_setting)
     monkeypatch.setattr(
         m,
@@ -231,7 +230,7 @@ def test_inventory_list_batch_and_label_helpers(clean_db, monkeypatch, tmp_path)
         m.print_batch_label(999999)
 
     # receive_inventory_batch with label print
-    got = m.receive_inventory_batch(item_id, 1, unit_cost=1.0, print_label_after=True, printer="cups:X")
+    got = m.receive_inventory_batch(item_id, 1, unit_cost=1.0, print_label_after=True, printer="cups:X", password="testpass")
     assert "label_print" in got
 
 
@@ -250,17 +249,17 @@ def test_create_inventory_batch_branches(clean_db, monkeypatch):
     monkeypatch.setattr(m, "verify_password", orig_verify)
     # validation branches
     with pytest.raises(ValueError):
-        m.create_inventory_batch(item_id, "nope")
+        m.create_inventory_batch(item_id, "nope", password="testpass")
     with pytest.raises(ValueError):
-        m.create_inventory_batch(item_id, 0)
+        m.create_inventory_batch(item_id, 0, password="testpass")
     with pytest.raises(ValueError):
-        m.create_inventory_batch(item_id, 1, unit_cost=-1)
+        m.create_inventory_batch(item_id, 1, unit_cost=-1, password="testpass")
     with pytest.raises(ValueError):
-        m.create_inventory_batch(999999, 1)
+        m.create_inventory_batch(999999, 1, password="testpass")
     with db.transaction() as conn:
         conn.execute("UPDATE inventory SET active=0 WHERE id=?", (item_id,))
     with pytest.raises(ValueError):
-        m.create_inventory_batch(item_id, 1)
+        m.create_inventory_batch(item_id, 1, password="testpass")
 
     # _create_opening_stock_batch exception path in shelf life parse and reference variants
     item_id2 = services.add_inventory_item("BatchItem2", "Misc", "pcs", 0, 1.0, 2.0, 0, 10, "testpass")

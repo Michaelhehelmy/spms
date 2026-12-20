@@ -19,7 +19,7 @@ This repository is a **local-first property management app** with:
 - Bug fixes, reliability/security hardening, tests, docs, UX improvements
 - Performance and maintainability refactors (behavior-preserving)
 - Platform/install/update improvements (Windows/Unix/Termux/iSH), packaging/release automation
-- Assistant/NLU/tooling improvements (grounded, read-only)
+- Assistant/NLU/tooling improvements (grounded, read-first; writes only via the guarded proposal path)
 
 ## Development principles (project conventions)
 - **Shared logic in `app_core`:** keep business rules in `src/app_core/services`/core modules; UIs should orchestrate and render.
@@ -37,7 +37,7 @@ cd spms  # repository directory
 python3 -m venv .venv
 . .venv/bin/activate  # Windows: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt -r requirements-dev.txt
-# or: pip install -e ".[web,dev]"
+# or: pip install -e ".[dev]"  # optional assistant extras: .[assistant-ml] / .[assistant-onnx] / .[assistant-llm]
 ```
 
 Run:

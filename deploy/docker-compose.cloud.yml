@@ -10,7 +10,10 @@ services:
     environment:
       SPMS_MODE: ${SPMS_MODE:-local}
       PM_DATA_DIR: /app/data
-      PM_WEB_SECRET_KEY: ${PM_WEB_SECRET_KEY:-change-me-in-production}
+      # Required: no insecure placeholder. Generate with: openssl rand -hex 32
+      PM_WEB_SECRET_KEY: ${PM_WEB_SECRET_KEY:?Set PM_WEB_SECRET_KEY (e.g. openssl rand -hex 32)}
+      # The bundled Caddy serves HTTPS (see Caddyfile), so Secure cookies are the default.
+      # Set to 0 only if you deliberately front SPMS with plain HTTP.
       PM_WEB_COOKIE_SECURE: ${PM_WEB_COOKIE_SECURE:-1}
       SPMS_STORAGE_BACKEND: ${SPMS_STORAGE_BACKEND:-local}
       # Cloudflare edge (optional)
@@ -37,6 +40,10 @@ services:
     profiles: ["edge"]
     depends_on:
       - spms-app
+    environment:
+      # Caddy serves HTTPS for this name (automatic ACME for public names,
+      # internal CA for localhost). Keep PM_WEB_COOKIE_SECURE=1 with it.
+      SPMS_DOMAIN: ${SPMS_DOMAIN:-localhost}
     ports:
       - "80:80"
       - "443:443"

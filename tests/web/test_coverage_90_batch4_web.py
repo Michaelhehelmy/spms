@@ -143,10 +143,10 @@ def test_settings_routes_coverage_edges(client, monkeypatch):
     monkeypatch.setattr(
         sbr.services, "apply_branding_settings", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad"))
     )
-    r = client.post("/setup", data={"csrf": csrf, "display_name": "X"})
+    r = client.post("/setup", data={"csrf": csrf, "display_name": "X", "password": "testpass"})
     assert r.status_code == 303 and r.headers["location"] == "/setup"
     monkeypatch.setattr(sbr.services, "apply_branding_settings", lambda *a, **k: None)
-    r = client.post("/setup", data={"csrf": csrf, "display_name": "X"})
+    r = client.post("/setup", data={"csrf": csrf, "display_name": "X", "password": "testpass"})
     assert r.status_code == 303 and r.headers["location"] == "/"
 
     # rate plans page exception branches

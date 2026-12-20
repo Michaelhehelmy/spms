@@ -75,10 +75,12 @@ jobs:
       - name: Rollback drill (re-import into an existing schema must roll back)
         run: |
           export PM_DATA_DIR="$RUNNER_TEMP/spms-data"
+          rc=0
           python scripts/migrate_sqlite_to_postgres.py \
             --sqlite "$PM_DATA_DIR/property_manager.db" \
             --postgres-url "$SPMS_POSTGRES_URL" \
-            --execute --confirm MIGRATE --json > "$PM_DATA_DIR/report2.json" || true
+            --execute --confirm MIGRATE --json > "$PM_DATA_DIR/report2.json" || rc=$?
+          echo "second import exit code: $rc (expected non-zero; report is asserted below)"
           python - "$PM_DATA_DIR/report2.json" <<'PY'
           import json, sys
           report = json.load(open(sys.argv[1]))
@@ -100,10 +102,12 @@ jobs:
       - name: Execute without confirmation is refused
         run: |
           export PM_DATA_DIR="$RUNNER_TEMP/spms-data"
+          rc=0
           python scripts/migrate_sqlite_to_postgres.py \
             --sqlite "$PM_DATA_DIR/property_manager.db" \
             --postgres-url "$SPMS_POSTGRES_URL" \
-            --execute --json > "$PM_DATA_DIR/report3.json" || true
+            --execute --json > "$PM_DATA_DIR/report3.json" || rc=$?
+          echo "unconfirmed execute exit code: $rc (expected non-zero; report is asserted below)"
           python - "$PM_DATA_DIR/report3.json" <<'PY'
           import json, sys
           report = json.load(open(sys.argv[1]))

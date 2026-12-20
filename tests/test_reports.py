@@ -3,7 +3,7 @@
 import pytest
 from app_core import services
 from datetime import datetime
-from conftest import make_reservation
+from tests.helpers import make_reservation
 
 
 def _today_range():
