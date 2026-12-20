@@ -193,11 +193,13 @@ def _touch_conn(key: tuple[int, str]) -> None:
 
 
 def close_idle_connections(max_idle_seconds: float | None = None, _exclude: tuple[int, str] | None = None) -> int:
-    """Close cached per-thread connections idle longer than a TTL.
+    """Close cached per-thread connections that are idle or orphaned.
 
     Invoked opportunistically from :func:`connect` so fds from finished worker
-    threads do not accumulate until process restart. Connections with an open
-    transaction are never closed. Returns the number of connections evicted.
+    threads do not accumulate until process restart. Connections owned by
+    threads that no longer exist are evicted immediately; live connections are
+    evicted once idle beyond the TTL. Connections with an open transaction are
+    never closed. Returns the number of connections evicted.
 
     ``max_idle_seconds`` defaults to ``_CONN_IDLE_TTL_SECONDS``; pass 0 to evict
     anything idle (tests/administrative use).
@@ -210,20 +212,29 @@ def close_idle_connections(max_idle_seconds: float | None = None, _exclude: tupl
         # Drop bookkeeping for connections removed elsewhere (e.g. demo reset).
         for stale_key in [k for k in _conn_last_used if k not in _conns]:
             _conn_last_used.pop(stale_key, None)
+        # Connections owned by threads that no longer exist are dead weight:
+        # evict them regardless of TTL (an ident may be reused by a live thread,
+        # in which case the TTL/idle path still applies).
+        try:
+            alive_idents = {t.ident for t in threading.enumerate() if t.ident is not None}
+        except Exception:
+            alive_idents = None
         for key, conn_obj in list(_conns.items()):
             if key == _exclude:
                 continue
+            owner_dead = alive_idents is not None and key[0] not in alive_idents
             last_used = _conn_last_used.get(key)
             if last_used is None:
                 last_used = now
                 _conn_last_used[key] = last_used
-            if now - last_used < ttl:
+            if not owner_dead and now - last_used < ttl:
                 continue
-            try:
-                if getattr(conn_obj, "in_transaction", False):
+            if not owner_dead:
+                try:
+                    if getattr(conn_obj, "in_transaction", False):
+                        continue
+                except Exception:
                     continue
-            except Exception:
-                continue
             try:
                 conn_obj.close()
             except Exception:

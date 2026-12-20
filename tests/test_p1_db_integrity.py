@@ -181,15 +181,14 @@ def test_finished_thread_connection_evicted_on_connect(isolated):
 
     def worker():
         holder["conn"] = db.connect()
-        holder["key"] = (threading.get_ident(), str(db.effective_db_path()))
 
     thread = threading.Thread(target=worker)
     thread.start()
     thread.join()
 
     worker_conn = holder["conn"]
-    # Age the worker's connection, then a plain connect() on this thread sweeps it.
-    db._conn_last_used[holder["key"]] = 0.0
+    # The owning thread no longer exists, so the next connect() sweeps its
+    # connection immediately (no TTL wait needed).
     db.connect()
     with pytest.raises(sqlite3.ProgrammingError):
         worker_conn.execute("SELECT 1")
