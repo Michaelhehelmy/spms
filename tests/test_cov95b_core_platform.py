@@ -670,7 +670,8 @@ def test_db_migrate_to_17_role_seed_exception(tmp_path, monkeypatch):
                 raise RuntimeError("seed-fail")
             return self._real.execute(sql, *a, **k)
 
-    db._migrate_to_17(ProxyConn(c))  # should swallow exception
+    with pytest.raises(RuntimeError, match="seed-fail"):
+        db._migrate_to_17(ProxyConn(c))  # role seeding failures must surface (P1-1)
 
     # migrate() refuses newer schema 1466
     db_path = tmp_path / "newer.db"

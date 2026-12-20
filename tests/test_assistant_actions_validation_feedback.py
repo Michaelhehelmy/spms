@@ -333,35 +333,35 @@ def test_actions_proposal_execute_and_cancel(monkeypatch):
             "errors": [],
             "warnings": [],
             "checks": [],
-            "resolved": {"reservation": {"id": 1}},
+            "resolved": {"reservation": {"id": 1}, "ui_context": {"unlocked": True}},
             "preview": {},
         },
     )
     monkeypatch.setattr(services, "record_payment", lambda *a, **k: {"payment_id": 77})
-    r = actions.execute_pending_action(pending, form_proofs={"confirmed": True}, ui_context={})
+    r = actions.execute_pending_action(pending, form_proofs={"confirmed": True}, ui_context={"unlocked": True})
     assert r["ok"] is True and r["status"] == "executed" and r["affected_ids"]["payment_id"] == 77
 
     monkeypatch.setattr(services, "record_payment", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    r = actions.execute_pending_action(pending, form_proofs={"confirmed": True}, ui_context={})
+    r = actions.execute_pending_action(pending, form_proofs={"confirmed": True}, ui_context={"unlocked": True})
     assert r["ok"] is False and r["status"] == "failed"
 
     # direct executor wrappers via monkeypatched services
     monkeypatch.setattr(services, "add_pos_item", lambda *a, **k: {"pos_id": 5})
     out = actions._exec_add_pos_item(
-        {"reservation_id": 1, "item_id": 3, "desc": "Water", "qty": 1, "price": 2.0}, {"item": {"id": 3}}
+        {"reservation_id": 1, "item_id": 3, "desc": "Water", "qty": 1, "price": 2.0}, {"item": {"id": 3}, "ui_context": {"confirmed": True, "unlocked": True}}
     )
     assert out["affected_ids"]["pos_id"] == 5
     monkeypatch.setattr(services, "complete_walkin_sale", lambda *a, **k: {"payment_id": 9, "pos_ids": [1]})
     out = actions._exec_complete_walkin_sale(
-        {"items": [{"inv_id": 3, "desc": "Water", "qty": 1, "price": 2.0}], "method": "Cash"}, {}
+        {"items": [{"inv_id": 3, "desc": "Water", "qty": 1, "price": 2.0}], "method": "Cash"}, {"ui_context": {"confirmed": True, "unlocked": True}}
     )
     assert out["affected_ids"]["payment_id"] == 9
     monkeypatch.setattr(services, "book_activity", lambda *a, **k: {"pos_id": 11})
-    out = actions._exec_book_activity({"reservation_id": 1, "activity_id": 4, "quantity": 1}, {})
+    out = actions._exec_book_activity({"reservation_id": 1, "activity_id": 4, "quantity": 1}, {"ui_context": {"confirmed": True, "unlocked": True}})
     assert out["affected_ids"]["pos_id"] == 11
     monkeypatch.setattr(services, "create_reservation", lambda **k: 123)
     out = actions._exec_create_reservation(
-        {"guest_name": "A", "room_id": 1, "rate": 100.0, "check_in": "2099-01-01", "check_out": "2099-01-02"}, {}
+        {"guest_name": "A", "room_id": 1, "rate": 100.0, "check_in": "2099-01-01", "check_out": "2099-01-02"}, {"ui_context": {"confirmed": True, "unlocked": True}}
     )
     assert out["affected_ids"]["reservation_id"] == 123
 

@@ -59,8 +59,9 @@ def test_reset_demo_db_outer_import_failure_still_copies(monkeypatch, tmp_path):
 
 
 def test_mcp_http_call_tool_bad_json_body(monkeypatch):
-    # covers mcp_server.py lines 454-455 (request.json() parse failure -> body={})
-    monkeypatch.delenv("SPMS_MCP_HTTP_TOKEN", raising=False)
+    # covers mcp_server.py request.json() parse failure -> body={}
+    # (HTTP auth is now mandatory: P0-12)
+    monkeypatch.setenv("SPMS_MCP_HTTP_TOKEN", "test-mcp-token")
     server = mcp_server.MCPServer()
     app = FastAPI()
     app.include_router(mcp_server.create_fastapi_router(server=server))
@@ -69,7 +70,7 @@ def test_mcp_http_call_tool_bad_json_body(monkeypatch):
     res = client.post(
         "/mcp/tools/mcp_status/call",
         content="not-json{{{",
-        headers={"content-type": "application/json"},
+        headers={"content-type": "application/json", "X-MCP-Token": "test-mcp-token"},
     )
     assert res.status_code == 200
     body = res.json()

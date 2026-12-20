@@ -9240,6 +9240,12 @@ def has_operational_data():
         ("orders", "SELECT 1 FROM orders LIMIT 1"),
         ("order_items", "SELECT 1 FROM order_items LIMIT 1"),
         ("booking_requests", "SELECT 1 FROM booking_requests LIMIT 1"),
+        # Inventory movement is operational too, but opening balances are not:
+        # every fresh DB gets OPENING batches/logs from seeding (and the v9
+        # legacy backfill), so counting those would make first-time seed import
+        # impossible. Only real stock movements (sales, adjustments, receives,
+        # transfers, waste, ...) count here.
+        ("inventory_logs", "SELECT 1 FROM inventory_logs WHERE change_type <> 'OPENING' LIMIT 1"),
     ]
     for _name, q in checks:
         try:
@@ -9917,6 +9923,36 @@ def _parse_inventory_seed_csv(filepath):
     return norm_inv
 
 
+# Opening-balance references written by seeding, initial item creation and the
+# v9 legacy backfill. Any other inventory batch/log reference is real movement.
+_SEED_OPENING_BATCH_REFS = ("seed", "seed_import", "initial", "legacy")
+_SEED_OPENING_LOG_REFS = ("seed opening batch", "seed import opening batch", "initial stock")
+
+
+def _inventory_movement_item_ids(conn):
+    """Inventory item ids whose batch/log history was not created by seeding.
+
+    A fresh install always has opening batches/logs for its default stock, so
+    "has any batch/log" cannot decide what is operational; only history that
+    cannot be attributed to seeding/legacy backfill counts as real movement.
+    """
+    _batch_ph = ",".join("?" for _ in _SEED_OPENING_BATCH_REFS)
+    _log_ph = ",".join("?" for _ in _SEED_OPENING_LOG_REFS)
+    rows = conn.execute(
+        f"""
+        SELECT item_id FROM inventory_logs
+        WHERE change_type <> 'OPENING'
+           OR (COALESCE(reference, '') NOT IN ({_log_ph})
+               AND COALESCE(reference, '') NOT LIKE 'legacy opening batch%')
+        UNION
+        SELECT item_id FROM inventory_batches
+        WHERE COALESCE(reference, '') NOT IN ({_batch_ph})
+        """,
+        (*_SEED_OPENING_LOG_REFS, *_SEED_OPENING_BATCH_REFS),
+    ).fetchall()
+    return {int(r[0]) for r in rows}
+
+
 def import_seed_config(filepath, password, confirm_text):
     """Apply uploaded seed/master config (JSON) or inventory seed CSV. Intended for first-time setup/customization.
 
@@ -9924,6 +9960,8 @@ def import_seed_config(filepath, password, confirm_text):
     Refused when operational data exists (reservations/payments/POS/expenses), to avoid
     breaking references. Replaces master data (rooms incl. public/pricing fields, rate plans/rules,
     inventory/categories/meals/activities, service catalog, packages, business settings).
+    Inventory items that have real movement history are kept (master fields updated,
+    stock and batches/logs preserved) instead of being replaced.
     Sections absent from the file are left empty/defaulted, so v2 files still import.
     For inventory CSV uploads, current non-inventory master data
     is preserved and only inventory is replaced from the CSV (pre-operational DBs only).
@@ -10325,14 +10363,27 @@ def import_seed_config(filepath, password, confirm_text):
             continue
         norm_settings[str(_k)] = _val
 
+    _preserved_inventory = 0
     try:
         with db.transaction() as conn:
             conn.execute("DELETE FROM meal_ingredients")
             conn.execute("DELETE FROM meals")
             conn.execute("DELETE FROM recipe_components")
-            conn.execute("DELETE FROM inventory_logs")
-            conn.execute("DELETE FROM inventory_batches")
-            conn.execute("DELETE FROM inventory")
+            # Batches/logs are movement history, not master data. Keep every
+            # item that has real movement (it is upserted below with its stock
+            # untouched) and only clear the seed-generated opening balances of
+            # untouched items so the imported inventory can replace them.
+            _movement_item_ids = _inventory_movement_item_ids(conn)
+            if _movement_item_ids:
+                _ph = ",".join("?" for _ in _movement_item_ids)
+                _ids = tuple(sorted(_movement_item_ids))
+                conn.execute(f"DELETE FROM inventory_logs WHERE item_id NOT IN ({_ph})", _ids)
+                conn.execute(f"DELETE FROM inventory_batches WHERE item_id NOT IN ({_ph})", _ids)
+                conn.execute(f"DELETE FROM inventory WHERE id NOT IN ({_ph})", _ids)
+            else:
+                conn.execute("DELETE FROM inventory_logs")
+                conn.execute("DELETE FROM inventory_batches")
+                conn.execute("DELETE FROM inventory")
             conn.execute("DELETE FROM expense_categories")
             try:
                 conn.execute("DELETE FROM rate_rules")
@@ -10415,6 +10466,58 @@ def import_seed_config(filepath, password, confirm_text):
                 except Exception:
                     pass
             for it in norm_inv:
+                _existing_inv = conn.execute(
+                    "SELECT id FROM inventory WHERE item_name=?", (it["item_name"],)
+                ).fetchone()
+                if _existing_inv is not None:
+                    # Kept because it has movement history: refresh master
+                    # fields only. Stock is owned by the batch ledger, and a new
+                    # opening batch would double-count it.
+                    _preserved_inventory += 1
+                    try:
+                        conn.execute(
+                            """UPDATE inventory SET category=?, unit=?, unit_cost=?, selling_price=?,
+                                     low_stock_threshold=?, overstock_threshold=?, active=?, sku=?, barcode=?,
+                                     barcode_type=?, track_batches=?, shelf_life_days=?, default_supplier=?,
+                                     description=?, image_path=?, is_public=?
+                               WHERE id=?""",
+                            (
+                                it["category"],
+                                it["unit"],
+                                it["unit_cost"],
+                                it["selling_price"],
+                                it["low_stock_threshold"],
+                                it["overstock_threshold"],
+                                it["active"],
+                                it.get("sku"),
+                                it.get("barcode"),
+                                it.get("barcode_type", "code128"),
+                                int(it.get("track_batches", 0) or 0),
+                                it.get("shelf_life_days"),
+                                it.get("default_supplier", ""),
+                                it.get("description", ""),
+                                it.get("image_path", ""),
+                                it.get("is_public", 0),
+                                _existing_inv["id"],
+                            ),
+                        )
+                    except Exception:
+                        conn.execute(
+                            """UPDATE inventory SET category=?, unit=?, unit_cost=?, selling_price=?,
+                                     low_stock_threshold=?, overstock_threshold=?, active=?
+                               WHERE id=?""",
+                            (
+                                it["category"],
+                                it["unit"],
+                                it["unit_cost"],
+                                it["selling_price"],
+                                it["low_stock_threshold"],
+                                it["overstock_threshold"],
+                                it["active"],
+                                _existing_inv["id"],
+                            ),
+                        )
+                    continue
                 _inv_params = (
                     it["item_name"],
                     it["category"],
@@ -10636,6 +10739,7 @@ def import_seed_config(filepath, password, confirm_text):
         "rooms": len(norm_rooms),
         "rate_plans": len(norm_plans),
         "inventory": len(norm_inv),
+        "inventory_preserved": _preserved_inventory,
         "expense_categories": len(norm_cats),
         "meals": len(norm_meals),
         "activities": len(norm_activities),

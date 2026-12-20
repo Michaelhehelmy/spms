@@ -62,10 +62,11 @@ def test_lock_button_locks_session(e2e_server, page, setup_app, unlock):
 def test_sensitive_action_blocked_when_locked(e2e_server, page, setup_app):
     base = e2e_server.base_url
     setup_app("E2E Property")  # locked: setup done, no unlock yet
+    # The settings page renders stored settings and is unlock-gated: a locked
+    # session is redirected to the unlock page before any form is served.
     page.goto(base + "/settings?tab=general")
-    page.get_by_role("button", name="Save settings").click()
-    page.wait_for_load_state("networkidle", timeout=15000)
-    assert "/unlock" in page.url
+    page.wait_for_url(lambda url: "/unlock" in url, timeout=15000)
+    expect(page.locator('input[name="password"]')).to_be_visible()
 
 
 @pytest.mark.timeout(150)

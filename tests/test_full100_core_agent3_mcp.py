@@ -96,20 +96,24 @@ def test_fastapi_router_http_error_paths(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    monkeypatch.setenv("SPMS_MCP_HTTP_TOKEN", "test-mcp-token")
     srv = mcp_server.MCPServer()
     monkeypatch.setattr(srv, "call_tool", lambda name, args, ctx=None: {"error": "unknown_tool", "name": name})
     app = FastAPI()
     app.include_router(mcp_server.create_fastapi_router(server=srv))
     client = TestClient(app)
+    _auth = {"X-MCP-Token": "test-mcp-token"}
 
     # 454-455: invalid json body falls back to {}
-    res = client.post("/mcp/tools/nope/call", content="not-json", headers={"content-type": "application/json"})
+    res = client.post(
+        "/mcp/tools/nope/call", content="not-json", headers={"content-type": "application/json", **_auth}
+    )
     # FastAPI may parse body itself; to hit our except we need request.json() to fail.
     # our endpoint catches Exception and sets body={}
     assert res.status_code == 404
 
     # 464 unknown tool -> 404
-    res2 = client.post("/mcp/tools/missing/call", json={"arguments": {}})
+    res2 = client.post("/mcp/tools/missing/call", json={"arguments": {}}, headers=_auth)
     assert res2.status_code == 404
 
 

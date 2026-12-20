@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -104,6 +105,83 @@ def _is_within(path: Path, root: Path) -> bool:
         return False
 
 
+def _checkpoint_wal(db_path: Path) -> bool:
+    """Best-effort ``PRAGMA wal_checkpoint(TRUNCATE)`` on the live DB.
+
+    Uses a short-lived connection so no long-running handle is left behind.
+    Never raises: a missing/unreadable/locked DB must not block a demo reset
+    (the file is about to be replaced anyway).
+    """
+    if not db_path.exists():
+        return False
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=5.0)
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        return True
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _close_db_connections() -> None:
+    """Close this process's cached DB connections (best-effort, never raises).
+
+    Prefers a close-all helper exposed by the db module, then sweeps any
+    remaining per-thread connections from ``db._conns`` (other implementations
+    or a partially failed ``close()``). Absent attributes are ignored.
+    """
+    try:
+        from . import db as dbmod
+    except Exception:
+        return
+    closer = getattr(dbmod, "close_all", None)
+    if not callable(closer):
+        closer = getattr(dbmod, "close", None)
+    if callable(closer):
+        try:
+            closer()
+        except Exception:
+            pass
+    conns = getattr(dbmod, "_conns", None)
+    if isinstance(conns, dict):
+        for conn in list(conns.values()):
+            try:
+                conn.close()
+            except Exception:
+                pass
+        try:
+            conns.clear()
+        except Exception:
+            pass
+    try:
+        if getattr(dbmod, "_conn", None) is not None:
+            dbmod._conn = None
+    except Exception:
+        pass
+
+
+def _fsync_dir(directory: Path) -> None:
+    """Best-effort fsync of a directory so the rename is durable."""
+    fd: int | None = None
+    try:
+        fd = os.open(str(directory), os.O_RDONLY)
+        os.fsync(fd)
+    except Exception:
+        pass
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+
+
 def reset_demo_db(seed_db_path: str | Path | None = None) -> dict[str, Any]:
     """Reset the demo DB by copying a seed DB over the active DB.
 
@@ -139,27 +217,32 @@ def reset_demo_db(seed_db_path: str | Path | None = None) -> dict[str, Any]:
     if seed.parent == seed:
         raise ValueError(f"Unsafe demo seed path: {seed}")
 
-    # Close active DB connection if present, then replace file.
-    try:
-        from . import db as dbmod
-    except Exception:
-        dbmod = None  # type: ignore[assignment]
-    if dbmod is not None:
+    # Quiesce the live DB before swapping files: checkpoint WAL frames into
+    # the main DB, close this process's connections, then drop stale
+    # -wal/-shm sidecars so the seed cannot be mixed with old WAL frames.
+    _checkpoint_wal(db_path)
+    _close_db_connections()
+    # Retry now that our own connections are gone (first attempt may have
+    # been blocked by one of them); still best-effort.
+    _checkpoint_wal(db_path)
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(db_path) + suffix)
         try:
-            dbmod.close()
-        except Exception:
-            pass
-        try:
-            dbmod._conn = None  # type: ignore[attr-defined]
+            if sidecar.exists():
+                sidecar.unlink()
         except Exception:
             pass
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    # Copy to temp then replace for a bit more safety.
+    # Copy to a temp file in the same directory, fsync it, then atomically
+    # replace the live DB and fsync the directory for durability.
     tmp_path = db_path.with_name(db_path.name + ".reset_tmp")
     try:
         shutil.copy2(seed, tmp_path)
+        with open(tmp_path, "rb") as fh:
+            os.fsync(fh.fileno())
         os.replace(tmp_path, db_path)
+        _fsync_dir(db_path.parent)
     finally:
         try:
             if tmp_path.exists():

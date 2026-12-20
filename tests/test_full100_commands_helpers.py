@@ -48,7 +48,8 @@ def test_proof_and_policy_helpers(monkeypatch):
     proofs = {"ui_confirmation": True}
     assert c._confirmation_satisfied(ctx, proofs) is True
     assert c._session_or_auth_satisfied(ctx, proofs) is True
-    assert c._unlock_satisfied(ctx, proofs) is True
+    # P0-3: ui_confirmation alone is not an unlock proof any more.
+    assert c._unlock_satisfied(ctx, proofs) is False
 
     anon = c.ActionContext(actor="anonymous")
     assert c._session_or_auth_satisfied(anon, {}) is False

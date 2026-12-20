@@ -379,7 +379,8 @@ def test_chat_main_branches(monkeypatch):
     monkeypatch.setattr(runtime, "classify_intent", lambda message, history=None: {"intent": "compound_multi_intent", "confidence": 0.9, "slots": {}, "router": "rules"})
     out3 = runtime.chat("do many things")
     assert out3["intent"] == "compound_multi_intent"
-    assert out3["policy"]["effect"] == "allow"
+    # P0-8: policy evaluation errors fail closed.
+    assert out3["policy"]["effect"] == "deny"
 
     # low confidence clarification branch
     import app_core.assistant.policy as real_policy3

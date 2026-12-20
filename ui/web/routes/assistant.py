@@ -51,6 +51,7 @@ def _call_execute_pending_action(
     proof: Any,
     ui_context: dict[str, Any],
     source: str = "web",
+    form_proofs: dict[str, Any] | None = None,
 ) -> Any:
     """Call canonical executor, filtering kwargs only by explicit signature."""
     execute_fn = execute_pending_action
@@ -61,6 +62,8 @@ def _call_execute_pending_action(
         kwargs["password"] = proof
     if accepts_keyword(execute_fn, "proof"):
         kwargs["proof"] = proof
+    if accepts_keyword(execute_fn, "form_proofs") and isinstance(form_proofs, dict):
+        kwargs["form_proofs"] = dict(form_proofs)
     if accepts_keyword(execute_fn, "ui_context"):
         kwargs["ui_context"] = ui_context
     if accepts_keyword(execute_fn, "persist"):
@@ -1150,10 +1153,19 @@ async def assistant_action_confirm(request: Request):
             actor = deps.current_actor(request) or {}
         except Exception:
             actor = {}
+        # Server-derived proofs for this explicit, CSRF-protected Allow click:
+        # the click itself is the confirmation, and session unlock is only
+        # forwarded when the browser session is actually unlocked.
+        form_proofs: dict[str, Any] = {"confirmed": True, "ui_confirmed": True}
+        if deps.is_unlocked(request):
+            form_proofs["unlock"] = True
+        if proof:
+            form_proofs["password"] = proof
         exec_result = _call_execute_pending_action(
             pending,
             request=request,
             proof=proof,
+            form_proofs=form_proofs,
             ui_context={
                 "session_id": str(sess.get("assistant_session_id") or ""),
                 "actor": str(actor.get("actor") or ""),

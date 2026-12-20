@@ -351,19 +351,15 @@ def test_back_after_lock_blocks_sensitive_action(e2e_server, page, setup_app, un
     expect(page.get_by_text("Unlock protected actions").first).to_be_visible(timeout=15000)
 
     # Browser Back returns to the pre-lock settings shell (from bfcache);
-    # reload to drop any cached unlocked rendering. Without the opt-in
-    # app gate the shell still renders while locked -- the sensitive POST
-    # is what must be blocked.
+    # reload to drop any cached unlocked rendering. /settings is
+    # unlock-gated, so a locked session is redirected to the unlock page.
     page.go_back()
     page.wait_for_load_state("domcontentloaded", timeout=15000)
     page.reload(wait_until="domcontentloaded")
-    expect(page.get_by_text("Unlock protected actions").first).to_be_visible()
-
-    save_form = page.locator('form[action="/settings/save"]')
-    save_form.locator('input[name="password"]').fill(password)
-    page.get_by_role("button", name="Save settings").click()
     page.wait_for_url(lambda url: "/unlock" in url, timeout=15000)
     expect(page.locator('input[name="password"]')).to_be_visible()
+    # The sensitive settings form must not be reachable while locked.
+    assert page.locator('form[action="/settings/save"]').count() == 0
 
 
 def test_reduced_motion_disables_animation_and_page_usable(e2e_server, page, browser, setup_app, unlock, password):

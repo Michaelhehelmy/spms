@@ -60,8 +60,8 @@ def test_validate_tool_args_rejects_wrong_integer_type():
     assert errs == ["arg n must be integer"]
 
 
-def test_create_proposal_policy_evaluate_failure_is_non_fatal(monkeypatch):
-    # covers actions.py lines 712-713 (outer except swallows policy evaluation failure)
+def test_create_proposal_policy_evaluate_failure_fails_closed(monkeypatch):
+    # P0-8: policy evaluation failure must deny the proposal, never allow it
     from app_core.assistant import actions
     from app_core.assistant import action_validation as av
     import app_core.assistant.policy as policy
@@ -92,10 +92,9 @@ def test_create_proposal_policy_evaluate_failure_is_non_fatal(monkeypatch):
         {"note": "hi"},
         ui_context={"session_id": "s1", "actor": "u1", "actor_role": "manager"},
     )
-    assert res["ok"] is True
-    assert res["status"] in {"pending", "preview"}
-    assert res["action_type"] == action_type
-    assert isinstance(res.get("action_id"), str) and res["action_id"]
+    assert res["ok"] is False
+    assert res["status"] == "denied"
+    assert any("Policy denied" in str(e) for e in res.get("errors") or [])
 
 
 def test_tool_search_reservations_clamps_limit_below_one(monkeypatch):

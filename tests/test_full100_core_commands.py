@@ -207,8 +207,8 @@ def test_policy_and_proof_branches(clean_db, monkeypatch):
     # no candidates -> False
     assert commands._service_password_verified(_ctx(), {}) is False
 
-    # _unlock_satisfied: ctx.confirmed True (1164)
-    assert commands._unlock_satisfied(_ctx(confirmed=True, unlocked=False), {}) is True
+    # _unlock_satisfied: confirmed alone no longer satisfies unlock (P0-3)
+    assert commands._unlock_satisfied(_ctx(confirmed=True, unlocked=False), {}) is False
     # fallback to proof key (1167) when not confirmed/unlocked/session/service pw
     assert commands._unlock_satisfied(_ctx(confirmed=False, unlocked=False), {"unlock_proof": True}) is True
 
@@ -222,8 +222,9 @@ def test_policy_and_proof_branches(clean_db, monkeypatch):
     # _proof_satisfied branches (1196-1203)
     # SERVICE_PASSWORD: key alias path
     assert commands._proof_satisfied(commands.PROOF_SERVICE_PASSWORD, _ctx(), {"service_password_proof": True}) is True
-    # UNLOCK kind
-    assert commands._proof_satisfied(commands.PROOF_UNLOCK, _ctx(confirmed=True, unlocked=False), {}) is True
+    # UNLOCK kind: confirmed alone is not an unlock proof (P0-3); a real unlock proof is
+    assert commands._proof_satisfied(commands.PROOF_UNLOCK, _ctx(confirmed=True, unlocked=False), {}) is False
+    assert commands._proof_satisfied(commands.PROOF_UNLOCK, _ctx(), {"unlock_proof": True}) is True
     # unknown kind requires explicit key
     assert commands._proof_satisfied("some_custom_proof", _ctx(), {"some_custom_proof": True}) is True
     assert commands._proof_satisfied("some_custom_proof", _ctx(), {}) is False

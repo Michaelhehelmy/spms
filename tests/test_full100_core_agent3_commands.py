@@ -37,7 +37,7 @@ def test_add_pos_item_missing_desc_price_and_activity_id(clean_db, monkeypatch):
     res = commands.execute_action(
         "add_pos_item",
         {"reservation_id": 1, "qty": 1, "inv_id": 1, "desc": "", "price": 10.0},
-        context=ActionContext(confirmed=True, actor="test"),
+        context=ActionContext(confirmed=True, actor="test", unlocked=True),
         service_provider=services,
     )
     assert res.ok is False
@@ -48,7 +48,7 @@ def test_add_pos_item_missing_desc_price_and_activity_id(clean_db, monkeypatch):
     res2 = commands.execute_action(
         "add_pos_item",
         {"reservation_id": 1, "qty": 1, "inv_id": 1, "desc": "Thing"},
-        context=ActionContext(confirmed=True, actor="test"),
+        context=ActionContext(confirmed=True, actor="test", unlocked=True),
         service_provider=services,
     )
     assert res2.ok is False
@@ -58,7 +58,7 @@ def test_add_pos_item_missing_desc_price_and_activity_id(clean_db, monkeypatch):
     res3 = commands.execute_action(
         "add_pos_item",
         {"reservation_id": 1, "qty": 1, "inv_id": 1, "desc": "Thing", "price": -1},
-        context=ActionContext(confirmed=True, actor="test"),
+        context=ActionContext(confirmed=True, actor="test", unlocked=True),
         service_provider=services,
     )
     assert res3.ok is False
@@ -71,7 +71,7 @@ def test_add_pos_item_missing_desc_price_and_activity_id(clean_db, monkeypatch):
     res = commands.execute_action(
         "add_pos_item",
         {"reservation_id": 1, "qty": 1, "inv_id": 1, "desc": "Thing", "price": 10.0, "activity_id": 7},
-        context=ActionContext(confirmed=True, actor="test"),
+        context=ActionContext(confirmed=True, actor="test", unlocked=True),
         service_provider=services,
     )
     assert res.ok is True
@@ -106,7 +106,7 @@ def test_record_payment_book_activity_create_reservation_branches(clean_db, monk
     resb = commands.execute_action(
         "book_activity",
         {"reservation_id": 1, "activity_id": 1, "quantity": 0},
-        context=ActionContext(confirmed=True, actor="test"),
+        context=ActionContext(confirmed=True, actor="test", unlocked=True),
         service_provider=services,
     )
     assert resb.ok is False
@@ -118,7 +118,7 @@ def test_record_payment_book_activity_create_reservation_branches(clean_db, monk
     res = commands.execute_action(
         "book_activity",
         {"reservation_id": 1, "activity_id": 2, "quantity": 1, "scheduled_at": 20261201},
-        context=ActionContext(confirmed=True, actor="test"),
+        context=ActionContext(confirmed=True, actor="test", unlocked=True),
         service_provider=services,
     )
     assert res.ok is True
@@ -132,7 +132,7 @@ def test_record_payment_book_activity_create_reservation_branches(clean_db, monk
     res2 = commands.execute_action(
         "create_reservation",
         {"guest_id": 9, "room_id": 5, "rate": 100.0, "check_in": "2026-12-01", "check_out": "2026-12-02"},
-        context=ActionContext(confirmed=True, actor="test"),
+        context=ActionContext(confirmed=True, actor="test", unlocked=True),
         service_provider=services,
     )
     assert res2.ok is True
@@ -144,7 +144,7 @@ def test_record_payment_book_activity_create_reservation_branches(clean_db, monk
     res3 = commands.execute_action(
         "create_reservation",
         {"guest_name": "Walk In", "room_id": 5, "rate": 120.0, "check_in": "2026-12-01", "check_out": "2026-12-02"},
-        context=ActionContext(confirmed=True, actor="test"),
+        context=ActionContext(confirmed=True, actor="test", unlocked=True),
         service_provider=services,
     )
     assert res3.ok is True

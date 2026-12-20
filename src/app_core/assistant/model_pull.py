@@ -59,10 +59,15 @@ def _sha256(path: Path) -> str:
 
 def _fetch(url: str) -> bytes:
     parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.netloc:
+    host = (parsed.hostname or "").strip().lower()
+    loopback_http = parsed.scheme == "http" and host in ("127.0.0.1", "localhost", "::1")
+    # P0-9: https only for real sources; plain http is tolerated solely for a
+    # loopback dev/test mirror (never a remote host) or an explicit opt-in.
+    allow_http = loopback_http or _setting("assistant_models_allow_http", "").lower() in ("1", "true", "yes", "on")
+    if not ((parsed.scheme == "https") or (parsed.scheme == "http" and allow_http)) or not parsed.netloc:
         raise ValueError(f"Model sources must use https (plain http rejected): {url!r}")
     opener = urllib.request.build_opener()
-    with opener.open(url, timeout=_FETCH_TIMEOUT) as resp:
+    with opener.open(url, timeout=_FETCH_TIMEOUT) as resp:  # nosec B310 - scheme restricted above
         return resp.read()
 
 

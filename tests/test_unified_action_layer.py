@@ -65,7 +65,7 @@ def test_assistant_payment_is_thin_adapter_over_same_action(monkeypatch):
     )
     out = actions._exec_record_payment(
         {"reservation_id": 1, "amount": 5, "method": "Cash", "reference": "assistant"},
-        {"reservation": {"id": 1}, "ui_context": {"source": "assistant", "unlocked": True}},
+        {"reservation": {"id": 1}, "ui_context": {"source": "assistant", "unlocked": True, "confirmed": True, "proofs": {"confirmed": True}}},
     )
     assert out["result"] == 88
     assert out["affected_ids"]["payment_id"] == 88

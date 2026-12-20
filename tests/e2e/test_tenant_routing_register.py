@@ -260,8 +260,10 @@ def test_health_endpoints_on_tenant_host(tenant_server):
 
 def test_settings_shell_served_when_unlock_gate_off(tenant_server):
     # SPMS_REQUIRE_UNLOCK_FOR_APP is unset/"0" for tenant_server: the
-    # middleware must NOT redirect a locked session to /unlock, so the
-    # settings shell is served on the default host (documenting gate-off).
-    status, _headers, body = _fetch(tenant_server, "/settings", tenant_server.default_host)
+    # middleware must NOT redirect a locked session to /unlock for public pages.
+    status, _headers, body = _fetch(tenant_server, "/", tenant_server.default_host)
     assert status == 200, body[:500]
-    assert "Settings" in body
+    # /settings renders stored settings and is unlock-gated by its own handler.
+    status, headers, _body = _fetch(tenant_server, "/settings", tenant_server.default_host)
+    assert status == 303
+    assert "/unlock" in headers.get("location", "")

@@ -752,8 +752,13 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         response = await call_next(request)
 
         def _set_once(name: str, value: str) -> None:
-            if response.headers.get(name) is None:
-                response.headers[name] = value
+            # Headers are non-critical metadata: never turn an otherwise good
+            # response into a 500 because a header could not be applied.
+            try:
+                if response.headers.get(name) is None:
+                    response.headers[name] = value
+            except Exception:
+                pass
 
         for _name, _value in _SECURITY_HEADERS.items():
             _set_once(_name, _value)

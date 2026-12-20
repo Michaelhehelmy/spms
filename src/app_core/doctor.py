@@ -310,14 +310,52 @@ def _backup_via_api(src: Path, dst: Path) -> None:
         src_conn.close()
 
 
+def _resolved(p: Path) -> Path:
+    try:
+        return p.resolve(strict=False)
+    except Exception:
+        return p.absolute()
+
+
+def _sqlite_sidecar_paths(db_path: Path) -> set[Path]:
+    """Resolved WAL/SHM/rollback-journal sidecar paths for a SQLite DB file."""
+    base = _resolved(db_path)
+    return {_resolved(Path(str(base) + suffix)) for suffix in ("-wal", "-shm", "-journal")}
+
+
+def _unsafe_backup_target(src: Path, dst: Path) -> str | None:
+    """Return an error message when dst would clobber the live DB or a sidecar."""
+    src_r = _resolved(src)
+    dst_r = _resolved(dst)
+    if dst_r == src_r:
+        return f"refusing to back up onto the live database path: {dst_r}"
+    if dst_r in _sqlite_sidecar_paths(src_r):
+        return f"refusing to back up onto a live SQLite WAL/SHM/journal sidecar: {dst_r}"
+    if dst.exists() and src.exists():
+        try:
+            if os.path.samefile(dst, src):
+                return f"refusing to back up onto the live database (same file/inode): {dst_r}"
+        except OSError:
+            pass
+    return None
+
+
 def _vacuum_into_backup(src: Path, dst: Path) -> None:
     """Fallback backup via VACUUM INTO a temp file, then atomically replace dst.
 
     VACUUM INTO produces a compact single-file copy that includes committed
     WAL content, unlike shutil.copy2 of the live .db which can silently drop
     uncheckpointed WAL rows. Raises if the copy cannot be made.
+
+    The copy is always written to a temp path next to dst and renamed onto
+    dst; src (or any of its sidecars) is never a write target.
     """
+    unsafe = _unsafe_backup_target(src, dst)
+    if unsafe:
+        raise ValueError(unsafe)
     tmp_dst = Path(str(dst) + ".tmp-vacuum")
+    if _resolved(tmp_dst) == _resolved(src) or _resolved(tmp_dst) in _sqlite_sidecar_paths(src):
+        raise ValueError(f"refusing to VACUUM INTO a temp path that aliases the live database: {tmp_dst}")
 
     def _cleanup_tmp() -> None:
         for suffix in ("", "-wal", "-shm", "-journal"):
@@ -337,6 +375,8 @@ def _vacuum_into_backup(src: Path, dst: Path) -> None:
             conn.close()
         if not tmp_dst.is_file():
             raise RuntimeError("VACUUM INTO did not create backup file")
+        with open(tmp_dst, "rb") as fh:
+            os.fsync(fh.fileno())
         tmp_dst.replace(dst)
     except Exception:
         _cleanup_tmp()
@@ -471,6 +511,11 @@ def create_backup(backup_to: str | Path | None = None) -> dict[str, Any]:
         dst = dst if dst.is_absolute() else (Path.cwd() / dst)
         if dst.exists() and dst.is_dir():
             return {"ok": False, "error": f"backup destination is a directory: {dst}", "source": str(src)}
+        # Never let a backup clobber the live DB (same path, symlink/hardlink
+        # alias, or a WAL/SHM/journal sidecar of it).
+        unsafe = _unsafe_backup_target(src, dst)
+        if unsafe:
+            return {"ok": False, "error": unsafe, "source": str(src), "backup_path": str(dst)}
         _ensure_parent_dir(dst)
         # Prefer SQLite online backup API for consistency when possible. On
         # failure, fall back to VACUUM INTO (a compact single-file copy that

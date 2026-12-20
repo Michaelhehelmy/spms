@@ -227,7 +227,8 @@ def test_db_runtime_indexes_and_migrate_edge_branches(tmp_path, monkeypatch):
         def executescript(self, sql):
             return self._real.executescript(sql)
 
-    db._migrate_to_10(ConnRaise(c2))  # should swallow targeted exceptions
+    with pytest.raises(RuntimeError, match="boom"):
+        db._migrate_to_10(ConnRaise(c2))  # targeted migration errors must surface (P1-1)
 
     # _migrate_to_10 legacy backfill lot collision branch (1018)
     c3 = sqlite3.connect(":memory:")
@@ -269,9 +270,9 @@ def test_db_runtime_indexes_and_migrate_edge_branches(tmp_path, monkeypatch):
             return self._real.executescript(sql)
 
     w4 = ConnRaise2(c4)
-    db._migrate_to_13(w4)
-    db._migrate_to_17(w4)
-    db._migrate_to_20(w4)
+    for step in (db._migrate_to_13, db._migrate_to_17, db._migrate_to_20):
+        with pytest.raises(RuntimeError, match="x"):
+            step(w4)  # migration failures must surface (P1-1)
     db.close()
 
 
@@ -338,6 +339,11 @@ def test_db_migrate_control_flow_branches(tmp_path, monkeypatch):
     # force failure during migration to trigger exception handling/rollback (1527-1532)
     monkeypatch.setattr(db, "_migrate_to_5", lambda c: (_ for _ in ()).throw(RuntimeError("m5 boom")))
     try:
+        # a failed BEGIN IMMEDIATE aborts the upgrade instead of running the step
+        # outside a transaction (P1-1)
+        with pytest.raises(RuntimeError, match="begin fail"):
+            db.migrate()
+        # second attempt: BEGIN succeeds, the step fails -> rollback + re-raise
         with pytest.raises(RuntimeError, match="m5 boom"):
             db.migrate()
         assert calls["rollback"] >= 1  # defensive + exception rollback paths

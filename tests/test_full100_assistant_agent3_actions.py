@@ -151,8 +151,9 @@ def test_execute_pending_action_policy_deny_and_policy_eval_failure(clean_db, mo
     # make executor raise to end quickly
     monkeypatch.setitem(actions._EXECUTORS, "execute_add_pos_item", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("exec fail")))
     r2 = actions.execute_pending_action(pending, form_proofs={"confirmed": True}, ui_context=ui)
-    assert r2["status"] == "failed"
-    assert "exec fail" in r2["message"]
+    # P0-8: a policy evaluation failure now fails closed (denied), never executes.
+    assert r2["status"] == "denied"
+    assert r2["ok"] is False
 
 
 def test_execute_pending_action_idempotency_reservation_branches_and_persist_failures(clean_db, monkeypatch):

@@ -85,15 +85,12 @@ def test_settings_save_while_locked_redirects_and_does_not_persist(
     page.goto(base + "/settings?tab=general")
     original = page.locator('input[name="property_name"]').input_value()
     _lock_session(page, base)
+    # /settings is unlock-gated: a locked session never gets the form.
     page.goto(base + "/settings?tab=general")
-    page.locator('input[name="property_name"]').fill("Locked Should Not Save")
-    page.locator('form[action="/settings/save"] input[name="password"]').fill(password)
-    page.get_by_role("button", name="Save settings").click()
     page.wait_for_url(lambda url: "/unlock" in url, timeout=15000)
     unlock()
     page.goto(base + "/settings?tab=general")
     expect(page.locator('input[name="property_name"]')).to_have_value(original)
-    expect(page.locator('input[name="property_name"]')).not_to_have_value("Locked Should Not Save")
 
 
 # 3. Backup now: per code this creates a server-side SQLite backup file and

@@ -14,6 +14,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from typing import Any
 
@@ -43,6 +44,10 @@ _lock = threading.RLock()
 # (file-per-tenant, see effective_db_path) never returns another tenant's conn.
 _conns: dict[tuple[int, str], sqlite3.Connection] = {}
 _conn_paths: dict[int, Any] = {}
+# Last-use timestamps (time.monotonic) mirroring _conns keys, used to evict
+# connections of dead/idle worker threads instead of leaking fds until restart.
+_conn_last_used: dict[tuple[int, str], float] = {}
+_CONN_IDLE_TTL_SECONDS = 300.0
 _main_ident = threading.main_thread().ident
 
 
@@ -62,14 +67,52 @@ def _apply_pragmas(conn):
         pass
 
 
+def _tenant_data_root_scaffolded(tenant_path: Any) -> bool:
+    """True when the tenant dir was prepared for provisioning (exports+invoices).
+
+    ``tenant.provision_tenant_data`` creates the tenant data root
+    (``<DATA_DIR>/tenants/<slug>`` plus ``exports``/``invoices``) and only then
+    calls ``init_db``. ``effective_db_path`` intentionally treats that as
+    unprovisioned for routing (P1-6), but the provisioning connection itself
+    must target the tenant file it is about to create -- otherwise the tenant
+    schema/data would be written into the default database. Used only by
+    ``connect``.
+    """
+    parent = tenant_path.parent
+    return (parent / "exports").is_dir() and (parent / "invoices").is_dir()
+
+
+def _connection_db_path() -> Any:
+    """Path to open a connection on: effective path + provisioning compatibility.
+
+    During provisioning the tenant directory scaffold exists before the DB file;
+    effective_db_path() reports that as unprovisioned, so connect() would write
+    into the default DB. Once the first connection creates the tenant file this
+    shim no longer applies. A proper fix belongs in tenant provisioning (create
+    or target the tenant DB explicitly), see the P1-6 report.
+    """
+    try:
+        from . import tenant as _tenant
+
+        key = _tenant.normalize_tenant_key(_tenant.get_current_tenant_id(), default=_tenant.DEFAULT_TENANT_ID)
+        if key != _tenant.DEFAULT_TENANT_ID:
+            tenant_path = paths.tenant_db_path(key)
+            if not tenant_path.is_file() and _tenant_data_root_scaffolded(tenant_path):
+                return tenant_path
+    except Exception:
+        pass
+    return effective_db_path()
+
+
 def effective_db_path() -> Any:
     """DB file for the current tenant context (default tenant: DB_PATH as-is).
 
     Non-default tenants live at <DATA_DIR>/tenants/<slug>/property_manager.db,
-    but only once provisioned (tenant dir/file exists — provisioning creates
-    the dir, then init_db creates the file). Unprovisioned tenant keys fall
-    back to DB_PATH (legacy scaffold behavior for header-resolved tenants);
-    host routing additionally 404s unprovisioned tenants at the web edge.
+    but only once provisioned (the tenant DB file itself exists and is a file).
+    A tenant directory alone is NOT enough: treating it as provisioned would
+    route requests to a missing database. Unprovisioned tenant keys fall back
+    to DB_PATH (legacy scaffold behavior for header-resolved tenants); host
+    routing additionally 404s unprovisioned tenants at the web edge.
 
     In cloud mode (or with SPMS_TENANT_STRICT=1) the fallback is refused with
     RuntimeError instead: silently serving the default tenant's data to an
@@ -92,7 +135,7 @@ def effective_db_path() -> Any:
                 f"(cross-tenant safety): {exc}"
             ) from exc
         return DB_PATH
-    if tenant_path.exists() or tenant_path.parent.exists():
+    if tenant_path.is_file():
         return tenant_path
     if _tenant_fallback_strict():
         raise RuntimeError(
@@ -144,20 +187,77 @@ def _open_new(db_path: Any = None) -> sqlite3.Connection:
     return conn
 
 
+def _touch_conn(key: tuple[int, str]) -> None:
+    """Record last-use time for a cached connection (caller holds _lock)."""
+    _conn_last_used[key] = time.monotonic()
+
+
+def close_idle_connections(max_idle_seconds: float | None = None, _exclude: tuple[int, str] | None = None) -> int:
+    """Close cached per-thread connections idle longer than a TTL.
+
+    Invoked opportunistically from :func:`connect` so fds from finished worker
+    threads do not accumulate until process restart. Connections with an open
+    transaction are never closed. Returns the number of connections evicted.
+
+    ``max_idle_seconds`` defaults to ``_CONN_IDLE_TTL_SECONDS``; pass 0 to evict
+    anything idle (tests/administrative use).
+    """
+    global _conn
+    ttl = _CONN_IDLE_TTL_SECONDS if max_idle_seconds is None else max(0.0, float(max_idle_seconds))
+    now = time.monotonic()
+    evicted = 0
+    with _lock:
+        # Drop bookkeeping for connections removed elsewhere (e.g. demo reset).
+        for stale_key in [k for k in _conn_last_used if k not in _conns]:
+            _conn_last_used.pop(stale_key, None)
+        for key, conn_obj in list(_conns.items()):
+            if key == _exclude:
+                continue
+            last_used = _conn_last_used.get(key)
+            if last_used is None:
+                last_used = now
+                _conn_last_used[key] = last_used
+            if now - last_used < ttl:
+                continue
+            try:
+                if getattr(conn_obj, "in_transaction", False):
+                    continue
+            except Exception:
+                continue
+            try:
+                conn_obj.close()
+            except Exception:
+                # Leave it tracked so a later sweep can retry the close.
+                continue
+            _conns.pop(key, None)
+            _conn_last_used.pop(key, None)
+            ident, path_key = key
+            if _conn_paths.get(ident) is not None and str(_conn_paths.get(ident)) == path_key:
+                _conn_paths.pop(ident, None)
+            if _conn is conn_obj:
+                _conn = None
+            evicted += 1
+    return evicted
+
+
 def connect() -> sqlite3.Connection:
     global _conn
     ident = threading.get_ident()
-    eff_path = effective_db_path()
+    eff_path = _connection_db_path()
     eff_key = str(eff_path)
+    key = (ident, eff_key)
+    # Opportunistic fd hygiene: evict other connections idle beyond the TTL.
+    close_idle_connections(_exclude=key)
     if ident == _main_ident:
         # Legacy fast path: a connection swapped in via _conn by callers/tests
         # (not opened by us, hence absent from the cache) is returned as-is.
         if _conn is not None and all(_conn is not c for c in _conns.values()):
             return _conn
         with _lock:
-            cached_main = _conns.get((ident, eff_key))
+            cached_main = _conns.get(key)
             if cached_main is not None:
                 _conn = cached_main
+                _touch_conn(key)
                 return cached_main
             if _conn is not None and (
                 _conn_paths.get(ident) == eff_path or all(_conn is not c for c in _conns.values())
@@ -165,16 +265,19 @@ def connect() -> sqlite3.Connection:
                 # Opened for this path, or swapped in by a caller while waiting.
                 return _conn
             _conn = _open_new(eff_path)
-            _conns[(ident, eff_key)] = _conn
+            _conns[key] = _conn
             _conn_paths[ident] = eff_path
+            _touch_conn(key)
             return _conn
     with _lock:
-        cached = _conns.get((ident, eff_key))
+        cached = _conns.get(key)
         if cached is not None:
+            _touch_conn(key)
             return cached
         conn = _open_new(eff_path)
-        _conns[(ident, eff_key)] = conn
+        _conns[key] = conn
         _conn_paths[ident] = eff_path
+        _touch_conn(key)
         return conn
 
 
@@ -188,6 +291,7 @@ def close():
             conns.append(_conn)
         _conns.clear()
         _conn_paths.clear()
+        _conn_last_used.clear()
         _conn = None
     first_exc: BaseException | None = None
     for conn in conns:
@@ -351,6 +455,52 @@ def _record_migration_meta(conn, status: str, from_version: int | None = None, t
         pass
 
 
+def _ensure_payments_idempotency_unique(conn: sqlite3.Connection) -> None:
+    """Dedupe payment idempotency keys, then enforce a UNIQUE partial index.
+
+    Older schemas created a non-unique ``idx_payments_idempotency``. Duplicate
+    non-empty keys would make the unique index fail, so keep the earliest row
+    (lowest id) per key and clear the key on later duplicates before swapping
+    the index. Empty/NULL keys are excluded by the partial index and stay
+    untouched. Runs inside the caller's transaction when one is active.
+    """
+    if not _table_exists(conn, "payments"):
+        return
+    if "idempotency_key" not in _table_columns(conn, "payments"):
+        return
+    started = False
+    if not getattr(conn, "in_transaction", False):
+        conn.execute("BEGIN IMMEDIATE")
+        started = True
+    try:
+        duplicates = conn.execute(
+            "SELECT idempotency_key, MIN(id) FROM payments "
+            "WHERE idempotency_key IS NOT NULL AND idempotency_key <> '' "
+            "GROUP BY idempotency_key HAVING COUNT(*) > 1"
+        ).fetchall()
+        for idem_key, keep_id in duplicates:
+            conn.execute(
+                "UPDATE payments SET idempotency_key = '' WHERE idempotency_key = ? AND id <> ?",
+                (idem_key, keep_id),
+            )
+        existing = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_payments_idempotency'"
+        ).fetchone()
+        existing_sql = ((existing[0] or "") if existing is not None else "").upper()
+        if existing is not None and "UNIQUE" not in existing_sql:
+            conn.execute("DROP INDEX idx_payments_idempotency")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idempotency ON payments(idempotency_key) "
+            "WHERE idempotency_key IS NOT NULL AND idempotency_key <> ''"
+        )
+        if started:
+            conn.execute("COMMIT")
+    except Exception:
+        if started and getattr(conn, "in_transaction", False):
+            conn.execute("ROLLBACK")
+        raise
+
+
 def ensure_runtime_indexes(conn=None):
     """Create/ensure safe performance indexes for batch/traceability/reporting queries (idempotent)."""
     own = conn is None
@@ -373,6 +523,9 @@ def ensure_runtime_indexes(conn=None):
             except Exception:
                 # keep safe/idempotent: ignore index creation errors on partial/legacy states
                 pass
+        # Payments idempotency must be UNIQUE: dedupe legacy duplicates and
+        # replace the old non-unique index. Errors here are real and surface.
+        _ensure_payments_idempotency_unique(conn)
 
 
 _SCHEMA = """
@@ -854,7 +1007,7 @@ CREATE TABLE payments (
     FOREIGN KEY (reservation_id) REFERENCES reservations(id),
     FOREIGN KEY (shift_id) REFERENCES cash_shifts(id)
 );
-CREATE INDEX IF NOT EXISTS idx_payments_idempotency ON payments(idempotency_key);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idempotency ON payments(idempotency_key) WHERE idempotency_key IS NOT NULL AND idempotency_key <> '';
 CREATE INDEX idx_payments_res ON payments(reservation_id);
 CREATE INDEX idx_payments_shift ON payments(shift_id);
 
@@ -1246,17 +1399,11 @@ def _migrate_to_10(conn):
             ("booking_notes", "TEXT NOT NULL DEFAULT ''"),
         ):
             _ensure_column(conn, "reservations", col, decl, cols)
-        try:
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_res_source_segment ON reservations(source, market_segment)")
-        except Exception:
-            pass
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_res_source_segment ON reservations(source, market_segment)")
         # Backfill booking_notes from legacy notes where empty (idempotent, additive)
-        try:
-            conn.execute(
-                "UPDATE reservations SET booking_notes = COALESCE(notes,'') WHERE (booking_notes IS NULL OR booking_notes = '') AND COALESCE(notes,'') <> ''"
-            )
-        except Exception:
-            pass
+        conn.execute(
+            "UPDATE reservations SET booking_notes = COALESCE(notes,'') WHERE (booking_notes IS NULL OR booking_notes = '') AND COALESCE(notes,'') <> ''"
+        )
 
     _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS inventory_batches (
@@ -1480,10 +1627,7 @@ def _migrate_to_13(conn):
             ("reference", "TEXT NOT NULL DEFAULT ''"),
         ):
             _ensure_column(conn, "payments", col, decl, cols)
-        try:
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_payments_idempotency ON payments(idempotency_key)")
-        except Exception:
-            pass
+        _ensure_payments_idempotency_unique(conn)
 
 
 def _migrate_to_14(conn):
@@ -1585,6 +1729,46 @@ def _migrate_to_16(conn):
         """)
 
 
+_DEFAULT_ROLES: tuple[tuple[str, str, str], ...] = (
+    ("admin", "Full access (maps to existing unlock/super-password authority)", '["*"]'),
+    (
+        "manager",
+        "Operational management",
+        '["reservations.*","pos.*","inventory.*","housekeeping.*","reports.read","accounting.*"]',
+    ),
+    (
+        "front_desk",
+        "Front desk and reservations operations",
+        '["reservations.*","guests.*","housekeeping.read","reports.read"]',
+    ),
+    ("housekeeping", "Housekeeping and room readiness", '["housekeeping.*","reservations.read"]'),
+    (
+        "accounting",
+        "Accounting, payments, and reports",
+        '["accounting.*","reports.read","reservations.read"]',
+    ),
+)
+
+
+def _seed_default_roles(conn) -> int:
+    """Insert the default RBAC roles (idempotent; no-op when the table is absent).
+
+    Shared by the v17 upgrade step and the fresh-install path so new databases
+    get exactly the same roles as upgraded ones. Returns rows inserted.
+    """
+    if not _table_exists(conn, "roles"):
+        return 0
+    inserted = 0
+    for name, desc, perms in _DEFAULT_ROLES:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO roles (name, description, permissions_json) VALUES (?, ?, ?)",
+            (name, desc, perms),
+        )
+        if cur.rowcount and cur.rowcount > 0:
+            inserted += cur.rowcount
+    return inserted
+
+
 def _migrate_to_17(conn):
     # P4: RBAC/user groundwork and actor attribution (additive, non-breaking)
     if _table_exists(conn, "audit_log"):
@@ -1615,34 +1799,8 @@ def _migrate_to_17(conn):
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
         );
         """)
-        # seed default roles (idempotent)
-        try:
-            defaults = [
-                ("admin", "Full access (maps to existing unlock/super-password authority)", '["*"]'),
-                (
-                    "manager",
-                    "Operational management",
-                    '["reservations.*","pos.*","inventory.*","housekeeping.*","reports.read","accounting.*"]',
-                ),
-                (
-                    "front_desk",
-                    "Front desk and reservations operations",
-                    '["reservations.*","guests.*","housekeeping.read","reports.read"]',
-                ),
-                ("housekeeping", "Housekeeping and room readiness", '["housekeeping.*","reservations.read"]'),
-                (
-                    "accounting",
-                    "Accounting, payments, and reports",
-                    '["accounting.*","reports.read","reservations.read"]',
-                ),
-            ]
-            for name, desc, perms in defaults:
-                conn.execute(
-                    "INSERT OR IGNORE INTO roles (name, description, permissions_json) VALUES (?, ?, ?)",
-                    (name, desc, perms),
-                )
-        except Exception:
-            pass
+    # Seed default roles (idempotent); fresh installs get the same set from migrate().
+    _seed_default_roles(conn)
 
 
 def _migrate_to_18(conn):
@@ -1748,10 +1906,7 @@ def _migrate_to_20(conn):
     if _table_exists(conn, "payments"):
         cols = _table_columns(conn, "payments")
         _ensure_column(conn, "payments", "shift_id", "INTEGER", cols)
-        try:
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_payments_shift ON payments(shift_id)")
-        except Exception:
-            pass
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_payments_shift ON payments(shift_id)")
 
 
 def _migrate_to_21(conn):
@@ -1958,43 +2113,38 @@ def _migrate_to_26(conn):
         "reservation_charges", "payments", "expenses", "users", "settings",
     ]
     for table in tables:
-        try:
-            quoted_table = _quote_sqlite_ident(table)
-            pragma_sql = "".join(["PRAGMA table_info(", quoted_table, ")"])
-            cols = {r[1] for r in conn.execute(pragma_sql).fetchall()}
-        except Exception:
+        # Legacy DBs may predate a table entirely: skipping it is intentional.
+        if not _table_exists(conn, table):
             continue
-        if "tenant_id" not in cols:
-            try:
-                # quoted_table is a quoted safe identifier; trailing clause is a constant.
-                alter_sql = " ".join(["ALTER TABLE", quoted_table, "ADD COLUMN tenant_id TEXT DEFAULT 'local-default'"])
-                conn.execute(alter_sql)
-            except Exception:
-                pass
-    try:
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_tenant_id ON rooms(tenant_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_guests_tenant_id ON guests(tenant_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_reservations_tenant_id ON reservations(tenant_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_inventory_tenant_id ON inventory(tenant_id)")
-    except Exception:
-        pass
+        cols = _table_columns(conn, table)
+        _ensure_column(conn, table, "tenant_id", "TEXT DEFAULT 'local-default'", cols)
+    for table, index in (
+        ("rooms", "idx_rooms_tenant_id"),
+        ("guests", "idx_guests_tenant_id"),
+        ("reservations", "idx_reservations_tenant_id"),
+        ("inventory", "idx_inventory_tenant_id"),
+    ):
+        if _table_exists(conn, table):
+            conn.execute(
+                " ".join(
+                    [
+                        "CREATE INDEX IF NOT EXISTS",
+                        _quote_sqlite_ident(index),
+                        "ON",
+                        _quote_sqlite_ident(table),
+                        "(tenant_id)",
+                    ]
+                )
+            )
 
 
 def _migrate_to_27(conn):
     # Additive tenant/audit scaffold: tenant_id on audit_log for tenant-scoped auditing.
-    try:
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(audit_log)").fetchall()}
-    except Exception:
-        cols = set()
-    if "tenant_id" not in cols:
-        try:
-            conn.execute("ALTER TABLE audit_log ADD COLUMN tenant_id TEXT DEFAULT 'local-default'")
-        except Exception:
-            pass
-    try:
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_log_tenant_id ON audit_log(tenant_id)")
-    except Exception:
-        pass
+    if not _table_exists(conn, "audit_log"):
+        return
+    cols = _table_columns(conn, "audit_log")
+    _ensure_column(conn, "audit_log", "tenant_id", "TEXT DEFAULT 'local-default'", cols)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_log_tenant_id ON audit_log(tenant_id)")
 
 
 def _migrate_to_28(conn):
@@ -2053,17 +2203,11 @@ def _migrate_to_29(conn):
         ],
     }
     for table, columns in additions.items():
-        try:
-            quoted_table = _quote_sqlite_ident(table)
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
-        except Exception:
+        if not _table_exists(conn, table):
             continue
+        cols = _table_columns(conn, table)
         for col_name, col_type in columns:
-            if col_name not in cols:
-                try:
-                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
-                except Exception:
-                    pass
+            _ensure_column(conn, table, col_name, col_type, cols)
     _exec_script_atomic(conn, """
     CREATE TABLE IF NOT EXISTS booking_requests (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2116,17 +2260,11 @@ def _migrate_to_30(conn):
         ],
     }
     for table, columns in additions.items():
-        try:
-            quoted_table = _quote_sqlite_ident(table)
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
-        except Exception:
+        if not _table_exists(conn, table):
             continue
+        cols = _table_columns(conn, table)
         for col_name, col_type in columns:
-            if col_name not in cols:
-                try:
-                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
-                except Exception:
-                    pass
+            _ensure_column(conn, table, col_name, col_type, cols)
 
 
 def _migrate_to_31(conn):
@@ -2141,17 +2279,11 @@ def _migrate_to_31(conn):
         ],
     }
     for table, columns in additions.items():
-        try:
-            quoted_table = _quote_sqlite_ident(table)
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
-        except Exception:
+        if not _table_exists(conn, table):
             continue
+        cols = _table_columns(conn, table)
         for col_name, col_type in columns:
-            if col_name not in cols:
-                try:
-                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
-                except Exception:
-                    pass
+            _ensure_column(conn, table, col_name, col_type, cols)
 
 
 def _migrate_to_32(conn):
@@ -2160,13 +2292,10 @@ def _migrate_to_32(conn):
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='products'"
     ).fetchone():
         return
-    try:
-        from app_core.services.products import apply_products_schema, sync_catalog_from_legacy
+    from app_core.services.products import apply_products_schema, sync_catalog_from_legacy
 
-        apply_products_schema(conn)
-        sync_catalog_from_legacy(conn)
-    except Exception:
-        logger.debug("products catalog migration failed", exc_info=True)
+    apply_products_schema(conn)
+    sync_catalog_from_legacy(conn)
 
 
 def _migrate_to_33(conn):
@@ -2177,13 +2306,10 @@ def _migrate_to_33(conn):
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pricing_rules'"
     ).fetchone():
         return
-    try:
-        from app_core.services import pricing, web_orders
+    from app_core.services import pricing, web_orders
 
-        web_orders.apply_orders_schema(conn)
-        pricing.apply_pricing_schema(conn)
-    except Exception:
-        logger.debug("orders/pricing schema migration failed", exc_info=True)
+    web_orders.apply_orders_schema(conn)
+    pricing.apply_pricing_schema(conn)
 
 
 def _migrate_to_34(conn):
@@ -2193,15 +2319,10 @@ def _migrate_to_34(conn):
     but no earlier step added it, so databases upgraded from before it appeared
     would miss the column.
     """
-    try:
-        cols = {row[1] for row in conn.execute("PRAGMA table_info(payments)").fetchall()}
-    except Exception:
+    if not _table_exists(conn, "payments"):
         return
-    if "voided_at" not in cols:
-        try:
-            conn.execute("ALTER TABLE payments ADD COLUMN voided_at TEXT")
-        except Exception:
-            pass
+    cols = _table_columns(conn, "payments")
+    _ensure_column(conn, "payments", "voided_at", "TEXT", cols)
 
 
 def _migrate_to_35(conn):
@@ -2219,17 +2340,11 @@ def _migrate_to_35(conn):
         ],
     }
     for table, columns in additions.items():
-        try:
-            quoted_table = _quote_sqlite_ident(table)
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
-        except Exception:
+        if not _table_exists(conn, table):
             continue
+        cols = _table_columns(conn, table)
         for col_name, col_type in columns:
-            if col_name not in cols:
-                try:
-                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
-                except Exception:
-                    pass
+            _ensure_column(conn, table, col_name, col_type, cols)
 
 
 def _migrate_to_36(conn):
@@ -2246,27 +2361,67 @@ def _migrate_to_36(conn):
         ],
     }
     for table, columns in additions.items():
-        try:
-            quoted_table = _quote_sqlite_ident(table)
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")").fetchall()}
-        except Exception:
+        if not _table_exists(conn, table):
             continue
+        cols = _table_columns(conn, table)
         for col_name, col_type in columns:
-            if col_name not in cols:
-                try:
-                    conn.execute("ALTER TABLE " + quoted_table + " ADD COLUMN " + _quote_sqlite_ident(col_name) + " " + col_type)
-                except Exception:
-                    pass
+            _ensure_column(conn, table, col_name, col_type, cols)
 
 
 def _migrate_to_37(conn):
     """v37: order payment breakdown + integer minor-unit totals (idempotent)."""
-    try:
-        from app_core.services import web_orders
+    from app_core.services import web_orders
 
-        web_orders.apply_orders_payment_fields(conn)
-    except Exception:
-        logger.debug("orders payment fields migration failed", exc_info=True)
+    web_orders.apply_orders_payment_fields(conn)
+
+
+def _snapshot_is_restorable(result: dict) -> bool:
+    """True when a failed snapshot result still produced a usable backup copy.
+
+    ``doctor.verify_backup_file`` marks a backup invalid when tables introduced
+    by later schema versions are missing, which is expected for a pre-migration
+    snapshot of an older DB. A copy that exists and passes SQLite integrity
+    (and is not a sha mismatch) is still restorable, so tolerate exactly that
+    failure mode while surfacing every other one.
+    """
+    backup = result.get("backup") or {}
+    verified = backup.get("verified") or {}
+    path = result.get("path") or backup.get("backup_path")
+    if not path or not os.path.isfile(str(path)):
+        return False
+    if not ((verified.get("integrity") or {}).get("sqlite") or {}).get("ok"):
+        return False
+    if verified.get("sha256_match") is False:
+        return False
+    tables = (verified.get("schema") or {}).get("tables") or {}
+    return bool(tables.get("missing_tables")) and not tables.get("ok", True)
+
+
+def _snapshot_before_migration(version: int) -> None:
+    """Take a pre-migration backup snapshot before an upgrade (abort if it fails).
+
+    Skipped for memory databases and missing/empty DB files. ``doctor``'s backup
+    path opens its own raw sqlite3 connections and only calls
+    ``effective_db_path()`` (never ``db._lock``/``transaction()``), so running
+    under ``migrate()``'s lock cannot deadlock; ``_lock`` is also reentrant for
+    the calling thread.
+    """
+    target = str(effective_db_path())
+    if target in ("", ":memory:") or target.startswith("file:"):
+        return
+    try:
+        if not os.path.isfile(target) or os.path.getsize(target) == 0:
+            return
+    except OSError:
+        return
+    from . import doctor
+
+    result = doctor.pre_migration_snapshot() or {}
+    if not result.get("ok") and not _snapshot_is_restorable(result):
+        raise RuntimeError(
+            f"Pre-migration snapshot failed (schema v{version} -> v{SCHEMA_VERSION}): "
+            f"{result.get('error') or 'unknown error'}"
+        )
 
 
 def migrate():
@@ -2290,11 +2445,16 @@ def migrate():
                 f"Database schema version {version} is newer than supported {SCHEMA_VERSION}. "
                 "Refusing to run to avoid data loss."
             )
+        if 0 < version < SCHEMA_VERSION:
+            # P1-2: never run upgrade DDL without a restorable snapshot first.
+            _snapshot_before_migration(version)
         if version == 0:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 try:
                     _exec_script_atomic(conn, _SCHEMA)
+                    # Fresh installs get the same default RBAC roles as upgrades.
+                    _seed_default_roles(conn)
                     # Ensure additive scaffold migrations are present for fresh DBs too.
                     # Failures surface: a partial schema must never be committed with
                     # an advanced user_version (the whole transaction rolls back).
@@ -2335,12 +2495,7 @@ def migrate():
                 step = globals().get(f"_migrate_to_{target}")
                 if step is None:
                     raise RuntimeError(f"No migration step _migrate_to_{target}")
-                try:
-                    conn.execute("BEGIN IMMEDIATE")
-                except Exception:
-                    # Legacy tolerance: proceed best-effort without an explicit
-                    # transaction instead of failing the whole upgrade.
-                    pass
+                conn.execute("BEGIN IMMEDIATE")
                 try:
                     step(conn)
                     conn.execute("".join(["PRAGMA user_version = ", str(int(target))]))
@@ -2355,11 +2510,13 @@ def migrate():
                         pass
                     raise
                 v = target
+            _seed_default_roles(conn)
             ensure_runtime_indexes(conn)
             _record_migration_meta(conn, status="upgraded", from_version=from_version, to_version=SCHEMA_VERSION)
             return "upgraded"
         # Even on current schema, ensure helper indexes/provenance markers are present (idempotent).
         try:
+            _seed_default_roles(conn)
             ensure_runtime_indexes(conn)
             _record_migration_meta(conn, status="current", from_version=version, to_version=version)
         except Exception:

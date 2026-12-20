@@ -334,7 +334,7 @@ def test_actions_branches(monkeypatch, clean_db):
     monkeypatch.setattr(actions.services, "add_pos_item", lambda *a, **k: {"pos_id": 11, "pos_ids": [11, 12]})
     out = actions._exec_add_pos_item(
         {"reservation_id": 1, "item_id": 2, "desc": "X", "qty": 1, "price": 5.0, "batch_id": 9},
-        {"item": {"id": 2, "item_name": "X"}},
+        {"item": {"id": 2, "item_name": "X"}, "ui_context": {"confirmed": True, "unlocked": True}},
     )
     assert out["affected_ids"]["batch_id"] == 9 and out["affected_ids"]["pos_ids"] == [11, 12]
 
@@ -342,7 +342,7 @@ def test_actions_branches(monkeypatch, clean_db):
     with pytest.raises(ValueError):
         actions._exec_complete_walkin_sale({"items": [], "method": "Cash"}, {})
     with pytest.raises(ValueError):
-        actions._exec_complete_walkin_sale({"items": [{"inv_id": 1, "desc": "a", "qty": 1, "price": 1}]}, {})
+        actions._exec_complete_walkin_sale({"items": [{"inv_id": 1, "desc": "a", "qty": 1, "price": 1}]}, {"ui_context": {"confirmed": True, "unlocked": True}})
     with pytest.raises(ValueError):
         actions._exec_complete_walkin_sale({"items": [{"inv_id": 1, "desc": "a", "qty": 1}], "method": "Cash"}, {})
 
@@ -354,7 +354,7 @@ def test_actions_branches(monkeypatch, clean_db):
     with pytest.raises(ValueError):
         actions._exec_book_activity({"reservation_id": 1}, {})
     monkeypatch.setattr(actions.services, "book_activity", lambda *a, **k: {"pos_id": 3, "pos_ids": [3]})
-    out = actions._exec_book_activity({"reservation_id": 1, "activity_id": 2}, {"activity": {"id": 2}})
+    out = actions._exec_book_activity({"reservation_id": 1, "activity_id": 2}, {"activity": {"id": 2}, "ui_context": {"confirmed": True, "unlocked": True}})
     assert out["affected_ids"]["pos_ids"] == [3]
 
     # _exec_create_reservation fallbacks/validation/affected guest_id (318,328,330,336,338,355)
@@ -365,7 +365,8 @@ def test_actions_branches(monkeypatch, clean_db):
     monkeypatch.setattr(actions.services, "create_reservation", lambda **k: 77)
     out = actions._exec_create_reservation(
         {"guest_id": 4, "room_id": 2, "check_in": "2026-01-01", "check_out": "2026-01-02", "amount": 12.0},
-        {"guest_resolution": {"guest": {"id": 4, "name": "A"}}, "room": {"id": 2, "base_price": 12.0}},
+        {"guest_resolution": {"guest": {"id": 4, "name": "A"}}, "room": {"id": 2, "base_price": 12.0},
+         "ui_context": {"confirmed": True, "unlocked": True}},
     )
     assert out["affected_ids"]["reservation_id"] == 77 and out["affected_ids"]["guest_id"] == 4
 
