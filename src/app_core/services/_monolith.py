@@ -9938,8 +9938,8 @@ def _inventory_movement_item_ids(conn):
     """
     _batch_ph = ",".join("?" for _ in _SEED_OPENING_BATCH_REFS)
     _log_ph = ",".join("?" for _ in _SEED_OPENING_LOG_REFS)
-    rows = conn.execute(
-        f"""
+    # Only ? placeholder markers are interpolated; all values are bound below.
+    _movement_query = f"""
         SELECT item_id FROM inventory_logs
         WHERE change_type <> 'OPENING'
            OR (COALESCE(reference, '') NOT IN ({_log_ph})
@@ -9947,7 +9947,9 @@ def _inventory_movement_item_ids(conn):
         UNION
         SELECT item_id FROM inventory_batches
         WHERE COALESCE(reference, '') NOT IN ({_batch_ph})
-        """,
+        """
+    rows = conn.execute(
+        _movement_query,
         (*_SEED_OPENING_LOG_REFS, *_SEED_OPENING_BATCH_REFS),
     ).fetchall()
     return {int(r[0]) for r in rows}
@@ -10377,9 +10379,9 @@ def import_seed_config(filepath, password, confirm_text):
             if _movement_item_ids:
                 _ph = ",".join("?" for _ in _movement_item_ids)
                 _ids = tuple(sorted(_movement_item_ids))
-                conn.execute(f"DELETE FROM inventory_logs WHERE item_id NOT IN ({_ph})", _ids)
-                conn.execute(f"DELETE FROM inventory_batches WHERE item_id NOT IN ({_ph})", _ids)
-                conn.execute(f"DELETE FROM inventory WHERE id NOT IN ({_ph})", _ids)
+                conn.execute(f"DELETE FROM inventory_logs WHERE item_id NOT IN ({_ph})", _ids)  # nosec B608 - placeholders only; values bound
+                conn.execute(f"DELETE FROM inventory_batches WHERE item_id NOT IN ({_ph})", _ids)  # nosec B608 - placeholders only; values bound
+                conn.execute(f"DELETE FROM inventory WHERE id NOT IN ({_ph})", _ids)  # nosec B608 - placeholders only; values bound
             else:
                 conn.execute("DELETE FROM inventory_logs")
                 conn.execute("DELETE FROM inventory_batches")
