@@ -85,10 +85,6 @@ def test_record_sanitized_interaction_trim_and_exception(monkeypatch, tmp_path):
     bad_parent = tmp_path / "badparent"
     bad_parent.write_text("x", encoding="utf-8")
     monkeypatch.setattr(tds, "INTERACTIONS_PATH", bad_parent / "interactions.jsonl")
-    try:
-        tds.record_sanitized_interaction(message="x", answer="")
-    except TypeError:
-        try:
-            tds.record_sanitized_interaction(message="x")
-        except Exception:
-            pass
+    # write errors are swallowed and logged; the caller sees None and nothing changes
+    assert tds.record_sanitized_interaction(message="x", answer="") is None
+    assert bad_parent.read_text(encoding="utf-8") == "x"

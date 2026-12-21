@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 
 import pytest
 from fastapi import HTTPException
@@ -31,7 +32,7 @@ def _make_request(path="/assistant/x", method="POST", headers_extra=None):
 def web_env(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setenv("PM_WEB_SECRET_KEY", "test-secret")
     test_db = tmp_path / "test.db"
@@ -54,14 +55,11 @@ def web_env(tmp_path, monkeypatch):
     (export_dir / "analytics").mkdir(parents=True, exist_ok=True)
     services._session["unlocked"] = False
     services._session["last_activity"] = None
-    try:
-        services.set_language("en")
-    except Exception:
-        pass
+    services.set_language("en")
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
     services.init_db()
     services.set_super_password("testpass")
@@ -70,14 +68,12 @@ def web_env(tmp_path, monkeypatch):
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 def _run(coro):
     return asyncio.run(coro)
 

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import secrets
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ def _serializer():
 def web_env(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     test_db = tmp_path / "test.db"
     export_dir = tmp_path / "exports"
@@ -44,14 +45,11 @@ def web_env(tmp_path, monkeypatch):
     (export_dir / "analytics").mkdir(parents=True, exist_ok=True)
     services._session["unlocked"] = False
     services._session["last_activity"] = None
-    try:
-        services.set_language("en")
-    except Exception:
-        pass
+    services.set_language("en")
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
     services.init_db()
     services.set_super_password("testpass")
@@ -59,20 +57,18 @@ def web_env(tmp_path, monkeypatch):
         services.set_setting("branding_configured", "true")
         if not str(services.get_setting("business_name", "") or "").strip():
             services.set_setting("business_name", "Test Property")
-    except Exception:
+    except sqlite3.Error:
         pass
     yield {"tmp_path": tmp_path, "export_dir": export_dir, "invoice_dir": invoice_dir}
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 @pytest.fixture
 def client(web_env):
     from ui.web.server import create_app
@@ -83,10 +79,7 @@ def client(web_env):
 
 def _set_session(client: TestClient, unlocked: bool = False, extra: dict | None = None) -> str:
     token = secrets.token_urlsafe(24)
-    try:
-        client.cookies.clear()
-    except Exception:
-        pass
+    client.cookies.clear()
     data = {"csrf": token, "unlocked": unlocked, "flashes": []}
     if extra:
         data.update(extra)
@@ -275,10 +268,7 @@ def test_walkin_no_receipt_name_redirects_to_pos(client, monkeypatch):
     token = _set_session(client, unlocked=True)
     # seed cart in session
     # Need to set session with cart
-    try:
-        client.cookies.clear()
-    except Exception:
-        pass
+    client.cookies.clear()
     data = {"csrf": token, "unlocked": True, "flashes": [], "walkin_cart": [{"desc": "X", "qty": 1, "price": 12.5, "inv_id": None}]}
     client.cookies.set(deps.SESSION_COOKIE, _serializer().dumps(data))
 

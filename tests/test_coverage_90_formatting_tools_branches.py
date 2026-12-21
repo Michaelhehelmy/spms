@@ -615,347 +615,300 @@ def test_formatting_branches():
         if hasattr(fmt, name):
             try:
                 out = getattr(fmt, name)(payload)
-                assert isinstance(out, str)
-            except Exception:
-                # Some formatters may expect different shapes; best-effort coverage
-                pass
+            except (TypeError, KeyError, ValueError, AttributeError, IndexError):
+                # this payload is not shape-correct for every formatter
+                continue
+            assert isinstance(out, str)
 
     # additional shape-correct calls for coverage
-    try:
-        assert isinstance(
-            fmt._fmt_reservation_groups(
-                {
-                    "groups": [
-                        {
-                            "id": 1,
-                            "name": "G",
-                            "group_type": "family",
-                            "status": "active",
-                            "member_count": 0,
-                            "totals": {},
-                            "members": [],
-                        }
-                    ]
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_reservation_group_detail(
-                {
-                    "group": {
+    assert isinstance(
+        fmt._fmt_reservation_groups(
+            {
+                "groups": [
+                    {
                         "id": 1,
                         "name": "G",
                         "group_type": "family",
                         "status": "active",
-                        "member_count": 1,
-                        "totals": {"total_charges": 10, "total_paid": 5, "balance_due": 5},
-                        "members": [
-                            {
-                                "reservation_id": 1,
-                                "guest_name": "A",
-                                "room_number": "1",
-                                "status": "Reserved",
-                                "check_in_date": "s",
-                                "check_out_date": "e",
-                                "balance_due": 5,
-                                "role": "member",
-                            }
-                        ],
-                        "contact_name": "C",
-                        "contact_phone": "P",
-                        "contact_email": "E",
-                        "notes": "N",
+                        "member_count": 0,
+                        "totals": {},
+                        "members": [],
                     }
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_packages_list(
-                {"packages": [{"id": 1, "name": "P", "active": 1, "items": [{"description": "d"}]}]}
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_reservation_packages_applied(
-                {
-                    "reservation_id": 1,
-                    "reservation_packages": [
+                ]
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_reservation_group_detail(
+            {
+                "group": {
+                    "id": 1,
+                    "name": "G",
+                    "group_type": "family",
+                    "status": "active",
+                    "member_count": 1,
+                    "totals": {"total_charges": 10, "total_paid": 5, "balance_due": 5},
+                    "members": [
                         {
-                            "id": 1,
-                            "package_name": "P",
-                            "status": "applied",
-                            "total_gross": 10,
-                            "total_net": 9,
-                            "total_tax": 1,
-                            "applied_at": "t",
-                            "item_count": 1,
-                        }
-                    ],
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_cash_shifts(
-                {
-                    "open_shift": {"id": 1, "name": "S", "opened_at": "t", "opening_float": 10, "expected_cash": 20},
-                    "open_shift_movements": [
-                        {"id": 1, "movement_type": "drop", "amount": 5, "method": "Cash", "reference": "r"}
-                    ],
-                    "recent_shifts": [
-                        {
-                            "id": 2,
-                            "name": "S2",
-                            "status": "closed",
-                            "opened_at": "t",
-                            "expected_cash": 10,
-                            "counted_cash": 9,
-                            "variance": -1,
-                        }
-                    ],
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_night_audit_runs(
-                {
-                    "night_audit_runs": [
-                        {"id": 1, "business_date": "d", "status": "ok", "completed_at": "t", "exceptions_json": [1, 2]}
-                    ]
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_room_blocks(
-                {
-                    "room_blocks": [
-                        {
-                            "id": 1,
-                            "room_number": "1",
-                            "block_type": "OOO",
-                            "start_date": "s",
-                            "end_date": "e",
-                            "reason": "r",
-                        }
-                    ]
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_housekeeping_tasks(
-                {
-                    "housekeeping_tasks": [
-                        {
-                            "id": 1,
-                            "room_number": "1",
-                            "status": "pending",
-                            "task_type": "clean",
-                            "priority": "high",
-                            "assignee": "A",
-                            "due_at": "d",
                             "reservation_id": 1,
-                            "guest_name": "G",
-                            "room_housekeeping_status": "dirty",
-                            "notes": "n",
-                        }
-                    ]
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_rate_rules_list(
-                {
-                    "rate_rules": [
-                        {
-                            "id": 1,
-                            "name": "R",
-                            "active": 1,
-                            "priority": 1,
-                            "room_type": "Std",
-                            "source": "web",
-                            "market_segment": "m",
-                            "rate_plan_name": "P",
-                            "start_date": "s",
-                            "end_date": "e",
-                            "min_nights": 1,
-                            "max_nights": 5,
-                            "adjustment_type": "percent",
-                            "adjustment_value": 10,
-                        }
-                    ]
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_service_catalog_list(
-                {
-                    "service_catalog": [
-                        {
-                            "id": 1,
-                            "name": "S",
-                            "active": 1,
-                            "category": "C",
-                            "unit_price": 10,
-                            "taxable": 0,
-                            "description": "d",
-                        }
-                    ]
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_discount_vouchers_list(
-                {
-                    "discount_vouchers": [
-                        {
-                            "code": "C",
-                            "active": 1,
-                            "value": 10,
-                            "discount_type": "percent",
-                            "used_count": 1,
-                            "max_uses": 5,
-                            "valid_from": "s",
-                            "valid_to": "e",
-                            "name": "N",
-                        }
-                    ]
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_approvals_list(
-                {
-                    "approvals": [
-                        {
-                            "id": 1,
-                            "status": "pending",
-                            "action_key": "k",
-                            "entity_type": "t",
-                            "entity_id": 1,
-                            "requested_by": "u",
-                            "created_at": "c",
-                            "reason": "r",
+                            "guest_name": "A",
+                            "room_number": "1",
+                            "status": "Reserved",
+                            "check_in_date": "s",
+                            "check_out_date": "e",
+                            "balance_due": 5,
+                            "role": "member",
                         }
                     ],
-                    "status_filter": "pending",
+                    "contact_name": "C",
+                    "contact_phone": "P",
+                    "contact_email": "E",
+                    "notes": "N",
                 }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_approval_detail(
-                {
-                    "approval": {
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_packages_list(
+            {"packages": [{"id": 1, "name": "P", "active": 1, "items": [{"description": "d"}]}]}
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_reservation_packages_applied(
+            {
+                "reservation_id": 1,
+                "reservation_packages": [
+                    {
                         "id": 1,
-                        "status": "approved",
+                        "package_name": "P",
+                        "status": "applied",
+                        "total_gross": 10,
+                        "total_net": 9,
+                        "total_tax": 1,
+                        "applied_at": "t",
+                        "item_count": 1,
+                    }
+                ],
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_cash_shifts(
+            {
+                "open_shift": {"id": 1, "name": "S", "opened_at": "t", "opening_float": 10, "expected_cash": 20},
+                "open_shift_movements": [
+                    {"id": 1, "movement_type": "drop", "amount": 5, "method": "Cash", "reference": "r"}
+                ],
+                "recent_shifts": [
+                    {
+                        "id": 2,
+                        "name": "S2",
+                        "status": "closed",
+                        "opened_at": "t",
+                        "expected_cash": 10,
+                        "counted_cash": 9,
+                        "variance": -1,
+                    }
+                ],
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_night_audit_runs(
+            {
+                "night_audit_runs": [
+                    {"id": 1, "business_date": "d", "status": "ok", "completed_at": "t", "exceptions_json": [1, 2]}
+                ]
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_room_blocks(
+            {
+                "room_blocks": [
+                    {
+                        "id": 1,
+                        "room_number": "1",
+                        "block_type": "OOO",
+                        "start_date": "s",
+                        "end_date": "e",
+                        "reason": "r",
+                    }
+                ]
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_housekeeping_tasks(
+            {
+                "housekeeping_tasks": [
+                    {
+                        "id": 1,
+                        "room_number": "1",
+                        "status": "pending",
+                        "task_type": "clean",
+                        "priority": "high",
+                        "assignee": "A",
+                        "due_at": "d",
+                        "reservation_id": 1,
+                        "guest_name": "G",
+                        "room_housekeeping_status": "dirty",
+                        "notes": "n",
+                    }
+                ]
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_rate_rules_list(
+            {
+                "rate_rules": [
+                    {
+                        "id": 1,
+                        "name": "R",
+                        "active": 1,
+                        "priority": 1,
+                        "room_type": "Std",
+                        "source": "web",
+                        "market_segment": "m",
+                        "rate_plan_name": "P",
+                        "start_date": "s",
+                        "end_date": "e",
+                        "min_nights": 1,
+                        "max_nights": 5,
+                        "adjustment_type": "percent",
+                        "adjustment_value": 10,
+                    }
+                ]
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_service_catalog_list(
+            {
+                "service_catalog": [
+                    {
+                        "id": 1,
+                        "name": "S",
+                        "active": 1,
+                        "category": "C",
+                        "unit_price": 10,
+                        "taxable": 0,
+                        "description": "d",
+                    }
+                ]
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_discount_vouchers_list(
+            {
+                "discount_vouchers": [
+                    {
+                        "code": "C",
+                        "active": 1,
+                        "value": 10,
+                        "discount_type": "percent",
+                        "used_count": 1,
+                        "max_uses": 5,
+                        "valid_from": "s",
+                        "valid_to": "e",
+                        "name": "N",
+                    }
+                ]
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_approvals_list(
+            {
+                "approvals": [
+                    {
+                        "id": 1,
+                        "status": "pending",
                         "action_key": "k",
                         "entity_type": "t",
                         "entity_id": 1,
                         "requested_by": "u",
-                        "approved_by": "a",
                         "created_at": "c",
-                        "decided_at": "d",
-                        "executed_at": "e",
                         "reason": "r",
-                        "decision_notes": "n",
-                        "execution_notes": "x",
-                        "request_json": {"a": 1},
-                        "result_json": {"b": 2},
                     }
+                ],
+                "status_filter": "pending",
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_approval_detail(
+            {
+                "approval": {
+                    "id": 1,
+                    "status": "approved",
+                    "action_key": "k",
+                    "entity_type": "t",
+                    "entity_id": 1,
+                    "requested_by": "u",
+                    "approved_by": "a",
+                    "created_at": "c",
+                    "decided_at": "d",
+                    "executed_at": "e",
+                    "reason": "r",
+                    "decision_notes": "n",
+                    "execution_notes": "x",
+                    "request_json": {"a": 1},
+                    "result_json": {"b": 2},
                 }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_reservation_financial_integrity(
-                {
-                    "reservation_id": 1,
-                    "ok": False,
-                    "issues": [{"type": "x"}],
-                    "warnings": [{"type": "w"}],
-                    "details": {
-                        "status": "Reserved",
-                        "balance_breakdown": {
-                            "total_charges": 10,
-                            "total_paid": 5,
-                            "balance_due": 5,
-                            "allocation_summary": {
-                                "payments_with_allocation": 1,
-                                "allocated_total": 5,
-                                "unallocated_total": 0,
-                            },
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_reservation_financial_integrity(
+            {
+                "reservation_id": 1,
+                "ok": False,
+                "issues": [{"type": "x"}],
+                "warnings": [{"type": "w"}],
+                "details": {
+                    "status": "Reserved",
+                    "balance_breakdown": {
+                        "total_charges": 10,
+                        "total_paid": 5,
+                        "balance_due": 5,
+                        "allocation_summary": {
+                            "payments_with_allocation": 1,
+                            "allocated_total": 5,
+                            "unallocated_total": 0,
                         },
                     },
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-    try:
-        assert isinstance(
-            fmt._fmt_payments_summary(
-                {
-                    "start": "s",
-                    "end": "e",
-                    "by_method": [{"method": "Cash", "total": 10, "count": 1}],
-                    "walkin": {"total": 2, "count": 1},
-                }
-            ),
-            str,
-        )
-    except Exception:
-        pass
-
-
+                },
+            }
+        ),
+        str,
+    )
+    assert isinstance(
+        fmt._fmt_payments_summary(
+            {
+                "start": "s",
+                "end": "e",
+                "by_method": [{"method": "Cash", "total": 10, "count": 1}],
+                "walkin": {"total": 2, "count": 1},
+            }
+        ),
+        str,
+    )
 def test_tools_branches(monkeypatch):
     # monkeypatch services broadly so tool wrappers can run without real DB side effects where possible
     monkeypatch.setattr(services, "init_db", lambda: None)
@@ -1022,19 +975,16 @@ def test_tools_branches(monkeypatch):
 
     # Try calling many tool functions by conventional names
     def call(fn, *args):
-        try:
-            if args:
-                return fn(*args)
-            params = list(inspect.signature(fn).parameters.values())
-            positional = [
-                param
-                for param in params
-                if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-            ]
-            first_required = bool(positional and positional[0].default is inspect.Parameter.empty)
-            return fn({}) if first_required else fn()
-        except Exception:
-            return None
+        if args:
+            return fn(*args)
+        params = list(inspect.signature(fn).parameters.values())
+        positional = [
+            param
+            for param in params
+            if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        first_required = bool(positional and positional[0].default is inspect.Parameter.empty)
+        return fn({}) if first_required else fn()
 
     # call every function starting with tool_
     for name in dir(tools):
@@ -1099,10 +1049,12 @@ def test_tools_branches(monkeypatch):
                 out = call(fn, {"group_id": 1})
             else:
                 out = call(fn, {})
-            assert out is None or isinstance(out, (dict, list, str, int, float, bool))
-        except Exception:
-            # Some tools may require specific environment; ignore runtime errors
-            pass
+        except (ValueError, PermissionError) as exc:
+            # tools validate required args and refuse without a session; the
+            # error must be a deliberate business error, not a crash.
+            assert str(exc)
+        else:
+            assert isinstance(out, (dict, list, str, int, float, bool))
 
     # exercise error branches by making services raise
     def boom(*a, **k):
@@ -1179,7 +1131,7 @@ def test_tools_branches(monkeypatch):
     ]:
         if hasattr(tools, name):
             fn = getattr(tools, name)
-            try:
-                fn(arg)
-            except Exception:
-                pass
+            # Tool wrappers must convert service errors into an error payload,
+            # never leak the exception to the assistant loop.
+            out = fn(arg)
+            assert isinstance(out, dict)

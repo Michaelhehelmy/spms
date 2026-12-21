@@ -310,7 +310,7 @@ def test_postgres_execute_requires_driver(clean_db):
     report = module.collect_report(Path(db.DB_PATH))
     try:
         import psycopg  # noqa: F401
-    except Exception:
+    except ImportError:
         with pytest.raises(RuntimeError, match="psycopg"):
             module._execute_postgres(report, "postgresql://example/db", confirm="MIGRATE")
     else:  # pragma: no cover - only when the optional driver is installed

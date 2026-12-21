@@ -30,7 +30,7 @@ def test_interrupted_upgrade_rolls_back_and_retries(tmp_path, monkeypatch):
     path = tmp_path / "legacy.db"
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     raw = sqlite3.connect(str(path))
     raw.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")

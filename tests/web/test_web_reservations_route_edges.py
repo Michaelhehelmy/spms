@@ -187,24 +187,17 @@ def test_reservation_action_error_and_void_payment_branches(client, monkeypatch,
 
     # create a payment for another reservation then try to void via wrong rid
     rid2 = _make_reservation(ci="2099-08-05", co="2099-08-06", guest="Other")
-    pid = None
-    try:
-        pid = services.record_payment(rid2, 10.0, "Cash", notes="x", payment_type="Payment")
-    except Exception:
-        pass
-    if pid:
-        r = client.post(f"/reservations/{rid}/payments/{pid}/void", data={"csrf": token}, follow_redirects=True)
-        assert r.status_code == 200
+    pid = services.record_payment(rid2, 10.0, "Cash", notes="x", payment_type="Payment")
+    assert pid
+    r = client.post(f"/reservations/{rid}/payments/{pid}/void", data={"csrf": token}, follow_redirects=True)
+    assert r.status_code == 200
 
     # already voided (or just successful void path)
-    try:
-        pid2 = services.record_payment(rid, 15.0, "Cash", notes="y", payment_type="Payment")
-        db.connect().execute("UPDATE payments SET voided_at=datetime('now','localtime') WHERE id=?", (int(pid2),))
-        db.connect().commit()
-        r = client.post(f"/reservations/{rid}/payments/{pid2}/void", data={"csrf": token}, follow_redirects=True)
-        assert r.status_code == 200
-    except Exception:
-        pass
+    pid2 = services.record_payment(rid, 15.0, "Cash", notes="y", payment_type="Payment")
+    db.connect().execute("UPDATE payments SET voided_at=datetime('now','localtime') WHERE id=?", (int(pid2),))
+    db.connect().commit()
+    r = client.post(f"/reservations/{rid}/payments/{pid2}/void", data={"csrf": token}, follow_redirects=True)
+    assert r.status_code == 200
 
     # refund/invoice/book-activity/service/discount/package error branches
     monkeypatch.setattr(rr.services, "record_refund", lambda *a, **k: (_ for _ in ()).throw(ValueError("refund fail")))

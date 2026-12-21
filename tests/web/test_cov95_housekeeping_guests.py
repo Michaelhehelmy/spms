@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta
 
 from app_core import db
@@ -69,7 +70,7 @@ def test_guests_helper_branches_and_routes(client, monkeypatch):
     if row:
         try:
             inv_id = row["id"]
-        except Exception:
+        except IndexError:
             inv_id = row[0]
     else:
         inv_id = None
@@ -90,7 +91,7 @@ def test_guests_helper_branches_and_routes(client, monkeypatch):
                 barcode="GBAR",
                 track_batches=1,
             )
-        except Exception:
+        except sqlite3.Error:
             try:
                 cur = conn.execute(
                     "INSERT INTO inventory (item_name, category, stock_qty, unit, unit_cost, selling_price, low_stock_threshold, overstock_threshold, active, sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier) "
@@ -99,7 +100,7 @@ def test_guests_helper_branches_and_routes(client, monkeypatch):
                 )
                 conn.commit()
                 inv_id = cur.lastrowid
-            except Exception:
+            except sqlite3.Error:
                 inv_id = None
     batch_id = None
     if inv_id:
@@ -111,7 +112,7 @@ def test_guests_helper_branches_and_routes(client, monkeypatch):
             )
             conn.commit()
             batch_id = cur.lastrowid
-        except Exception:
+        except sqlite3.Error:
             batch_id = None
 
     if batch_id:

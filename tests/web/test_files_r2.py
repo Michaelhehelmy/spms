@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import pytest
+from fastapi import HTTPException
+
 from app_core import storage
 from tests.web.conftest import set_session
 from ui.web.routes import files
@@ -8,12 +11,9 @@ from ui.web.routes import files
 def test_safe_download_name_rejects_traversal_and_bad_kind():
     assert files._safe_download_name("export", "ok-1.txt") == "ok-1.txt"
     for kind, name in [("export", "../x"), ("export", "a/b"), ("export", "a\\b"), ("bad", "ok.txt"), ("export", "")]:
-        try:
+        with pytest.raises(HTTPException) as exc:
             files._safe_download_name(kind, name)
-        except Exception:
-            pass
-        else:
-            raise AssertionError(f"expected rejection: {kind!r} {name!r}")
+        assert exc.value.status_code == 400
 
 
 def test_r2_download_reads_object_with_safe_headers(client, monkeypatch, tmp_path):

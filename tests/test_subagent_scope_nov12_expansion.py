@@ -313,7 +313,7 @@ def test_migrate_v8_to_v9_edge_cases_and_idempotency(tmp_path, monkeypatch):
     _make_pre_v9_db_v8(p)
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "DB_PATH", p)
     monkeypatch.setattr(paths, "DB_PATH", p)
@@ -361,7 +361,7 @@ def test_migrate_v8_to_v9_edge_cases_and_idempotency(tmp_path, monkeypatch):
 
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "_conn", None)
 
@@ -373,7 +373,7 @@ def test_doctor_collect_and_backup_verify_helpers(tmp_path, monkeypatch):
     # use fresh isolated db/paths
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     test_db = tmp_path / "pm.db"
     monkeypatch.setattr(db, "DB_PATH", test_db)
@@ -398,11 +398,8 @@ def test_doctor_collect_and_backup_verify_helpers(tmp_path, monkeypatch):
     assert "readiness" in report2
 
     # create and verify backup (monkeypatch doctor module paths if they differ)
-    try:
-        monkeypatch.setattr(doctor, "paths", paths)
-        monkeypatch.setattr(doctor.paths, "DB_PATH", test_db)
-    except Exception:
-        pass
+    monkeypatch.setattr(doctor, "paths", paths)
+    monkeypatch.setattr(doctor.paths, "DB_PATH", test_db)
     backup_path = tmp_path / "backup" / "pm.bak.db"
     created = doctor.create_backup(backup_path)
     if created.get("ok") is not True:
@@ -433,12 +430,12 @@ def test_doctor_collect_and_backup_verify_helpers(tmp_path, monkeypatch):
     finally:
         try:
             ro_dir.chmod(0o700)
-        except Exception:
+        except OSError:  # best-effort permission restore
             pass
 
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db._conn = None
 

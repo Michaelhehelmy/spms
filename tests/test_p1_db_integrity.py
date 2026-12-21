@@ -23,7 +23,7 @@ def isolated(tmp_path, monkeypatch):
     """Point db/paths at a private tmp database (mirrors conftest's clean_db)."""
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db_file = tmp_path / "property_manager.db"
     monkeypatch.setattr(db, "DB_PATH", db_file)
@@ -33,10 +33,8 @@ def isolated(tmp_path, monkeypatch):
     yield db_file
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 def _make_legacy_db(path, version=4):
     conn = sqlite3.connect(str(path))
     conn.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")

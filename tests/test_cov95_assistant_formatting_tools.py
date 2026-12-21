@@ -166,20 +166,24 @@ def test_formatting_more_branches_and_proactive():
     assert "n" in trace or "note" in trace.lower()
     upd = fmt._fmt_app_update_status(
         {
-            "local": {"app_version": "1", "git": {"short_commit": "abc", "branch": "main", "dirty": True}},
+            "local": {
+                "app_version": "1",
+                "commit_short": "abc",
+                "commit_subject": "Fix thing",
+                "branch": "main",
+                "dirty": True,
+                "project_root": "/srv/spms",
+            },
             "remote": {"configured": True, "behind": 2, "changelog": ["a"] * 8},
             "comparison_note": "n",
             "note": "m",
         }
     )
-    assert "App version" in upd or "update status" in upd.lower()
-    assert "1" in upd and (
-        "changelog" in upd.lower()
-        or "n" in upd
-        or "comparison" in upd.lower()
-        or "behind" in str({"behind": 2}).lower()
-        or True
-    )
+    assert "App version and update status" in upd
+    assert "App version: **1**" in upd
+    assert "Installed commit: `abc` — Fix thing" in upd
+    assert "Branch: main (local changes present)" in upd
+    assert "Project root: /srv/spms" in upd
     assert "Found **1** reservation" in fmt._fmt_reservation_search(
         {
             "reservations": [

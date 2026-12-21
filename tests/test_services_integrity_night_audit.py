@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import pytest
+
 from app_core import services
 
 
@@ -27,13 +29,9 @@ def test_ledger_and_reservation_financial_integrity(clean_db):
 
     # reservation financials for an active reservation with a payment
     rid = _make_reservation("2099-04-01", "2099-04-03", guest="Fin Guest")
-    # record partial payment if available; ignore if API differs in environment
-    try:
-        pid = services.record_payment(rid, 50.0, "Cash", notes="part", payment_type="Payment")
-        assert pid is not None
-    except Exception:
-        # some environments may require different args; integrity checks should still work
-        pass
+    # record partial payment
+    pid = services.record_payment(rid, 50.0, "Cash", notes="part", payment_type="Payment")
+    assert pid is not None
 
     chk = services.verify_reservation_financials(rid)
     assert isinstance(chk, dict)
@@ -102,9 +100,5 @@ def test_integrity_helpers_edge_structures(clean_db):
     assert "NIGHT AUDIT RUNS" in services.report_night_audit_summary(limit=5)
 
     # reconciliation missing shift
-    try:
+    with pytest.raises(ValueError, match="Cash shift not found"):
         services.get_cash_shift_reconciliation(999999)
-        raised = False
-    except Exception:
-        raised = True
-    assert raised

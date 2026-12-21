@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
 from app_core import services
 from tests.web.conftest import set_session
@@ -70,7 +71,7 @@ def test_assistant_policy_validate_and_model_ops(client, monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     set_session(client, unlocked=True, csrf="tok")
@@ -95,8 +96,10 @@ def test_assistant_model_jobs_and_pull_job(client, monkeypatch, tmp_path):
     monkeypatch.setattr(services, "get_setting", lambda k, d=None: store.get(k, d))
     monkeypatch.setattr(services, "set_setting", lambda k, v: store.__setitem__(k, str(v)))
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
-    try: db.close()
-    except Exception: pass
+    try:
+        db.close()
+    except sqlite3.Error:  # closing a test DB must not mask the test result
+        pass
     db.migrate()
     set_session(client, unlocked=True, csrf="tok")
     r = client.get("/assistant/models/jobs?limit=5")
@@ -114,7 +117,7 @@ def test_assistant_models_install_register_and_validation(client, monkeypatch, t
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     set_session(client, unlocked=True, csrf="tok")
@@ -149,7 +152,7 @@ def test_assistant_models_catalog_has_availability(client, monkeypatch, tmp_path
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     set_session(client, unlocked=True, csrf="tok")
@@ -184,8 +187,10 @@ def test_assistant_models_job_lifecycle(client, monkeypatch, tmp_path):
     monkeypatch.setattr(services,"get_setting",lambda k,d=None: store.get(k,d))
     monkeypatch.setattr(services,"set_setting",lambda k,v: store.__setitem__(k,str(v)))
     monkeypatch.setattr(db,"DB_PATH", tmp_path/"t.db")
-    try: db.close()
-    except Exception: pass
+    try:
+        db.close()
+    except sqlite3.Error:  # closing a test DB must not mask the test result
+        pass
     db.migrate()
     set_session(client, unlocked=True, csrf="tok")
     # create a job via model_ops directly then use endpoints
@@ -208,8 +213,10 @@ def test_assistant_training_dataset_endpoints(client, monkeypatch, tmp_path):
     monkeypatch.setattr(services,"get_setting",lambda k,d=None: store.get(k,d))
     monkeypatch.setattr(services,"set_setting",lambda k,v: store.__setitem__(k,str(v)))
     monkeypatch.setattr(db,"DB_PATH", tmp_path/"t.db")
-    try: db.close()
-    except Exception: pass
+    try:
+        db.close()
+    except sqlite3.Error:  # closing a test DB must not mask the test result
+        pass
     db.migrate()
     monkeypatch.setattr(paths,"PROJECT_ROOT", tmp_path)
     set_session(client, unlocked=True, csrf="tok")
@@ -242,8 +249,10 @@ def test_assistant_more_endpoints(client, monkeypatch, tmp_path):
     monkeypatch.setattr(services,"get_setting",lambda k,d=None: store.get(k,d))
     monkeypatch.setattr(services,"set_setting",lambda k,v: store.__setitem__(k,str(v)))
     monkeypatch.setattr(db,"DB_PATH", tmp_path/"t.db")
-    try: db.close()
-    except Exception: pass
+    try:
+        db.close()
+    except sqlite3.Error:  # closing a test DB must not mask the test result
+        pass
     db.migrate()
     monkeypatch.setattr(paths,"PROJECT_ROOT", tmp_path)
     set_session(client, unlocked=True, csrf="tok")
@@ -270,7 +279,7 @@ def test_assistant_clear_clears_session_memory(client, monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
 
@@ -327,7 +336,7 @@ def test_assistant_training_dataset_build_and_finetune_routes(client, monkeypatc
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     monkeypatch.setattr(training, "DATASETS_DIR", tmp_path / "datasets")

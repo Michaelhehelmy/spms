@@ -330,11 +330,8 @@ def test_pos_batch_fefo_expiry_void_restore_cogs_rounding_and_stock_ledger(clean
     # service may expose compute helper; otherwise deterministic contract from recipe+unit cost holds
     for fn in ("compute_cogs_for_pos", "compute_pos_cogs", "recipe_cogs_for_item"):
         if hasattr(services, fn):
-            try:
-                c = getattr(services, fn)(iid, 1)
-                assert round(float(c), 6) == expected_cogs
-            except Exception:
-                pass
+            c = getattr(services, fn)(iid, 1)
+            assert round(float(c), 6) == expected_cogs
             break
     assert expected_cogs == round(0.1 * 50.0, 6)
 
@@ -415,7 +412,7 @@ def test_updater_and_doctor_safety_helpers(tmp_path, monkeypatch):
     # doctor backup/verify on app-like temp sqlite db (no mutation of real runtime data)
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db_path = tmp_path / "pm.db"
     monkeypatch.setattr(db, "DB_PATH", db_path)
@@ -425,13 +422,10 @@ def test_updater_and_doctor_safety_helpers(tmp_path, monkeypatch):
     services.init_db()
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(doctor, "paths", paths, raising=False)
-    try:
-        monkeypatch.setattr(doctor.paths, "DB_PATH", db_path)
-    except Exception:
-        pass
+    monkeypatch.setattr(doctor.paths, "DB_PATH", db_path)
     backup = tmp_path / "backup.db"
     created = doctor.create_backup(backup)
     assert created.get("ok") is True, created

@@ -303,13 +303,9 @@ def test_activity_create_update_branches(clean_db, monkeypatch):
         m.create_activity("Trip", unit_price=-1)
     aid = m.create_activity("Trip", unit_price=10)
     assert aid
-    # duplicate name may raise ValueError depending on DB constraints/handling
-    try:
+    # duplicate name is rejected with a business error
+    with pytest.raises(ValueError, match="already exists"):
         m.create_activity("Trip", unit_price=10)
-    except ValueError:
-        pass
-    except Exception:
-        pass
     with pytest.raises(PermissionError):
         m.update_activity(aid, "Trip2", password="wrong")
     monkeypatch.setattr(m, "verify_password", lambda p: True)
@@ -321,14 +317,9 @@ def test_activity_create_update_branches(clean_db, monkeypatch):
         m.update_activity(aid, "Trip2", unit_price=-1)
     with pytest.raises(ValueError):
         m.update_activity(999999, "Trip2")
-    try:
-        aid2 = m.create_activity("Trip B", unit_price=5)
-        try:
-            m.update_activity(aid2, "Trip")
-        except ValueError:
-            pass
-    except Exception:
-        pass
+    aid2 = m.create_activity("Trip B", unit_price=5)
+    with pytest.raises(ValueError, match="already exists"):
+        m.update_activity(aid2, "Trip")
 
 
 def test_inventory_seed_csv_helpers(clean_db, monkeypatch, tmp_path):
@@ -365,19 +356,19 @@ def test_import_seed_config_branches(clean_db, monkeypatch, tmp_path):
     monkeypatch.setattr(m, "verify_password", lambda p: True)
     monkeypatch.setattr(m, "_audit", lambda *a, **k: None)
     with pytest.raises(ValueError):
-        m.import_seed_config(str(tmp_path / "missing.json"), "pw", "IMPORT SEED CONFIG")
+        m.import_seed_config(str(tmp_path / "missing.json"), "pw", "APPLY SEED CONFIG")
     bad = tmp_path / "bad.json"
     bad.write_text("{", encoding="utf-8")
     with pytest.raises(ValueError):
-        m.import_seed_config(str(bad), "pw", "IMPORT SEED CONFIG")
+        m.import_seed_config(str(bad), "pw", "APPLY SEED CONFIG")
     arr = tmp_path / "arr.json"
     arr.write_text("[]", encoding="utf-8")
     with pytest.raises(ValueError):
-        m.import_seed_config(str(arr), "pw", "IMPORT SEED CONFIG")
+        m.import_seed_config(str(arr), "pw", "APPLY SEED CONFIG")
     wrong = tmp_path / "wrong.json"
     wrong.write_text(json.dumps({"rooms": "x"}), encoding="utf-8")
     with pytest.raises(ValueError):
-        m.import_seed_config(str(wrong), "pw", "IMPORT SEED CONFIG")
+        m.import_seed_config(str(wrong), "pw", "APPLY SEED CONFIG")
     roomdup = tmp_path / "roomdup.json"
     roomdup.write_text(
         json.dumps(
@@ -393,16 +384,14 @@ def test_import_seed_config_branches(clean_db, monkeypatch, tmp_path):
         encoding="utf-8",
     )
     with pytest.raises(ValueError):
-        m.import_seed_config(str(roomdup), "pw", "IMPORT SEED CONFIG")
+        m.import_seed_config(str(roomdup), "pw", "APPLY SEED CONFIG")
     csvp = tmp_path / "seed.csv"
     csvp.write_text(
         "item_name,category,unit,unit_cost,selling_price,stock_qty,reorder_level,overstock_level,supplier,sku,barcode,track_batches,active\nMilk,Food,l,1,2,5,1,10,S,SKU,BC,0,1\n",
         encoding="utf-8",
     )
-    try:
-        m.import_seed_config(str(csvp), "pw", "IMPORT SEED CONFIG")
-    except Exception:
-        pass
+    m.import_seed_config(str(csvp), "pw", "APPLY SEED CONFIG")
+    assert db.connect().execute("SELECT 1 FROM inventory WHERE item_name='Milk'").fetchone()
 
 
 def test_report_verify_and_night_audit_branches(clean_db, monkeypatch):
@@ -448,8 +437,5 @@ def test_report_verify_and_night_audit_branches(clean_db, monkeypatch):
     monkeypatch.setattr(m, "verify_ledger_integrity", lambda: (_ for _ in ()).throw(RuntimeError("x")), raising=False)
     monkeypatch.setattr(m, "get_open_cash_shift", lambda: (_ for _ in ()).throw(RuntimeError("x")), raising=False)
     monkeypatch.setattr(m.db, "connect", lambda: (_ for _ in ()).throw(RuntimeError("x")))
-    try:
-        out = m.run_night_audit(business_date="2099-01-01")
-        assert isinstance(out, dict)
-    except Exception:
-        pass
+    with pytest.raises(RuntimeError, match="x"):
+        m.run_night_audit(business_date="2099-01-01")

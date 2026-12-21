@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+import sqlite3
 
 from app_core import db, paths, services
 from ui.web.routes import pos_inventory
@@ -10,7 +11,7 @@ from ui.web.routes import pos_inventory
 def web_env(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setenv("PM_WEB_SECRET_KEY", "test-secret")
     test_db = tmp_path / "test.db"
@@ -33,23 +34,18 @@ def web_env(tmp_path, monkeypatch):
     (export_dir / "analytics").mkdir(parents=True, exist_ok=True)
     services._session["unlocked"] = False
     services._session["last_activity"] = None
-    try:
-        services.set_language("en")
-    except Exception:
-        pass
+    services.set_language("en")
     services.init_db()
     services.set_super_password("testpass")
     try:
         services.set_setting("expiry_warn_days", "7")
-    except Exception:
+    except sqlite3.Error:
         pass
     yield
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 def _mk_item(*, item_name="Item"):
     conn = db.connect()
     cur = conn.execute(

@@ -10,11 +10,8 @@ def test_more_helpers(monkeypatch):
     assert c._optional_bool(None, default=True) is True
     assert c._read_limit("5", field_name="limit", default=10) == 5
     assert c._read_limit(None, field_name="limit", default=10) == 10
-    # invalid may clamp or raise depending on implementation; just call it
-    try:
-        c._read_limit("0", field_name="limit", default=10)
-    except Exception:
-        pass
+    # out-of-range limits are clamped to the minimum
+    assert c._read_limit("0", field_name="limit", default=10) == 1
 
     assert c._start_end({"start": "2026-01-01", "end": "2026-01-02"}) == ("2026-01-01", "2026-01-02")
 
@@ -45,15 +42,9 @@ def test_inventory_and_walkin_helpers(monkeypatch):
     # Exercise helpers with real provider behavior (clean_db not required here)
     item = c._inventory_for(999999)
     assert isinstance(item, dict)
-    # infer helpers should handle missing item gracefully
-    try:
-        c._infer_price(999999)
-    except Exception:
-        pass
-    try:
-        c._infer_desc(999999)
-    except Exception:
-        pass
+    # infer helpers handle a missing item gracefully
+    assert c._infer_price(999999) is None
+    assert c._infer_desc(999999) == ""
 
     item = c._walkin_item({"inventory_item_id": 1, "qty": 2, "price": 3, "desc": "X"}, 1)
     assert isinstance(item, dict)

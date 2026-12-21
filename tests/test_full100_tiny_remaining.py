@@ -182,7 +182,7 @@ def test_services_init_remaining_lines(monkeypatch):
     )
     exec(compile(patched, src_path, "exec"), g)
     assert "net_types" in g
-    assert "_print_raw" in g or True
+    assert "_print_raw" in g
 
     # lines 63-64
     class Bad:
@@ -194,8 +194,8 @@ def test_services_init_remaining_lines(monkeypatch):
                 raise RuntimeError("boom")
             try:
                 return getattr(monolith, name)
-            except Exception:
-                raise AttributeError(name)
+            except AttributeError:
+                raise AttributeError(name) from None
     monkeypatch.setitem(sys.modules, "app_core.services._monolith", Bad())
     g2 = {"__name__": "app_core.services", "__file__": src_path, "__package__": "app_core.services", "__builtins__": __builtins__, "__spec__": None, "__loader__": None}
     exec(compile(patched, src_path, "exec"), g2)

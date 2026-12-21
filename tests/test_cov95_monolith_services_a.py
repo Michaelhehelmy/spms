@@ -404,10 +404,10 @@ def test_settings_import_export_and_reset(unlocked, tmp_path, monkeypatch):
     # import with unknown/internal keys skipped
     src = tmp_path / "in.json"
     src.write_text(json.dumps({"unknown_key_xyz": "1", "language": data.get("language", "en")}), encoding="utf-8")
-    # some installs require password proof; pass __session__ if unlocked works, else real pass
+    # __session__ is not accepted as proof here; fall back to the real password
     try:
         res = services.import_settings_from_json(str(src), "__session__")
-    except Exception:
+    except PermissionError:
         res = services.import_settings_from_json(str(src), "testpass")
     assert res["ok"] is True
     assert "unknown_key_xyz" in res.get("skipped", [])
@@ -444,31 +444,24 @@ def test_guest_portfolio_invoice_and_walkin_helpers(clean_db, tmp_path, monkeypa
     assert "stats" in p and "trips" in p and isinstance(p["trips"], list)
 
     # generate/save wrappers (delegate to billing_docs; exercise code paths)
-    try:
-        txt = m.generate_walkin_receipt_text(
-            [
-                {
-                    "item_description": "X",
-                    "quantity": 1,
-                    "unit_price": 10,
-                    "tax_amount": 0,
-                    "batch_id": None,
-                    "lot_code": None,
-                }
-            ],
-            10.0,
-            "Cash",
-            payment_id=123,
-        )
-        assert "X" in txt or "Walk" in txt or "Cash" in txt
-    except Exception:
-        # billing_docs implementation details may vary; wrapper call still executed
-        pass
-    try:
-        path = m.save_walkin_receipt_file("hello", 123)
-        assert path
-    except Exception:
-        pass
+    txt = m.generate_walkin_receipt_text(
+        [
+            {
+                "item_description": "X",
+                "quantity": 1,
+                "unit_price": 10,
+                "tax_amount": 0,
+                "batch_id": None,
+                "lot_code": None,
+            }
+        ],
+        10.0,
+        "Cash",
+        payment_id=123,
+    )
+    assert "X" in txt or "Walk" in txt or "Cash" in txt
+    path = m.save_walkin_receipt_file("hello", 123)
+    assert path
 
     # test_print writes file and calls printer
     monkeypatch.setattr(m, "EXPORT_DIR", tmp_path / "exports")

@@ -48,7 +48,7 @@ def test_init_fresh_db_migration_exception_path(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", test_db)
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "_conn", None)
 

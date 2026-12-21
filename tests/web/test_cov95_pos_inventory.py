@@ -7,35 +7,24 @@ from tests.web.conftest import get_csrf, set_session
 
 
 def _insert_inventory_item(name="Cov Item", sku="COV-SKU", barcode="COV-BAR"):
-    # use real service signature when possible (requires super password "testpass" in web_env)
-    try:
-        return services.add_inventory_item(
-            name,
-            "General",
-            "ea",
-            0,
-            1.0,
-            2.0,
-            0,
-            0,
-            "testpass",
-            sku=sku,
-            barcode=barcode,
-            barcode_type="code128",
-            track_batches=1,
-            shelf_life_days=30,
-            default_supplier="",
-        )
-    except Exception:
-        pass
-    conn = db.connect()
-    cur = conn.execute(
-        "INSERT INTO inventory (item_name, category, stock_qty, unit, unit_cost, selling_price, low_stock_threshold, overstock_threshold, active, sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (name, "General", 0, "ea", 1.0, 2.0, 0, 0, 1, sku, barcode, "code128", 1, 30, ""),
+    # real service signature (web_env sets super password "testpass")
+    return services.add_inventory_item(
+        name,
+        "General",
+        "ea",
+        0,
+        1.0,
+        2.0,
+        0,
+        0,
+        "testpass",
+        sku=sku,
+        barcode=barcode,
+        barcode_type="code128",
+        track_batches=1,
+        shelf_life_days=30,
+        default_supplier="",
     )
-    conn.commit()
-    return int(cur.lastrowid)
 
 
 def _insert_batch(item_id, lot="LOT-COV", received_at=None, expiry_date="2099-12-31", supplier="Sup"):

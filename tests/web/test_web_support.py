@@ -7,12 +7,9 @@ from tests.web.conftest import set_session
 
 def test_support_report_page_renders(client, monkeypatch):
     # avoid network side effects from update notices/checks during render/diagnostics
-    try:
-        import app_core.updater as updater
+    import app_core.updater as updater
 
-        monkeypatch.setattr(updater, "get_cached_update_notice", lambda *a, **k: None)
-    except Exception:
-        pass
+    monkeypatch.setattr(updater, "get_cached_update_notice", lambda *a, **k: None)
 
     set_session(client, unlocked=False)
     r = client.get("/support/report")
@@ -21,14 +18,11 @@ def test_support_report_page_renders(client, monkeypatch):
 
 
 def test_support_report_prefill_from_error_context(client, monkeypatch):
-    try:
-        import app_core.updater as updater
+    import app_core.updater as updater
 
-        monkeypatch.setattr(
-            updater, "get_cached_update_notice", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
-        )
-    except Exception:
-        pass
+    monkeypatch.setattr(
+        updater, "get_cached_update_notice", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
 
     # set last_error_report in session so route prefills from it
     set_session(

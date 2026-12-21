@@ -41,7 +41,7 @@ def ask(page, question: str):
                 }""",
                 timeout=15000,
             )
-        except Exception:
+        except Exception:  # optional pacing wait; the expect() below is the real assertion
             pass
     page.wait_for_load_state("domcontentloaded")
     ensure_demo_ready(page)

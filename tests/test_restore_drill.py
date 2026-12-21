@@ -42,7 +42,7 @@ def drill_db(tmp_path, monkeypatch):
     """Isolated tmp data dir with a fresh, fully migrated DB (app stopped)."""
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     data_dir = tmp_path / "data"
     db_path = data_dir / "property_manager.db"
@@ -56,10 +56,8 @@ def drill_db(tmp_path, monkeypatch):
     yield db_path
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 def _seed() -> None:
     conn = db.connect()
     conn.execute("INSERT INTO settings(key, value) VALUES('drill_key', 'drill_value')")
@@ -151,7 +149,7 @@ def _manual_restore(backup: Path, target: Path) -> None:
     """
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     for suffix in ("-wal", "-shm"):
         Path(str(target) + suffix).unlink(missing_ok=True)
@@ -167,7 +165,7 @@ def test_backup_mutate_restore_drill_roundtrip(drill_db, tmp_path):
     # App stopped, then backup via the canonical online-backup path.
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     backup = tmp_path / "backups" / "drill.backup.db"
     created = doctor.create_backup(backup)
@@ -209,7 +207,7 @@ def test_restore_precheck_rejects_corrupt_backup(drill_db, tmp_path):
     _seed()
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     backup = tmp_path / "good.db"
     created = doctor.create_backup(backup)
@@ -263,7 +261,7 @@ def test_restore_preserves_exports_and_invoices(drill_db, tmp_path):
 
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     backup = tmp_path / "sidecars.backup.db"
     created = doctor.create_backup(backup)

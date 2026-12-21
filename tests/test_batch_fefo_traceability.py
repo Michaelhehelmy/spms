@@ -1,3 +1,4 @@
+import sqlite3
 import pytest
 from app_core import db, services, paths
 
@@ -6,7 +7,7 @@ from app_core import db, services, paths
 def temp_db(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr(paths, "BASE_DIR", tmp_path)
@@ -16,10 +17,7 @@ def temp_db(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "property_manager.db", raising=False)
     monkeypatch.setattr(db, "_conn", None, raising=False)
     monkeypatch.setattr(services, "_session", {"unlocked": False, "last_activity": None}, raising=False)
-    try:
-        services.set_language("en")
-    except Exception:
-        pass
+    services.set_language("en")
     services.init_db()
     with db.transaction() as conn:
         conn.execute(
@@ -29,7 +27,7 @@ def temp_db(tmp_path, monkeypatch):
     yield tmp_path
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "_conn", None, raising=False)
 
@@ -60,7 +58,7 @@ def _mk_reservation(status="Checked In"):
 def _set_setting(key, value):
     try:
         services.set_setting(key, str(value).lower() if isinstance(value, bool) else value)
-    except Exception:
+    except sqlite3.Error:
         with db.transaction() as conn:
             conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
 

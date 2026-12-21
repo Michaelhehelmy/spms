@@ -78,16 +78,9 @@ def test_monolith_integrity_more_branches(clean_db, monkeypatch):
 
 
 def test_monolith_seed_demo_safe_row_and_inventory_csv_none(clean_db, monkeypatch, tmp_path):
-    # _safe_row except path (8371-8372) via bad sqlite row object
-    class BadRow:
-        def __getitem__(self, k):
-            raise RuntimeError("boom")
-    # call private helper through seed/reset internals by invoking verify/seed helpers if present
-    # fallback: directly access nested function behavior by simulating via monkeypatch on sqlite row usage
-    # easiest: test via _parse_inventory_seed_csv with a DictReader yielding None
+    # _parse_inventory_seed_csv must skip a None row from a DictReader
     p = tmp_path / "inv.csv"
     p.write_text("item_name,category,stock_qty\nTea,Food,1\n", encoding="utf-8")
-    real_reader = csv.DictReader
     class FakeReader:
         fieldnames = ["item_name","category","stock_qty","unit","unit_cost","selling_price","low_stock_threshold","overstock_threshold","active","sku","barcode","barcode_type","track_batches","shelf_life_days","default_supplier"]
         def __iter__(self):
@@ -95,29 +88,6 @@ def test_monolith_seed_demo_safe_row_and_inventory_csv_none(clean_db, monkeypatc
     monkeypatch.setattr(m.csv, "DictReader", lambda f: FakeReader())
     rows = m._parse_inventory_seed_csv(str(p))
     assert any(r["item_name"] == "Tea" for r in rows)
-
-    # _safe_row: trigger exception path by calling seed_demo_data with a fake conn row that breaks getitem
-    # Use monkeypatch on db.connect to return wrapper whose fetchone returns BadRow
-    real_connect = db.connect
-    conn = real_connect()
-    class CWrap:
-        def execute(self, sql, *a, **k):
-            s = str(sql)
-            if "SELECT id FROM rooms ORDER BY id LIMIT 1" in s:
-                class R:
-                    def fetchone(self_inner):
-                        return BadRow()
-                return R()
-            return conn.execute(sql, *a, **k)
-        def __getattr__(self, n):
-            return getattr(conn, n)
-    # _safe_row is nested in seed_demo_data; calling seed_demo_data may be heavy but should hit it
-    monkeypatch.setattr(db, "connect", lambda: CWrap())
-    try:
-        m.seed_demo_data()
-    except Exception:
-        pass
-
 
 def test_server_and_routes_remaining(monkeypatch, clean_db):
     from fastapi import HTTPException

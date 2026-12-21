@@ -115,11 +115,8 @@ def test_reservation_payment_and_activity_helpers(clean_db, monkeypatch):
     assert isinstance(out.get("allocation_summary"), dict)
 
     # list_activity_bookings (may return empty but should exercise query building)
-    try:
-        rows = m.list_activity_bookings(activity_id=1, reservation_id=rid, guest_id=gid, limit=10)
-        assert isinstance(rows, list)
-    except Exception:
-        pass
+    rows = m.list_activity_bookings(activity_id=1, reservation_id=rid, guest_id=gid, limit=10)
+    assert isinstance(rows, list)
 
 
 def test_front_desk_row_and_report_daily_ops(monkeypatch):
@@ -294,12 +291,8 @@ def test_report_packages_verify_and_night_audit(monkeypatch):
                 return SimpleNamespace(fetchone=lambda: _Row(c=2))
             if "from room_blocks" in ql and "count" in ql:
                 return SimpleNamespace(fetchone=lambda: _Row(c=1))
-            return SimpleNamespace(fetchall=lambda: [], fetchone=lambda: _Row(c=0))
+            return SimpleNamespace(fetchall=lambda: [], fetchone=lambda: _Row(c=0), lastrowid=1)
 
     monkeypatch.setattr(m.db, "connect", lambda: NConn(), raising=False)
-    try:
-        out = m.run_night_audit(business_date="2099-01-01", notes="n", run_by="u")
-        assert isinstance(out, dict)
-    except Exception:
-        # If run_night_audit performs inserts/complex operations, best-effort; branches above may still be covered
-        pass
+    run_id = m.run_night_audit(business_date="2099-01-01", notes="n", run_by="u")
+    assert isinstance(run_id, int) and run_id > 0

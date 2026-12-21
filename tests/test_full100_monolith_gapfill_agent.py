@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import date, timedelta
 
 import pytest
@@ -20,7 +21,7 @@ def _future(days=2):
 def _fresh_db(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     test_db = tmp_path / "fresh.db"
     monkeypatch.setattr(db, "DB_PATH", test_db)

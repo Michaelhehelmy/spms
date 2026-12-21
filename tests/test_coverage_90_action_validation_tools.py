@@ -297,11 +297,8 @@ def test_action_validation_resolvers(monkeypatch):
     for fn_name in ("_normalize_payment_method", "normalize_payment_method"):
         if hasattr(av, fn_name):
             fn = getattr(av, fn_name)
-            try:
-                _ = fn("cash")
-                _ = fn("weird")
-            except Exception:
-                pass
+            assert isinstance(fn("cash"), str)
+            assert isinstance(fn("weird"), str)
 
 
 def test_tools_more_branches(monkeypatch):
@@ -321,18 +318,15 @@ def test_tools_more_branches(monkeypatch):
     ):
         fn = reg.get(name) if isinstance(reg, dict) else None
         if callable(fn):
-            try:
-                params = list(inspect.signature(fn).parameters.values())
-                positional = [
-                    param
-                    for param in params
-                    if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-                ]
-                first_required = bool(positional and positional[0].default is inspect.Parameter.empty)
-                out = fn({}) if first_required else fn()
-            except Exception:
-                out = None
-            assert out is None or isinstance(out, dict)
+            params = list(inspect.signature(fn).parameters.values())
+            positional = [
+                param
+                for param in params
+                if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            first_required = bool(positional and positional[0].default is inspect.Parameter.empty)
+            out = fn({}) if first_required else fn()
+            assert isinstance(out, dict)
     # direct helper branches
     if hasattr(tools, "_safe_float"):
         assert tools._safe_float("1.5") == 1.5
@@ -344,10 +338,7 @@ def test_tools_more_branches(monkeypatch):
             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")),
             raising=False,
         )
-        try:
-            out = tools.tool_get_inventory_alerts()
-        except Exception:
-            out = {}
+        out = tools.tool_get_inventory_alerts()
         assert isinstance(out, dict)
     elif hasattr(tools, "get_inventory_alerts"):
         monkeypatch.setattr(
@@ -356,8 +347,5 @@ def test_tools_more_branches(monkeypatch):
             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")),
             raising=False,
         )
-        try:
-            out = tools.get_inventory_alerts({})
-        except Exception:
-            out = {}
+        out = tools.get_inventory_alerts({})
         assert isinstance(out, dict)

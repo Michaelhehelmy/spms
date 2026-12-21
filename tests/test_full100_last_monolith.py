@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import sqlite3
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -58,7 +59,7 @@ def test_select_batches_for_sale_specific_batch_insufficient_raises(clean_db):
     finally:
         try:
             conn.close()
-        except Exception:
+        except sqlite3.Error:
             pass
 
 
@@ -108,10 +109,7 @@ def test_verify_reservation_financials_non_active_balance_check_exception(clean_
 def test_apply_demo_data_preset_hits_future_deposit_and_activity_exception(clean_db, monkeypatch):
     # Covers _monolith.py lines 8479-8480 and 8497-8499 in apply_demo_data_preset.
     # ensure there is at least one active activity so the activity booking branch runs
-    try:
-        services.add_activity("Sunset Cruise", "Trip", 50.0)
-    except Exception:
-        pass
+    services.create_activity("Sunset Cruise", category="Trip", unit_price=50.0)
     # also make book_activity fail sometimes to hit the except/pass (8479-8480)
     real_book = monolith.book_activity
     calls = {"n": 0}

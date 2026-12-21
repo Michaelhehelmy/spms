@@ -7,7 +7,7 @@ from app_core import db
 def _reset_v4(monkeypatch, path):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "DB_PATH", path)
     monkeypatch.setattr(db, "_conn", None)
@@ -40,7 +40,7 @@ def test_migrate_upgrades_v5_to_v6(tmp_path, monkeypatch):
     p = tmp_path / "v5.db"
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "DB_PATH", p)
     monkeypatch.setattr(db, "_conn", None)
@@ -70,7 +70,7 @@ def test_migrate_current_when_at_version(tmp_path, monkeypatch):
     p = tmp_path / "cur.db"
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "DB_PATH", p)
     monkeypatch.setattr(db, "_conn", None)

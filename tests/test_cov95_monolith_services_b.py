@@ -141,11 +141,14 @@ def test_reservation_edit_policy_preview_modify_delete_branches(unlocked):
     pays = db.connect().execute("SELECT id FROM payments WHERE reservation_id=?", (rid2,)).fetchall()
     if pays:
         services.void_payment(pays[0]["id"], "__session__")
-    # delete may still fail if voided row exists due query checks voided_at IS NULL only; if so catch and continue
+    # delete may still fail because a voided payment row exists; either outcome
+    # is acceptable but it must be consistent with the stored reservation.
     try:
         services.delete_reservation(rid2, "__session__")
-    except Exception:
-        pass
+    except ValueError:
+        assert services.get_reservation(rid2)["status"] == "Reserved"
+    else:
+        assert services.get_reservation(rid2)["status"] == "Deleted"
 
     # modify/delete not found / status restrictions
     with pytest.raises(ValueError):
@@ -161,12 +164,10 @@ def test_rate_rules_and_pricing_branches(unlocked):
         "INSERT INTO rooms(room_number, room_type, base_price, housekeeping_status) VALUES ('PR1','Deluxe',200,'Clean')"
     )
     room_id = conn.execute("SELECT id FROM rooms WHERE room_number='PR1'").fetchone()[0]
-    try:
-        services.add_rate_plan("Promo", 25.0, "__session__")
-    except Exception:
-        pass
+    services.add_rate_plan("Promo", 25.0, "__session__")
     plan = conn.execute("SELECT id FROM rate_plans WHERE name='Promo'").fetchone()
-    plan_id = plan["id"] if plan else None
+    assert plan is not None
+    plan_id = plan["id"]
 
     # add/update/list rules
     rid_rule = services.add_rate_rule(
@@ -254,56 +255,35 @@ def test_payment_allocation_users_shifts_groups_packages_approvals(unlocked):
     assert g and g["id"] == gid
     groups = services.list_reservation_groups(status="active")
     assert any(x["id"] == gid for x in groups)
-    try:
-        _ = services.report_reservation_group_folio(gid)
-    except Exception:
-        pass
+    folio = services.report_reservation_group_folio(gid)
+    assert folio is not None
     assert services.get_reservation_group_membership(rid) is not None
     services.update_reservation_group(gid, notes="updated")
     services.remove_reservation_from_group(gid, rid)
 
     # packages
-    try:
-        pid = services.create_package("Cov Package", description="d", active=True)
-        # create a service catalog item if possible
-        svc_id = None
-        try:
-            svc_id = services.create_service_catalog_item(
-                "PkgSvc", "Service", 10.0, description="d", taxable=True, active=True
-            )
-        except Exception:
-            # try existing
-            row = db.connect().execute("SELECT id FROM service_catalog LIMIT 1").fetchone()
-            svc_id = row["id"] if row else None
-        if svc_id is not None:
-            services.add_package_item(pid, service_id=svc_id, description="line", quantity=2)
-        pkgs = services.list_packages(active_only=False)
-        assert any(p["id"] == pid for p in pkgs)
-        pkg = services.get_package(pid)
-        assert pkg and pkg["id"] == pid
-        services.update_package(pid, description="d2", active=True)
-        if svc_id is not None:
-            # apply to reservation
-            rpid = services.apply_package_to_reservation(rid, pid, notes="apply")
-            assert rpid
-            rps = services.list_reservation_packages(rid)
-            assert isinstance(rps, list)
-            # void package may require password/session proof
-            try:
-                services.void_reservation_package(rpid, "__session__")
-            except Exception:
-                pass
-        # delete a package item if present
-        full = services.get_package(pid) or {}
-        for it in full.get("items") or []:
-            try:
-                services.delete_package_item(it["id"])
-                break
-            except Exception:
-                pass
-    except Exception:
-        # package APIs may vary; still useful if partially exercised
-        pass
+    pid = services.create_package("Cov Package", description="d", active=True)
+    svc_id = services.create_service_catalog_item(
+        "PkgSvc", "Service", 10.0, description="d", taxable=True, active=True
+    )
+    assert svc_id is not None
+    services.add_package_item(pid, service_id=svc_id, description="line", quantity=2)
+    pkgs = services.list_packages(active_only=False)
+    assert any(p["id"] == pid for p in pkgs)
+    pkg = services.get_package(pid)
+    assert pkg and pkg["id"] == pid
+    services.update_package(pid, description="d2", active=True)
+    # apply to reservation
+    rpid = services.apply_package_to_reservation(rid, pid, notes="apply")
+    assert rpid
+    rps = services.list_reservation_packages(rid)
+    assert isinstance(rps, list)
+    services.void_reservation_package(rpid, "__session__")
+    # delete a package item if present
+    full = services.get_package(pid) or {}
+    for it in full.get("items") or []:
+        services.delete_package_item(it["id"])
+        break
 
     # approvals
     aid = services.create_approval_request(
@@ -314,22 +294,17 @@ def test_payment_allocation_users_shifts_groups_packages_approvals(unlocked):
     lst = services.list_approvals(status="pending", limit=50)
     assert any(x["id"] == aid for x in lst)
     services.decide_approval(aid, "approved", decided_by="tester", notes="ok")
-    try:
-        services.mark_approval_executed(aid, result={"done": True}, notes="exec")
-    except Exception:
-        pass
+    services.mark_approval_executed(aid, result={"done": True}, notes="exec")
+    assert services.get_approval(aid)["status"] == "executed"
 
 
 def test_night_audit_and_reports_basic(clean_db):
     # night audit and list should work even with sparse data
-    try:
-        rid = services.run_night_audit(business_date="2099-01-10", notes="test", run_by="tester")
-        assert rid
-        runs = services.list_night_audit_runs(limit=10)
-        assert isinstance(runs, list)
-    except Exception:
-        # if dependent ops/report functions error in this DB state, skip hard fail
-        pass
+    rid = services.run_night_audit(business_date="2099-01-10", notes="test", run_by="tester")
+    assert rid
+    runs = services.list_night_audit_runs(limit=10)
+    assert isinstance(runs, list)
+    assert any(int(r["id"]) == int(rid) for r in runs)
 
     # report helpers should be callable read-only
     for fn_name in (
@@ -341,18 +316,15 @@ def test_night_audit_and_reports_basic(clean_db):
     ):
         fn = getattr(services, fn_name, None)
         if fn:
-            try:
-                if fn_name in ("report_cash_shifts_summary", "report_night_audit_summary"):
-                    out = fn(limit=10)
-                else:
-                    params = list(inspect.signature(fn).parameters.values())
-                    positional = [
-                        param
-                        for param in params
-                        if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-                    ]
-                    first_required = bool(positional and positional[0].default is inspect.Parameter.empty)
-                    out = fn(10) if first_required else fn()
-                assert out is not None
-            except Exception:
-                pass
+            if fn_name in ("report_cash_shifts_summary", "report_night_audit_summary"):
+                out = fn(limit=10)
+            else:
+                params = list(inspect.signature(fn).parameters.values())
+                positional = [
+                    param
+                    for param in params
+                    if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                ]
+                first_required = bool(positional and positional[0].default is inspect.Parameter.empty)
+                out = fn(10) if first_required else fn()
+            assert out is not None

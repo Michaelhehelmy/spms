@@ -37,11 +37,8 @@ def test_no_console_errors_on_key_pages(e2e_server, page, setup_app, unlock):
     bad_responses: list[str] = []
 
     def _on_response(resp):
-        try:
-            if resp.status >= 400:
-                bad_responses.append(f"{resp.status} {resp.url}")
-        except Exception:
-            pass
+        if resp.status >= 400:
+            bad_responses.append(f"{resp.status} {resp.url}")
 
     page.on("response", _on_response)
     try:

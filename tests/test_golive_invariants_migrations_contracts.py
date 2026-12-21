@@ -18,7 +18,7 @@ pytestmark = pytest.mark.invariant
 def _close_reset_db(monkeypatch, path: Path):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "DB_PATH", path)
     monkeypatch.setattr(paths, "DB_PATH", path)
@@ -172,12 +172,9 @@ def test_money_ledger_invariants_payment_refund_void_and_ref_separation(clean_db
     # walk-in/POS ledger entries (ref_type POS) are not removed by reservation lifecycle operations
     pos_before = count_ledger(ref_type="POS")
     # create a walk-in sale via service for deterministic POS ledger/ref separation
-    try:
-        services.complete_walkin_sale([{"desc": "Snack", "qty": 1, "price": 10.0, "inv_id": None}], "Cash", "walkin")
-    except Exception:
-        pass
+    services.complete_walkin_sale([{"desc": "Snack", "qty": 1, "price": 10.0, "inv_id": None}], "Cash", "walkin")
     pos_after = count_ledger(ref_type="POS")
-    assert pos_after >= pos_before
+    assert pos_after > pos_before
 
 
 def test_stock_batch_invariants_fefo_split_void_and_traceability(clean_db):
@@ -274,11 +271,8 @@ def test_printer_and_path_confinement_helpers_contracts(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "EXPORT_DIR", export_dir)
     monkeypatch.setattr(paths, "INVOICE_DIR", invoice_dir)
     # also patch names imported into deps module if any
-    try:
-        monkeypatch.setattr(web_deps.paths, "EXPORT_DIR", export_dir)
-        monkeypatch.setattr(web_deps.paths, "INVOICE_DIR", invoice_dir)
-    except Exception:
-        pass
+    monkeypatch.setattr(web_deps.paths, "EXPORT_DIR", export_dir)
+    monkeypatch.setattr(web_deps.paths, "INVOICE_DIR", invoice_dir)
 
     f = export_dir / "a.txt"
     f.write_text("x", encoding="utf-8")

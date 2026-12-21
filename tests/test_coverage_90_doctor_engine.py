@@ -15,6 +15,15 @@ import app_core.services as services
 from app_core import db
 
 
+class _ConnStub:
+    """Truthy stand-in for an open DB connection that teardown can close."""
+
+    in_transaction = False
+
+    def close(self):
+        pass
+
+
 def test_doctor_exists_info_exception(monkeypatch, tmp_path):
     p = tmp_path / "x"
     real_access = os.access
@@ -50,11 +59,9 @@ def test_doctor_db_helpers_exception_branches(tmp_path):
 
     out = doctor._schema_table_checks(BadConn2())
     assert out.get("ok") is False
-    # _inspect_db_conn will fail on PRAGMA user_version
-    try:
+    # _inspect_db_conn will fail on PRAGMA user_version; callers guard it.
+    with pytest.raises(RuntimeError, match="boom"):
         doctor._inspect_db_conn(BadConn2())
-    except Exception:
-        pass
     out = doctor._batch_stock_consistency(BadConn2())
     assert out.get("ok") is False
 
@@ -70,7 +77,7 @@ def test_doctor_db_helpers_exception_branches(tmp_path):
 
 def test_doctor_printer_and_backup_branches(monkeypatch, tmp_path):
     # printer readiness: requires initialized DB connection to read settings
-    monkeypatch.setattr(db, "_conn", object(), raising=False)
+    monkeypatch.setattr(db, "_conn", _ConnStub(), raising=False)
     settings = {"printer_mode": "tcp", "printer_target": "noport"}
     monkeypatch.setattr(services, "get_setting", lambda k, d=None: settings.get(k, d))
     pr = doctor._printer_readiness()
@@ -168,7 +175,7 @@ def test_doctor_config_issues_and_collect_health(monkeypatch, tmp_path, clean_db
 
     # exception in config checks outer try
     monkeypatch.setattr(paths, "check_runtime_permissions", lambda: (_ for _ in ()).throw(RuntimeError("perm")))
-    monkeypatch.setattr(db, "_conn", object(), raising=False)
+    monkeypatch.setattr(db, "_conn", _ConnStub(), raising=False)
     monkeypatch.setattr(services, "get_setting", lambda k, d=None: (_ for _ in ()).throw(RuntimeError("s")))
     issues = doctor._config_issues()
     assert isinstance(issues, list)
@@ -188,7 +195,7 @@ def test_doctor_config_issues_and_collect_health(monkeypatch, tmp_path, clean_db
     assert "error" in report.get("update", {})
 
     # ledger integrity branches
-    monkeypatch.setattr(db, "_conn", object(), raising=False)
+    monkeypatch.setattr(db, "_conn", _ConnStub(), raising=False)
     monkeypatch.setattr(services, "verify_ledger_integrity", lambda: (_ for _ in ()).throw(RuntimeError("ledger")))
     report = doctor.collect_health(check_updates=False)
     assert "ledger_error" in (report.get("integrity") or {}) or report.get("notes")

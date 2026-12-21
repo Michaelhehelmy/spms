@@ -170,6 +170,71 @@ def _demo_guard_response(request: Request, action: str):
     return resp
 
 
+def _plan_gated_export_path(path: str) -> bool:
+    """Paths that hand export artifacts to the user (download/CSV export)."""
+    p = str(path or "").lower()
+    return p.startswith("/files/export/") or p.endswith("/export.csv")
+
+
+def _plan_blocked_feature_for_request(request: Request) -> str | None:
+    """P3-7: plan-gated feature for this request path, if the plan denies it.
+
+    Enforces the subscription plan (PLAN_FEATURE_DENY), not the SPMS_FEATURE_*
+    env flags; local mode is unrestricted by design.
+    """
+    if not _plan_gated_export_path(str(getattr(request.url, "path", "") or "")):
+        return None
+    feature = "exports"
+    try:
+        from app_core import entitlements
+
+        allowed = entitlements.feature_allowed(feature)
+    except Exception:
+        # Fail closed in hosted modes, stay permissive in local mode.
+        try:
+            from app_core import mode as _mode
+
+            allowed = _mode.get_mode() == "local"
+        except Exception:
+            allowed = False
+    return None if allowed else feature
+
+
+def _plan_feature_response(request: Request, feature: str):
+    """403 (or flash+redirect for HTML clients) for a plan-denied feature."""
+    label = {"backups": "Backups", "exports": "Exports", "api": "API", "mcp": "MCP"}.get(
+        feature, str(feature).capitalize()
+    )
+    msg = f"{label} are not available on the current plan."
+    accept = (request.headers.get("accept") or "").lower()
+    wants_html = "text/html" in accept and "application/json" not in accept.split(",")[0]
+    if wants_html:
+        target = "/reports?tab=downloads" if feature == "exports" else "/"
+        ref = (request.headers.get("referer") or "").strip()
+        if ref:
+            try:
+                from urllib.parse import urlsplit
+
+                parts = urlsplit(ref)
+                if parts.scheme in ("", "http", "https") and parts.netloc in ("", str(request.url.netloc)):
+                    cand = (parts.path or "/") + (("?" + parts.query) if parts.query else "")
+                    if cand.startswith("/") and not cand.startswith("//"):
+                        target = cand
+            except Exception:
+                pass
+        resp = RedirectResponse(url=target, status_code=303)
+        try:
+            deps.add_flash(request, msg, "error")
+            deps.save_session(resp, deps.get_session(request))
+        except Exception:
+            pass
+        return resp
+    return JSONResponse(
+        {"ok": False, "error": "feature_not_allowed", "feature": feature},
+        status_code=403,
+    )
+
+
 def _cloudflare_access_exempt(path: str) -> bool:
     p = str(path or "")
     if p in ("/health", "/healthz", "/readyz", "/favicon.ico", "/robots.txt", "/sitemap.xml"):
@@ -702,6 +767,32 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 request.url.path,
             )
             resp = _demo_guard_response(request, _blocked_action)
+            try:
+                resp.headers["x-request-id"] = request_id
+            except Exception:
+                pass
+            try:
+                if _actor_token is not None and hasattr(services, "reset_current_actor"):
+                    services.reset_current_actor(_actor_token)
+            except Exception:
+                pass
+            if _tenant_token is not None:
+                try:
+                    tenant.reset_current_tenant_id(_tenant_token)
+                except Exception:
+                    pass
+            return resp
+        # P3-7: plan-gated features at production entry points (exports
+        # downloads here; api/mcp/backups are guarded in their routes).
+        _plan_feature = _plan_blocked_feature_for_request(request)
+        if _plan_feature:
+            logger.warning(
+                "web_plan_feature_block feature=%s method=%s path=%s",
+                _plan_feature,
+                request.method,
+                request.url.path,
+            )
+            resp = _plan_feature_response(request, _plan_feature)
             try:
                 resp.headers["x-request-id"] = request_id
             except Exception:

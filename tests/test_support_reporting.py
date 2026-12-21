@@ -44,14 +44,11 @@ def test_support_sanitize_and_helpers(clean_db, monkeypatch):
 def test_support_readiness_doctor_and_collect(clean_db, monkeypatch):
     # avoid network/update side effects in diagnostics/doctor summaries
     monkeypatch.setenv("PM_WEB_SECRET_KEY", "test-secret-key-for-support")
-    try:
-        from app_core import updater
+    from app_core import updater
 
-        monkeypatch.setattr(
-            updater, "get_cached_update_notice", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no network"))
-        )
-    except Exception:
-        pass
+    monkeypatch.setattr(
+        updater, "get_cached_update_notice", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no network"))
+    )
 
     readiness = support._safe_readiness_summary()
     assert "db_initialized" in readiness
@@ -74,12 +71,9 @@ def test_support_readiness_doctor_and_collect(clean_db, monkeypatch):
 
 def test_support_markdown_issue_bundle_and_cli(clean_db, tmp_path, monkeypatch):
     monkeypatch.setenv("PM_WEB_SECRET_KEY", "test-secret-key-for-support")
-    try:
-        from app_core import updater
+    from app_core import updater
 
-        monkeypatch.setattr(updater, "get_cached_update_notice", lambda *a, **k: None)
-    except Exception:
-        pass
+    monkeypatch.setattr(updater, "get_cached_update_notice", lambda *a, **k: None)
 
     diag = {"generated_at": "now", "report_version": 1, "ok": True}
     md = support.format_support_report_markdown(

@@ -127,6 +127,12 @@ async def run_report(request: Request):
 async def analytics_export(request: Request):
     form = await deps.get_form(request)
     deps.require_unlock(request)
+    from app_core import entitlements as _entitlements
+
+    if not _entitlements.feature_allowed("exports"):
+        return flash_redirect(
+            request, "/reports?tab=downloads", "Exports are not available on the current plan.", "error"
+        )
     try:
         from ..form_utils import form_optional_str, form_str
 

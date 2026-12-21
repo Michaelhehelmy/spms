@@ -598,42 +598,23 @@ def test_cash_shifts_night_audit_and_reports_branches(clean_db, monkeypatch):
         },
     )
     conn = db.connect()
-    try:
-        conn.execute(
-            "INSERT OR IGNORE INTO housekeeping_tasks (room_id, task_type, status, priority, due_at) VALUES (1, 'clean', 'pending', 1, datetime('now','localtime'))"
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO room_blocks (room_id, block_type, start_date, end_date, reason, status) VALUES (1, 'OOO', '2000-01-01', '2999-01-01', 'x', 'active')"
-        )
-        conn.commit()
-    except Exception:
-        pass
+    conn.execute(
+        "INSERT OR IGNORE INTO housekeeping_tasks (room_id, task_type, status, priority, due_at) VALUES (1, 'clean', 'pending', 1, datetime('now','localtime'))"
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO room_blocks (room_id, block_type, start_date, end_date, reason, status) VALUES (1, 'OOO', '2000-01-01', '2999-01-01', 'x', 'active')"
+    )
+    conn.commit()
     naid = services.run_night_audit(business_date="2099-01-01", notes="n", run_by="u")
     assert naid
     runs = services.list_night_audit_runs(limit=10)
     assert any(int(r["id"]) == int(naid) for r in runs)
 
-    # reports (best-effort; some may depend on schema/data)
-    try:
-        txt = services.report_housekeeping_ops(day="2099-01-01")
-        assert isinstance(txt, str)
-    except Exception:
-        pass
-    try:
-        txt = services.report_cash_shifts_summary(limit=10)
-        assert isinstance(txt, str)
-    except Exception:
-        pass
-    try:
-        txt = services.report_night_audit_summary(limit=10)
-        assert isinstance(txt, str)
-    except Exception:
-        pass
-    try:
-        txt = services.report_reservation_groups(status="active")
-        assert isinstance(txt, str)
-    except Exception:
-        pass
+    # reports are read-only text summaries and must render on any DB state
+    assert isinstance(services.report_housekeeping_ops(), str)
+    assert isinstance(services.report_cash_shifts_summary(limit=10), str)
+    assert isinstance(services.report_night_audit_summary(limit=10), str)
+    assert isinstance(services.report_reservation_groups(), str)
 
     # reservation group folio and membership branches
     gid = services.create_reservation_group("FolioGrp")

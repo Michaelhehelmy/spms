@@ -20,7 +20,7 @@ from app_core import db, doctor, paths, services, updater
 def _patch_db(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr(paths, "BASE_DIR", tmp_path)
@@ -53,7 +53,7 @@ def fresh(tmp_path, monkeypatch):
     yield tmp_path
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db._conn = None
 
@@ -190,7 +190,7 @@ def test_v8_to_v9_migration_backfill_is_idempotent(tmp_path, monkeypatch):
     finally:
         try:
             db.close()
-        except Exception:
+        except sqlite3.Error:  # closing a test DB must not mask the test result
             pass
         db._conn = None
 
@@ -401,7 +401,7 @@ def test_seed_import_requires_correct_confirmation_on_fresh_db(tmp_path, monkeyp
     exported = services.export_seed_config()
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db._conn = None
     Path(paths.DB_PATH).unlink(missing_ok=True)
@@ -410,7 +410,7 @@ def test_seed_import_requires_correct_confirmation_on_fresh_db(tmp_path, monkeyp
         services.import_seed_config(exported, "secret123", "WRONG CONFIRM")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db._conn = None
 

@@ -1,3 +1,4 @@
+import sqlite3
 import json
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from app_core import db, services, paths
 def temp_db(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr(paths, "BASE_DIR", tmp_path)
@@ -28,7 +29,7 @@ def temp_db(tmp_path, monkeypatch):
     yield tmp_path
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "_conn", None, raising=False)
 

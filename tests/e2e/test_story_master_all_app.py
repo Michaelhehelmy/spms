@@ -263,7 +263,7 @@ def test_story_master_all_app(e2e_server_fresh, page):
             ts = f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
             lines.append(f"{ts} {label}")
         (DEMO_DIR / "00_spms_full_app_demo.chapters.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    except Exception:
+    except OSError:  # chapters file is a demo artifact only
         pass
 
     if getattr(page, "_demo_mode", False) and os.environ.get("E2E_DEMO", "").strip().lower() in {"1", "true", "yes", "on", "demo"}:

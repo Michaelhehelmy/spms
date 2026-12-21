@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import sqlite3
 
 from app_core import db, paths, services, tenant
 
@@ -11,7 +12,7 @@ from app_core import db, paths, services, tenant
 def tenant_env(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path, raising=False)
     monkeypatch.setattr(paths, "DB_PATH", tmp_path / "property_manager.db", raising=False)
@@ -23,10 +24,8 @@ def tenant_env(tmp_path, monkeypatch):
     yield tmp_path
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 def test_request_creates_pending_without_data_file_when_manual_approval(tenant_env, monkeypatch):
     monkeypatch.setenv(tenant.TENANT_REGISTRATION_AUTO_APPROVE_ENV, "0")
     services.init_db()

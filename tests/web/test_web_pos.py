@@ -216,9 +216,10 @@ def test_pos_recipe_management_and_parser(client, monkeypatch):
     )
     assert r.status_code == 200
 
-    monkeypatch.setattr(
-        pr.services, "clear_recipe_components", lambda mid, pw: calls.setdefault("clear", (mid, pw)) or True
-    )
+    def _clear_recipe_components(mid, pw):
+        calls["clear"] = (mid, pw)
+
+    monkeypatch.setattr(pr.services, "clear_recipe_components", _clear_recipe_components)
     r = client.post(
         "/recipes/clear", data={"csrf": token, "menu_item_id": "10", "password": "testpass"}, follow_redirects=True
     )

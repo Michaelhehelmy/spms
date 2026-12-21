@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -24,7 +25,7 @@ _spec.loader.exec_module(trainer)
 def tenant_env(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path, raising=False)
     monkeypatch.setattr(paths, "DB_PATH", tmp_path / "property_manager.db", raising=False)
@@ -44,10 +45,8 @@ def tenant_env(tmp_path, monkeypatch):
     yield tmp_path
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 def _seed_tenant(
     tenant_env, monkeypatch, slug: str, *, unique: str, email: str, consent: bool = True,
     db_only_feedback: bool = False,

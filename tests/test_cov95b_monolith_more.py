@@ -20,16 +20,13 @@ def test_run_night_audit_exception_branches(clean_db, monkeypatch):
     monkeypatch.setattr(m, "get_open_cash_shift", lambda: {"id": 123})
     monkeypatch.setattr(m, "get_cash_shift_reconciliation", lambda sid: (_ for _ in ()).throw(RuntimeError("boom")))
     # housekeeping/blocks/tasks queries may or may not exist; let DB state drive them
-    try:
-        with db.transaction() as conn:
-            conn.execute(
-                "INSERT INTO housekeeping_tasks (room_id, task_type, status, priority, due_at) VALUES (1, 'clean', 'in_progress', 1, datetime('now','localtime'))"
-            )
-            conn.execute(
-                "INSERT OR IGNORE INTO room_blocks (room_id, block_type, start_date, end_date, reason, status) VALUES (1, 'OOS', '2000-01-01', '2999-01-01', 'x', 'active')"
-            )
-    except Exception:
-        pass
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO housekeeping_tasks (room_id, task_type, status, priority, due_at) VALUES (1, 'clean', 'in_progress', 1, datetime('now','localtime'))"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO room_blocks (room_id, block_type, start_date, end_date, reason, status) VALUES (1, 'OOS', '2000-01-01', '2999-01-01', 'x', 'active')"
+        )
     rid = services.run_night_audit(business_date="2099-05-01", notes="", run_by="")
     assert rid
     runs = services.list_night_audit_runs(limit=5)
@@ -85,31 +82,15 @@ def test_reports_and_group_extra_branches(clean_db, monkeypatch):
     assert services.get_reservation_group_membership(rid) in (None, {})
 
     # report_reservation_groups / housekeeping / cash / night audit summaries
-    try:
-        txt = services.report_reservation_groups(status="active")
-        assert isinstance(txt, str)
-    except Exception:
-        pass
-    try:
-        txt = services.report_housekeeping_ops(day=datetime.now().strftime("%Y-%m-%d"))
-        assert isinstance(txt, str)
-    except Exception:
-        pass
+    assert isinstance(services.report_reservation_groups(), str)
+    assert isinstance(services.report_housekeeping_ops(), str)
     # create shift to enrich summaries
     sid = services.open_cash_shift(name="R", opening_float=10)
     services.add_cash_movement(sid, "cash_in", 5)
     services.close_cash_shift(sid, counted_cash=15)
-    try:
-        txt = services.report_cash_shifts_summary(limit=5)
-        assert isinstance(txt, str)
-    except Exception:
-        pass
+    assert isinstance(services.report_cash_shifts_summary(limit=5), str)
     naid = services.run_night_audit(business_date="2099-06-01")
-    try:
-        txt = services.report_night_audit_summary(limit=5)
-        assert isinstance(txt, str)
-    except Exception:
-        pass
+    assert isinstance(services.report_night_audit_summary(limit=5), str)
     assert naid
 
 

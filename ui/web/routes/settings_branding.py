@@ -69,6 +69,19 @@ def _mfa_required() -> bool:
         return False
 
 
+def _feature_denied_redirect(request: Request, feature: str, tab: str = "general"):
+    """P3-7: flash+redirect when the tenant plan denies ``feature``; else None."""
+    from app_core import entitlements as _entitlements
+
+    if _entitlements.feature_allowed(feature):
+        return None
+    label = {"backups": "Backups", "exports": "Exports"}.get(feature, str(feature).capitalize())
+    deps.add_flash(request, f"{label} are not available on the current plan.", "error")
+    r = deps.redirect(f"/settings?tab={tab}")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.get("/unlock")
 def unlock_page(request: Request, next: str = "/"):
     from ui.web.route_utils import safe_local_path
@@ -543,6 +556,9 @@ async def save_settings(request: Request):
 @router.post("/settings/backup")
 async def backup(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
+    denied = _feature_denied_redirect(request, "backups", tab="general")
+    if denied is not None:
+        return denied
     try:
         from app_core.commands import ActionContext, execute_action
 
@@ -987,6 +1003,9 @@ async def settings_users_edit(request: Request, user_id: int):
 async def seed_export(request: Request):
     deps.require_unlock(request)
     form = await deps.get_form(request)
+    denied = _feature_denied_redirect(request, "exports", tab="data")
+    if denied is not None:
+        return denied
     try:
         path = services.export_seed_config()
         name = Path(path).name
@@ -1067,6 +1086,9 @@ async def seed_import(request: Request):
 async def seed_export_inventory_csv(request: Request):
     deps.require_unlock(request)
     form = await deps.get_form(request)
+    denied = _feature_denied_redirect(request, "exports", tab="data")
+    if denied is not None:
+        return denied
     try:
         template = str(form.get("template") or "").strip().lower() in ("1", "true", "yes", "on")
         path = services.export_inventory_seed_csv(template=template)

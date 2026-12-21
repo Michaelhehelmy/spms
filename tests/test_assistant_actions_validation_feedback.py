@@ -418,9 +418,9 @@ def test_feedback_helpers(clean_db, monkeypatch, tmp_path):
     monkeypatch.setenv("ASSISTANT_SKLEARN_MODEL", str(tmp_path / "missing.pkl"))
     feedback._SKLEARN_CACHE = None
     assert feedback._load_sklearn_router() is None
-    assert feedback._predict_intent_ml("hi") in (None, dict(), False) or True  # no crash
+    assert feedback._predict_intent_ml("hi") is None
     monkeypatch.setenv("ASSISTANT_NLU", "setfit")
     monkeypatch.setenv("ASSISTANT_SETFIT_MODEL_DIR", str(tmp_path / "missing-model"))
     feedback._SETFIT_CACHE = None
     assert feedback._load_setfit_router() is None
-    assert feedback._predict_intent_ml("hi") in (None, dict(), False) or True
+    assert feedback._predict_intent_ml("hi") is None

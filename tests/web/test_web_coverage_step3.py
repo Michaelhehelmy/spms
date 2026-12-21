@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -43,7 +44,7 @@ def test_dashboard_and_setup_branches(client):
     # branding not configured -> redirect to setup; setup page then post
     try:
         services.set_setting("branding_configured", "false")
-    except Exception:
+    except sqlite3.Error:
         pass
     set_session(client, unlocked=False)
     r = client.get("/", follow_redirects=False)

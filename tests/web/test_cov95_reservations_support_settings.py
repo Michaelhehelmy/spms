@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import json
 import io
 from datetime import datetime, timedelta
@@ -14,7 +15,7 @@ def _insert_inventory_and_batch():
     if row:
         try:
             inv_id = row["id"]
-        except Exception:
+        except IndexError:
             inv_id = row[0]
     else:
         try:
@@ -34,7 +35,7 @@ def _insert_inventory_and_batch():
                 barcode="RBAR",
                 track_batches=1,
             )
-        except Exception:
+        except sqlite3.Error:
             try:
                 cur = conn.execute(
                     "INSERT INTO inventory (item_name, category, stock_qty, unit, unit_cost, selling_price, low_stock_threshold, overstock_threshold, active, sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier) "
@@ -43,7 +44,7 @@ def _insert_inventory_and_batch():
                 )
                 conn.commit()
                 inv_id = cur.lastrowid
-            except Exception:
+            except sqlite3.Error:
                 inv_id = None
     if not inv_id:
         return None, None
@@ -55,7 +56,7 @@ def _insert_inventory_and_batch():
         )
         conn.commit()
         return int(inv_id), int(cur.lastrowid)
-    except Exception:
+    except sqlite3.Error:
         return int(inv_id), None
 
 
@@ -144,12 +145,9 @@ def test_reservation_quote_modify_and_success_flash_routes(client, monkeypatch):
 def test_support_report_prefill_exception_branch(client, monkeypatch):
     import ui.web.routes.support as sr
 
-    try:
-        import app_core.updater as updater
+    import app_core.updater as updater
 
-        monkeypatch.setattr(updater, "get_cached_update_notice", lambda *a, **k: None)
-    except Exception:
-        pass
+    monkeypatch.setattr(updater, "get_cached_update_notice", lambda *a, **k: None)
 
     # force exception in prefill try block (43-44) without breaking render/session middleware
     class BadSess(dict):

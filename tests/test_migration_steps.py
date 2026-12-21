@@ -404,7 +404,7 @@ def test_legacy_version_upgrades_to_current_via_migrate(tmp_path, monkeypatch, v
 
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "DB_PATH", path)
     monkeypatch.setattr(db, "_conn", None)
@@ -436,7 +436,7 @@ def test_public_migrate_from_intermediate_version(tmp_path, monkeypatch, version
 
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "DB_PATH", path)
     monkeypatch.setattr(db, "_conn", None)
@@ -458,7 +458,7 @@ def test_fresh_database_created_at_current_version(tmp_path, monkeypatch):
     path = tmp_path / "fresh.db"
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "DB_PATH", path)
     monkeypatch.setattr(db, "_conn", None)

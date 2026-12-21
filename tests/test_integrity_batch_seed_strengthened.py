@@ -11,7 +11,7 @@ from app_core import db, paths, services
 def temp_db(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr(paths, "BASE_DIR", tmp_path)
@@ -31,7 +31,7 @@ def temp_db(tmp_path, monkeypatch):
     yield tmp_path
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db._conn = None
 
@@ -77,7 +77,7 @@ def test_v9_backfill_behavior_and_idempotent(tmp_path, monkeypatch):
     # Simulate pre-v9 DB with stock but no batch tables/columns, then migrate and rerun.
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr(paths, "BASE_DIR", tmp_path)

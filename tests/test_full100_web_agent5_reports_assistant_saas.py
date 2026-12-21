@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import secrets
+import sqlite3
 import sys
 import types
 from datetime import datetime, timedelta, timezone
@@ -25,7 +26,7 @@ def _serializer():
 def web_env(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setenv("PM_WEB_SECRET_KEY", "test-secret")
     test_db = tmp_path / "test.db"
@@ -48,14 +49,11 @@ def web_env(tmp_path, monkeypatch):
     (export_dir / "analytics").mkdir(parents=True, exist_ok=True)
     services._session["unlocked"] = False
     services._session["last_activity"] = None
-    try:
-        services.set_language("en")
-    except Exception:
-        pass
+    services.set_language("en")
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
     services.init_db()
     services.set_super_password("testpass")
@@ -63,20 +61,18 @@ def web_env(tmp_path, monkeypatch):
         services.set_setting("branding_configured", "true")
         services.set_setting("business_name", "Test Property")
         services.set_setting("assistant_require_unlock", "false")
-    except Exception:
+    except sqlite3.Error:
         pass
     yield {"tmp_path": tmp_path}
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 @pytest.fixture
 def client(web_env):
     from ui.web.server import create_app
@@ -87,10 +83,7 @@ def client(web_env):
 
 def _set_session(client: TestClient, unlocked: bool = False, extra: dict | None = None) -> str:
     token = secrets.token_urlsafe(24)
-    try:
-        client.cookies.clear()
-    except Exception:
-        pass
+    client.cookies.clear()
     data = {"csrf": token, "unlocked": unlocked, "flashes": []}
     if extra:
         data.update(extra)

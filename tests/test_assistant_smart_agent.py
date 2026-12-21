@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import app_core.assistant.policy as policy
 import app_core.assistant.memory as memory
@@ -52,7 +53,7 @@ def test_policy_property_rules_and_audit(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     d = policy.evaluate(message="add item", intent="propose_add_pos_item", action_type="propose_add_pos_item")
@@ -69,7 +70,7 @@ def test_memory_load_update_clear(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     ctx = {"session_id": "sess1", "actor_user_id": 1}
@@ -93,7 +94,7 @@ def test_model_ops_catalog_eval_select(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     cat = model_ops.get_catalog()
@@ -122,7 +123,7 @@ def test_model_ops_upsert_verify_delete(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     p = tmp_path / "m.gguf"
@@ -154,7 +155,7 @@ def test_catalog_availability_reasons(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     # uninstalled model should be unavailable
@@ -187,7 +188,7 @@ def test_install_register_path_validation(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     # path outside approved dirs should be rejected in normal mode; in pytest tmp is allowed by escape hatch
@@ -205,7 +206,7 @@ def test_memory_ttl_redaction_and_hydration(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     ctx = {"session_id": "sess2", "actor_user_id": 1}
@@ -237,7 +238,7 @@ def test_model_verify_checksum_mismatch_and_delete_builtin(monkeypatch, tmp_path
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db.migrate()
     p = tmp_path / "m.gguf"

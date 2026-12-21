@@ -109,11 +109,8 @@ def test_housekeeping_edge_branches(client, monkeypatch):
     t4 = services.create_housekeeping_task(
         room_id, task_type="other", priority="low", assignee="d", due_at="not-a-date", notes="bad"
     )
-    # mark one completed so overdue flag branch for non-open statuses is exercised
-    try:
-        services.update_housekeeping_task_status(t2, "completed")
-    except Exception:
-        pass
+    # mark one done so overdue flag branch for non-open statuses is exercised
+    services.update_housekeeping_task_status(t2, "done")
 
     r = client.get("/housekeeping?status=&block_status=active")
     assert r.status_code == 200

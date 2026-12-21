@@ -87,14 +87,14 @@ def test_services_init_alias_branches(monkeypatch):
         elif hasattr(m, "net_types"):
             try:
                 delattr(m, "net_types")
-            except Exception:
+            except AttributeError:
                 pass
         if had__net:
             monkeypatch.setattr(m, "_net_types", old__net, raising=False)
         elif hasattr(m, "_net_types"):
             try:
                 delattr(m, "_net_types")
-            except Exception:
+            except AttributeError:
                 pass
         importlib.reload(svc)
 

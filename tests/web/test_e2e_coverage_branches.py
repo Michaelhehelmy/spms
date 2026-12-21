@@ -168,12 +168,8 @@ def test_reservation_services_discounts_packages_and_groups(client):
     rid = services.create_reservation("Extras Guest", "Direct", room1, None, 100.0, ci, co, 0.0)
 
     # service catalog item for extras
-    try:
-        svc_id = services.add_service_catalog_item(
-            "Laundry", category="service", unit_price=25.0, tax_rate=0.0, active=1
-        )
-    except Exception:
-        svc_id = None
+    svc_id = services.create_service_catalog_item("Laundry", category="service", unit_price=25.0)
+    assert svc_id
 
     # add ad-hoc service and void
     r = _post(
@@ -209,13 +205,9 @@ def test_reservation_services_discounts_packages_and_groups(client):
     if dl:
         _post(client, f"/reservations/{rid}/discounts/{int(dl['id'])}/void", {"password": "testpass"}, unlocked=True)
 
-    # package apply/void if supported
-    pkg_id = None
-    try:
-        if hasattr(services, "create_package"):
-            pkg_id = services.create_package("TestPkg", description="pkg", price=20.0, active=1)
-    except Exception:
-        pkg_id = None
+    # package apply/void
+    pkg_id = services.create_package("TestPkg", description="pkg")
+    assert pkg_id
     if pkg_id:
         _post(client, f"/reservations/{rid}/packages/apply", {"package_id": str(pkg_id), "notes": "n"})
         rp = (
@@ -320,12 +312,9 @@ def test_accounting_web_routes_and_errors(client):
 
     # shifts: open, movement, close, error paths
     # close any existing open shift to allow opening a fresh one in this test context
-    try:
-        os_ = services.get_open_cash_shift()
-        if os_:
-            services.close_cash_shift(int(os_["id"]), counted_cash=0, notes="test reset")
-    except Exception:
-        pass
+    os_ = services.get_open_cash_shift()
+    if os_:
+        services.close_cash_shift(int(os_["id"]), counted_cash=0, notes="test reset")
     _post(client, "/accounting/shifts/open", {"name": "CovShift", "opening_float": "50", "notes": ""}, unlocked=True)
     sh = services.get_open_cash_shift()
     assert sh is not None

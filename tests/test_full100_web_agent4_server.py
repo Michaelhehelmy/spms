@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import sqlite3
 import types
 
 import pytest
@@ -41,7 +42,7 @@ def _make_request(path="/", method="GET", headers=None):
 def web_env(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setenv("PM_WEB_SECRET_KEY", "test-secret")
     test_db = tmp_path / "test.db"
@@ -64,40 +65,32 @@ def web_env(tmp_path, monkeypatch):
     (export_dir / "analytics").mkdir(parents=True, exist_ok=True)
     services._session["unlocked"] = False
     services._session["last_activity"] = None
-    try:
-        services.set_language("en")
-    except Exception:
-        pass
+    services.set_language("en")
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
     services.init_db()
     services.set_super_password("testpass")
     try:
         services.set_setting("branding_configured", "true")
         services.set_setting("business_name", "Test Property")
-    except Exception:
+    except sqlite3.Error:
         pass
     yield
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 def _set_session(client: TestClient, unlocked: bool = False, extra: dict | None = None) -> str:
     token = secrets.token_urlsafe(24)
-    try:
-        client.cookies.clear()
-    except Exception:
-        pass
+    client.cookies.clear()
     data = {"csrf": token, "unlocked": unlocked, "flashes": []}
     if extra:
         data.update(extra)
@@ -194,10 +187,7 @@ def test_create_app_startup_exceptions_and_optional_router_failures(web_env, mon
     def flaky_include(self, router, *a, **k):
         name = getattr(router, "prefix", "") or ""
         # assistant router is included; detect by routes containing /assistant
-        try:
-            paths = [getattr(r, "path", "") for r in getattr(router, "routes", [])]
-        except Exception:
-            paths = []
+        paths = [getattr(r, "path", "") for r in getattr(router, "routes", [])]
         if any(p.startswith("/assistant") for p in paths) and seen["assistant"] == 0:
             seen["assistant"] += 1
             raise RuntimeError("assistant include boom")

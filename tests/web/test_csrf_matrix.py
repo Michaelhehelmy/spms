@@ -90,7 +90,7 @@ def test_tokenless_mutations_are_rejected(client, route_inventory, web_app):
         detail = ""
         try:
             detail = str((response.json() or {}).get("detail") or "")
-        except Exception:
+        except ValueError:  # non-JSON body
             detail = response.text[:120]
         allowed = CSRF_ALLOWED_NON_400.get((method, path))
         if allowed is not None:

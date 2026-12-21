@@ -165,8 +165,6 @@ def test_nlu_rule_and_semantic_paths(monkeypatch):
         assert isinstance(out, dict)
         assert "intent" in out
 
-    assert True
-
 
 def test_engine_execute_paths(monkeypatch, clean_db):
     # basic execute single

@@ -9,10 +9,7 @@ from app_core.assistant import actions
 
 def _seed_reservation_and_item(clean_db):
     # clean_db fixture provides initialized DB; ensure unlocked for service operations.
-    try:
-        services.unlock_session("testpass")
-    except Exception:
-        pass
+    assert services.unlock_session("testpass") is True
 
     conn = db.connect()
     # Seed inventory item

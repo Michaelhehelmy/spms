@@ -21,7 +21,7 @@ def _fresh_db(tmp_path, monkeypatch):
     """Create a fresh isolated DB environment (schema not initialized yet)."""
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     test_db = tmp_path / "test.db"
     monkeypatch.setattr(db, "DB_PATH", test_db)
@@ -422,8 +422,8 @@ def test_report_housekeeping_ops_normal_and_exception_paths(clean_db, monkeypatc
                VALUES (?,?,?,?,?,'active',datetime('now','localtime'))""",
             (room_id, "2026-01-01", "2026-01-02", "OOO", "paint"),
         )
-    except Exception:
-        # schema may differ; try alternative
+    except sqlite3.OperationalError:
+        # older schema without block_type; try alternative
         conn.execute(
             """INSERT INTO room_blocks (room_id, start_date, end_date, reason, status, created_at)
                VALUES (?,?,?,?, 'active', datetime('now','localtime'))""",
@@ -482,7 +482,7 @@ def test_report_housekeeping_ops_partial_exception_fallbacks(clean_db, monkeypat
                VALUES (?,?,?,?,?,'active',datetime('now','localtime'))""",
             (room_id, "2026-05-01", "2026-05-02", "OOS", "repair"),
         )
-    except Exception:
+    except sqlite3.OperationalError:
         conn.execute(
             """INSERT INTO room_blocks (room_id, start_date, end_date, reason, status, created_at)
                VALUES (?,?,?,?, 'active', datetime('now','localtime'))""",

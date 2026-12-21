@@ -277,7 +277,7 @@ def fresh_conn(tmp_path, monkeypatch):
     """Empty file migrated by the public db.migrate() to SCHEMA_VERSION."""
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     data_dir = tmp_path / "fresh-data"
     monkeypatch.setattr(paths, "DATA_DIR", data_dir, raising=False)

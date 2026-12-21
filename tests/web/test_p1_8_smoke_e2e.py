@@ -311,6 +311,6 @@ def test_csrf_rejected_for_smoke_mutation(client):
     # JSON detail payload is acceptable for blocked unsafe request
     try:
         detail = json.dumps(r.json())
-    except Exception:
+    except ValueError:  # non-JSON body
         detail = r.text
     assert "csrf" in detail.lower() or r.status_code in (400, 403)

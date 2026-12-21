@@ -353,6 +353,11 @@ def test_chat_main_branches(monkeypatch):
         return None
     fake_mem.update_after_chat = _update_after_chat
     monkeypatch.setitem(sys.modules, "app_core.assistant.memory", fake_mem)
+    # `from . import memory` resolves the package attribute when the real module
+    # was already imported, so patch that too (deterministic under any order).
+    import app_core.assistant as _assistant_pkg
+
+    monkeypatch.setattr(_assistant_pkg, "memory", fake_mem, raising=False)
 
     fake_policy = types.ModuleType("app_core.assistant.policy")
     fake_policy.evaluate = lambda **k: {"effect": "deny", "reason": "Nope", "matched_rule_id": "r1", "sensitive": True, "requires_confirmation": False}
@@ -367,9 +372,9 @@ def test_chat_main_branches(monkeypatch):
     out2 = runtime.chat("check balance", ui_context={"session_id": "s1"})
     assert out2["source"] == "policy_deny"
     assert out2["policy"]["effect"] == "deny"
-    # merged slot remained available (not overwritten) but ensure no crash; slots were passed through
+    # memory slots merge in without overwriting slots already extracted from the message
     assert isinstance(out2.get("slots"), dict)
-    assert out2["slots"].get("guest_id") in (7, None) or "guest_id" in out2["slots"] or True
+    assert out2["slots"].get("guest_id") == 7
 
     # policy exception fallback (801-802) + compound path
     import app_core.assistant.policy as real_policy2

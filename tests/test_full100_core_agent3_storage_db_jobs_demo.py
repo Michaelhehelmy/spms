@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -34,7 +35,7 @@ def test_db_fresh_schema_migration_failure_rolls_back_and_retries(tmp_path, monk
     monkeypatch.setattr(db, "DB_PATH", db_path)
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "_conn", None)
 

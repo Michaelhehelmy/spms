@@ -515,6 +515,16 @@ def create_fastapi_router(*, server: MCPServer | None = None, prefix: str = "/mc
             provided = str(x_mcp_token).strip()
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=401, detail="Invalid MCP token")
+        # P3-7: the MCP surface is a plan-gated feature. The token above stays
+        # mandatory; this additionally enforces the tenant's subscription plan
+        # (local mode is unrestricted). Deny with the API error shape.
+        from app_core import entitlements as _entitlements
+
+        if not _entitlements.feature_allowed("mcp"):
+            raise HTTPException(
+                status_code=403,
+                detail={"ok": False, "error": "feature_not_allowed", "feature": "mcp"},
+            )
         return {"client": request.client.host if request.client else "", "transport": "http"}
 
     @router.get("/status")

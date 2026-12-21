@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 from pathlib import Path
 
 from app_core import db, services, updater
@@ -45,8 +46,9 @@ def test_guest_detail_enriches_batches(client, monkeypatch):
             c.commit()
             batch_id = int(c.execute("SELECT id FROM inventory_batches ORDER BY id DESC LIMIT 1").fetchone()["id"])
             break
-        except Exception:
-            pass
+        except sqlite3.Error:
+            # first statement may not match this schema version; try the next
+            c.rollback()
     if not batch_id:
         row = c.execute("SELECT id FROM inventory_batches ORDER BY id DESC LIMIT 1").fetchone()
         batch_id = int(row["id"]) if row else 1
@@ -110,11 +112,9 @@ def test_unlock_lock_recovery_and_settings_branches(client, monkeypatch):
         {"code": "ok", "new_password": "newpass123", "confirm_password": "newpass123", "next": "/"},
     )
     assert goodrec.status_code in (302, 303)
-    # restore test password for subsequent operations
-    try:
-        services.set_super_password("testpass")
-    except Exception:
-        pass
+    # restore test password for subsequent operations (the recovery flow above
+    # already replaced it, so this is the privileged overwrite path)
+    services.reset_super_password("testpass", reason="test-restore")
 
     # settings page with exception branches in demo_presets/update_local
     monkeypatch.setattr(services, "list_demo_data_presets", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
@@ -220,11 +220,8 @@ def test_reports_and_support_small_branches(client, monkeypatch, tmp_path):
     # (client fixture provides env; locate dirs via services paths if set)
     from app_core import paths
 
-    try:
-        (paths.EXPORT_DIR / "sample.txt").write_text("x", encoding="utf-8")
-        (paths.INVOICE_DIR / "inv1.txt").write_text("x", encoding="utf-8")
-    except Exception:
-        pass
+    (paths.EXPORT_DIR / "sample.txt").write_text("x", encoding="utf-8")
+    (paths.INVOICE_DIR / "inv1.txt").write_text("x", encoding="utf-8")
     set_session(client, unlocked=True)
     r = client.get("/reports?tab=downloads")
     assert r.status_code == 200

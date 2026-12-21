@@ -22,23 +22,19 @@ def test_pos_inventory_helpers_and_page_branches(client, monkeypatch):
     # _batch_trace branches (not found / by id / by lot / exception)
     assert pr._batch_trace() == {}
     assert pr._batch_trace(lot_code="NOPE").get("lot_code") == "NOPE"
-    # insert a batch row if possible for positive lookup; otherwise just exercise paths
-    try:
-        inv_id = db.connect().execute("SELECT id FROM inventory ORDER BY id LIMIT 1").fetchone()
-        inv_id = inv_id["id"] if inv_id else None
-    except Exception:
-        inv_id = None
+    # insert a batch row for positive lookup
+    inv_row = db.connect().execute("SELECT id FROM inventory ORDER BY id LIMIT 1").fetchone()
+    inv_id = inv_row["id"] if inv_row else None
     if inv_id:
-        try:
-            services.receive_inventory_batch(int(inv_id), 1, 1.0, lot_code="LOT-TST", expiry_date="2099-12-31", password="testpass")
-            row = db.connect().execute("SELECT id, lot_code FROM inventory_batches ORDER BY id DESC LIMIT 1").fetchone()
-            if row:
-                t1 = pr._batch_trace(batch_id=row["id"])
-                t2 = pr._batch_trace(lot_code=row["lot_code"])
-                assert t1.get("batch_id") == row["id"]
-                assert t2.get("lot_code") == row["lot_code"]
-        except Exception:
-            pass
+        services.receive_inventory_batch(
+            int(inv_id), 1, 1.0, reference="LOT-TST", expiry_date="2099-12-31", password="testpass"
+        )
+        row = db.connect().execute("SELECT id, lot_code FROM inventory_batches ORDER BY id DESC LIMIT 1").fetchone()
+        if row:
+            t1 = pr._batch_trace(batch_id=row["id"])
+            t2 = pr._batch_trace(lot_code=row["lot_code"])
+            assert t1.get("batch_id") == row["id"]
+            assert t2.get("lot_code") == row["lot_code"]
 
     # simulate DB error in _batch_trace
     real_execute = db.connect().execute

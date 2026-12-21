@@ -1,3 +1,4 @@
+import sqlite3
 import pytest
 from app_core import db, services, paths
 
@@ -6,7 +7,7 @@ from app_core import db, services, paths
 def temp_db(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr(paths, "BASE_DIR", tmp_path)
@@ -20,7 +21,7 @@ def temp_db(tmp_path, monkeypatch):
     yield tmp_path
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "_conn", None, raising=False)
 
@@ -62,7 +63,7 @@ def test_seeded_inventory_has_consistent_batches(temp_db):
 def test_db_is_initialized_reflects_connection_state(temp_db):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db._conn = None
     assert db.is_initialized() is False

@@ -40,7 +40,7 @@ try:  # pragma: no cover - environment dependent
     import playwright  # noqa: F401
 
     PLAYWRIGHT_AVAILABLE = True
-except Exception:  # pragma: no cover - environment dependent
+except ImportError:  # pragma: no cover - environment dependent
     PLAYWRIGHT_AVAILABLE = False
 
 collect_ignore_glob: list[str] = []
@@ -74,12 +74,9 @@ def is_demo_mode(request=None) -> bool:
     if E2E_DEMO:
         return True
     if request is not None:
-        try:
-            for mark in ("demo", "story"):
-                if request.node.get_closest_marker(mark):
-                    return True
-        except Exception:
-            pass
+        for mark in ("demo", "story"):
+            if request.node.get_closest_marker(mark):
+                return True
     return False
 
 
@@ -100,14 +97,14 @@ def _wait_health(base_url: str, timeout: float = 90.0, log_file: Path | None = N
             with urllib.request.urlopen(base_url + "/healthz", timeout=2) as resp:
                 if resp.status == 200:
                     return
-        except Exception:
+        except OSError:  # server not up yet (URLError/ConnectionError are OSError)
             pass
         time.sleep(0.25)
     tail = ""
     if log_file and log_file.exists():
         try:
             tail = "\n--- server.log tail ---\n" + log_file.read_text(encoding="utf-8", errors="replace")[-4000:]
-        except Exception:
+        except OSError:
             pass
     raise RuntimeError(f"Server did not become healthy at {base_url}{tail}")
 
@@ -351,6 +348,7 @@ def context(browser, request):
     try:
         yield ctx
     finally:
+        # Teardown: never fail a test because the browser/pipe already died.
         try:
             ctx.tracing.stop(path=str(art / "trace.zip"))
         except Exception:
@@ -376,11 +374,11 @@ def page(request, context):
         if getattr(request.node, "_e2e_failed", False):
             try:
                 p.screenshot(path=str(ARTIFACTS / request.node.name / "screenshot.png"), full_page=True)
-            except Exception:
+            except Exception:  # best-effort failure artifact
                 pass
         try:
             p.close()
-        except Exception:
+        except Exception:  # teardown: the page/browser may already be gone
             pass
         try:
             vid = p.video
@@ -411,7 +409,7 @@ def page(request, context):
                                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
                                 if r.returncode == 0 and tmp.exists():
                                     tmp.replace(out)
-                            except Exception:
+                            except (OSError, subprocess.SubprocessError):
                                 pass
                             finally:
                                 if tmp.exists():
@@ -427,9 +425,9 @@ def page(request, context):
                             try:
                                 if dst.exists() and low.exists():
                                     dst.unlink()
-                            except Exception:
+                            except OSError:
                                 pass
-        except Exception:
+        except Exception:  # best-effort demo-video post-processing
             pass
 
 
@@ -459,7 +457,7 @@ def record_video(page, name: str, *, trim_start: float = 0.0, speed: float = 1.0
     page.wait_for_timeout(300)
     try:
         page.wait_for_load_state("domcontentloaded", timeout=5000)
-    except Exception:
+    except Exception:  # optional wait: recording proceeds even if the load event was missed
         pass
     page._demo_video = (name, float(trim_start), float(speed))
     return str(DEMO_DIR / f"{name}.webm")
@@ -541,11 +539,11 @@ def demo_install_cursor(page) -> None:
     }"""
     try:
         page.add_init_script(script)
-    except Exception:
+    except Exception:  # best-effort demo instrumentation
         pass
     try:
         page.evaluate(script)
-    except Exception:
+    except Exception:  # best-effort demo instrumentation
         pass
 
 
@@ -630,7 +628,7 @@ def setup_app(page, e2e_server):
             if notice.count() > 0 and notice.first.is_visible():
                 notice.first.click()
                 page.wait_for_load_state("domcontentloaded")
-        except Exception:
+        except Exception:  # the notice is optional UI
             pass
         page.fill('input[name="display_name"]', name)
         page.fill('input[name="tagline"]', "E2E property")

@@ -42,10 +42,7 @@ def test_sync_refreshes_and_prunes_legacy_rows(clean_db):
     assert after["name"] == "Renamed"
 
     for table in ("inventory_logs", "inventory_batches"):
-        try:
-            conn.execute(f"DELETE FROM {table} WHERE item_id=?", (inv_id,))
-        except Exception:
-            pass
+        conn.execute(f"DELETE FROM {table} WHERE item_id=?", (inv_id,))
     conn.execute("DELETE FROM inventory WHERE id=?", (inv_id,))
     conn.commit()
     products.sync_catalog_from_legacy(conn)

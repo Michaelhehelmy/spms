@@ -93,11 +93,9 @@ def test_reservation_groups(clean_db):
     groups = services.list_reservation_groups(status="active")
     assert any(g["id"] == gid for g in groups)
 
-    # duplicate add is typically ignored/no-op or raises depending impl; handle both
-    try:
+    # duplicate membership is rejected with a business error
+    with pytest.raises(ValueError, match="already in a group"):
         services.add_reservation_to_group(gid, r1)
-    except Exception:
-        pass
 
     services.remove_reservation_from_group(gid, r2)
     grp = services.get_reservation_group(gid)

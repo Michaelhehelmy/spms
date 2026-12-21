@@ -67,7 +67,7 @@ def create_super_password(page, base: str, password: str = TEST_PASSWORD):
     ensure_demo_ready(page)
     try:
         page.wait_for_url(lambda u: "/recovery-codes" in u, timeout=3000)
-    except Exception:
+    except Exception:  # optional redirect: the url check below handles both outcomes
         pass
     if "/recovery-codes" in page.url:
         page.get_by_role("link", name="Continue").click()

@@ -1,6 +1,7 @@
 """Fixtures: fresh DB + password per test (restructured package)."""
 
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -54,9 +55,8 @@ def clean_db(tmp_path):
     mp = pytest.MonkeyPatch()
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
     test_db = tmp_path / "test.db"
     mp.setattr(db, "DB_PATH", test_db)
     mp.setattr(paths, "DB_PATH", test_db)
@@ -79,7 +79,7 @@ def clean_db(tmp_path):
 
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     mp.undo()
 
@@ -105,7 +105,7 @@ def _restore_global_tool_registry():
         from app_core.assistant import tool_registry
 
         saved = dict(tool_registry.REGISTRY._handlers)
-    except Exception:
+    except (ImportError, AttributeError):
         saved = None
     yield
     if saved is not None:
@@ -114,7 +114,7 @@ def _restore_global_tool_registry():
 
             tool_registry.REGISTRY._handlers.clear()
             tool_registry.REGISTRY._handlers.update(saved)
-        except Exception:
+        except (ImportError, AttributeError):  # registry may be swapped out by a test
             pass
 
 

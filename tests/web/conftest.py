@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -39,9 +40,8 @@ def web_env(tmp_path, monkeypatch):
     """Isolated DB/paths for web tests (no module-level app DB state)."""
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
     test_db = tmp_path / "test.db"
     export_dir = tmp_path / "exports"
     invoice_dir = tmp_path / "invoices"
@@ -66,18 +66,13 @@ def web_env(tmp_path, monkeypatch):
 
     services._session["unlocked"] = False
     services._session["last_activity"] = None
-    try:
-        services.set_language("en")
-    except Exception:
-        pass
-
+    services.set_language("en")
     # Reset in-process web auth rate-limit buckets for deterministic tests.
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
-
     services.init_db()
     services.set_super_password("testpass")
     # Keep dashboard accessible in most web tests; setup-wizard behavior is covered separately.
@@ -85,9 +80,8 @@ def web_env(tmp_path, monkeypatch):
         services.set_setting("branding_configured", "true")
         if not str(services.get_setting("business_name", "") or "").strip():
             services.set_setting("business_name", "Test Property")
-    except Exception:
+    except sqlite3.Error:
         pass
-
     yield {
         "tmp_path": tmp_path,
         "db_path": test_db,
@@ -98,15 +92,12 @@ def web_env(tmp_path, monkeypatch):
     try:
         deps._LOGIN_ATTEMPTS.clear()
         deps._SENSITIVE_ATTEMPTS.clear()
-    except Exception:
+    except AttributeError:  # rate-limit buckets are reset best-effort
         pass
-
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
-
-
 @pytest.fixture
 def web_app(web_env):
     from ui.web.server import create_app
@@ -157,9 +148,6 @@ def make_session_cookie(unlocked: bool = False, csrf: str | None = None, extra: 
 def set_session(client: TestClient, unlocked: bool = False, csrf: str | None = None, extra: dict | None = None) -> str:
     token = csrf or secrets.token_urlsafe(24)
     # Avoid duplicate pm_session cookies (path/domain variants) causing httpx CookieConflict.
-    try:
-        client.cookies.clear()
-    except Exception:
-        pass
+    client.cookies.clear()
     client.cookies.set(deps.SESSION_COOKIE, make_session_cookie(unlocked=unlocked, csrf=token, extra=extra))
     return token

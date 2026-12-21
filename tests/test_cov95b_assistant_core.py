@@ -85,12 +85,9 @@ def test_runtime_talking_rephrase_data_str_exception_and_chat_paths(monkeypatch)
     try:
         # patch both local binding and package-level getter target
         monkeypatch.setattr(runtime, "_local_llm_generate", lambda *a, **k: "polished")
-        try:
-            import app_core.assistant as _pkg
+        import app_core.assistant as _pkg
 
-            monkeypatch.setattr(_pkg, "_local_llm_generate", lambda *a, **k: "polished", raising=False)
-        except Exception:
-            pass
+        monkeypatch.setattr(_pkg, "_local_llm_generate", lambda *a, **k: "polished", raising=False)
         out = runtime.talking_rephrase("q", {"answer": "a", "data": {"x": 1}}, config={"enabled": True})
         assert out in ("polished", "a")  # polished if local gen path used, else fallback
         assert seen["boom"] >= 1
@@ -138,28 +135,20 @@ def test_runtime_talking_rephrase_data_str_exception_and_chat_paths(monkeypatch)
         "_execute_single",
         lambda *a, **k: {"ok": True, "intent": "property_stats", "answer": "Core", "tools_used": [], "data": {}},
     )
-    try:
-        import app_core.assistant as _pkgmod
+    import app_core.assistant as _pkgmod
 
-        monkeypatch.setattr(_pkgmod, "talking_rephrase", lambda *a, **k: "Friendly", raising=False)
-    except Exception:
-        pass
+    monkeypatch.setattr(_pkgmod, "talking_rephrase", lambda *a, **k: "Friendly", raising=False)
     monkeypatch.setattr(runtime, "talking_rephrase", lambda *a, **k: "Friendly")
     out = runtime.chat("stats", ui_context={})
     assert out["answer"] == "Friendly"
     assert out["talking_model"] == "deterministic"
     # line 377: else branch (not polished / other modes) can be hit when mode core
-    try:
-        import app_core.assistant as _pkgmod
-
-        monkeypatch.setattr(
-            _pkgmod,
-            "_llm_config",
-            lambda: {"enabled": False, "response_mode": "core", "local_available": False},
-            raising=False,
-        )
-    except Exception:
-        pass
+    monkeypatch.setattr(
+        _pkgmod,
+        "_llm_config",
+        lambda: {"enabled": False, "response_mode": "core", "local_available": False},
+        raising=False,
+    )
     monkeypatch.setattr(
         runtime, "_llm_config", lambda: {"enabled": False, "response_mode": "core", "local_available": False}
     )

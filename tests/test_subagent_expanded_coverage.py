@@ -1,4 +1,3 @@
-import inspect
 import json
 import sqlite3
 from datetime import datetime, timedelta
@@ -14,14 +13,14 @@ def _safe_init_db():
     conn = db.connect()
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-    except Exception:
+    except sqlite3.Error:
         version = 0
     if version == 0:
         conn.executescript(db._SCHEMA)
         conn.execute(f"PRAGMA user_version={db.SCHEMA_VERSION}")
         try:
             conn.commit()
-        except Exception:
+        except sqlite3.Error:
             pass
     else:
         # best-effort upgrade path
@@ -32,17 +31,13 @@ def _safe_init_db():
                 conn.execute(f"PRAGMA user_version={db.SCHEMA_VERSION}")
                 try:
                     conn.commit()
-                except Exception:
+                except sqlite3.Error:
                     pass
             else:
                 raise
     try:
-        services._ensure_default_settings()
-    except Exception:
-        pass
-    try:
         services._seed_defaults()
-    except Exception:
+    except sqlite3.Error:
         pass
 
 
@@ -50,7 +45,7 @@ def _safe_init_db():
 def fresh_db(tmp_path, monkeypatch):
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     test_db = tmp_path / "property_manager.db"
     monkeypatch.setattr(db, "DB_PATH", test_db)
@@ -64,13 +59,10 @@ def fresh_db(tmp_path, monkeypatch):
     monkeypatch.setattr(services, "INVOICE_DIR", tmp_path / "exports" / "invoices", raising=False)
     monkeypatch.setattr(services, "ANALYTICS_EXPORT_DIR", tmp_path / "exports" / "analytics", raising=False)
     monkeypatch.setattr(services, "_session", {"unlocked": False, "last_activity": None}, raising=False)
-    try:
-        services.set_language("en")
-    except Exception:
-        pass
+    services.set_language("en")
     try:
         paths.ensure_data_dirs()
-    except Exception:
+    except OSError:
         (tmp_path / "exports").mkdir(parents=True, exist_ok=True)
         (tmp_path / "exports" / "invoices").mkdir(parents=True, exist_ok=True)
     _safe_init_db()
@@ -82,7 +74,7 @@ def fresh_db(tmp_path, monkeypatch):
     yield tmp_path
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db._conn = None
 
@@ -95,10 +87,10 @@ def _ensure_password():
                 "DELETE FROM app_metadata WHERE key IN ('super_password_hash','super_password_salt','failed_attempts','lockout_until','recovery_codes')"
             )
         services.set_super_password("secret123")
-    except Exception:
+    except sqlite3.Error:
         try:
             services.set_super_password("secret123")
-        except Exception:
+        except sqlite3.Error:
             pass
 
 
@@ -203,7 +195,7 @@ def test_migrate_v8_to_v9_backfill_idempotent_no_duplicates(tmp_path, monkeypatc
     _make_pre_v9_db_v8(p)
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     monkeypatch.setattr(db, "DB_PATH", p)
     monkeypatch.setattr(db, "_conn", None)
@@ -539,7 +531,7 @@ def test_seed_export_import_roundtrip_v2_fields(fresh_db):
     # reset DB in-place (same patched paths)
     try:
         db.close()
-    except Exception:
+    except sqlite3.Error:  # closing a test DB must not mask the test result
         pass
     db._conn = None
     Path(paths.DB_PATH).unlink(missing_ok=True)
@@ -629,26 +621,9 @@ def test_integrity_detects_batch_stock_issues(fresh_db):
     integ4 = services.verify_ledger_integrity()
     assert "issues" in integ4 and "warnings" in integ4
 
-    # "reconciling issues" - app may provide repair helpers; if present ensure callable/read-only safe.
-    # Try common names defensively.
-    for name in ("reconcile_inventory_batches", "repair_stock_batch_drift", "fix_inventory_batch_drift"):
-        fn = getattr(services, name, None)
-        if callable(fn):
-            try:
-                params = list(inspect.signature(fn).parameters.values())
-                positional = [
-                    param
-                    for param in params
-                    if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-                ]
-                required_first = bool(positional and positional[0].default is inspect.Parameter.empty)
-                if required_first:
-                    fn("secret123")
-                else:
-                    fn()  # best-effort if exists
-            except Exception:
-                # reconciliation helper existence is environment-specific; integrity detection above is the core contract
-                pass
+    # No reconciliation/repair helper exists on the services facade today; the
+    # integrity detection asserted above is the contract. (Previously this loop
+    # swallowed every error from hypothetical helpers and proved nothing.)
 
 
 # -------------------- doctor/health and web update/authz helpers --------------------

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json
 import os
+import sqlite3
 import pytest
 from app_core import db
 from app_core.services import _monolith as m
@@ -61,7 +62,7 @@ class _CursorWrap:
             return None
         try:
             return _DictRow(dict(r))
-        except Exception:
+        except (TypeError, ValueError):
             return r
     def fetchall(self):
         rows = self._c.fetchall()
@@ -69,7 +70,7 @@ class _CursorWrap:
         for r in rows:
             try:
                 out.append(_DictRow(dict(r)))
-            except Exception:
+            except (TypeError, ValueError):
                 out.append(r)
         return out
 
@@ -82,12 +83,12 @@ class _Tx:
         if exc_type:
             try:
                 self.conn._c.rollback()
-            except Exception:
+            except sqlite3.Error:
                 pass
         else:
             try:
                 self.conn._c.commit()
-            except Exception:
+            except sqlite3.Error:
                 pass
         return False
 

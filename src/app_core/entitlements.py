@@ -469,6 +469,22 @@ def require_feature(feature: str, mode: str | None = None) -> dict[str, Any]:
     return info
 
 
+def feature_allowed(feature: str, mode: str | None = None) -> bool:
+    """Boolean guard for entry points: may the active plan use ``feature``?
+
+    Thin wrapper around :func:`check_feature` for route/API guards. A checker
+    failure is a denial in hosted modes (fail closed, P3-7); local mode stays
+    unrestricted by design because self-hosted installs are never limited.
+    """
+    try:
+        return bool(check_feature(feature, mode=mode).get("allowed", False))
+    except Exception:
+        try:
+            return _normalize_mode(mode) == "local"
+        except Exception:
+            return False
+
+
 def entitlement_diagnostics() -> dict[str, Any]:
     """Return diagnostics snapshot for entitlements/usage scaffold."""
     active_mode = mode.get_mode()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -25,8 +26,10 @@ def _s(monkeypatch, extra=None):
 
 def _db(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path/"t.db")
-    try: db.close()
-    except Exception: pass
+    try:
+        db.close()
+    except sqlite3.Error:  # closing a test DB must not mask the test result
+        pass
     db.migrate()
     return tmp_path
 

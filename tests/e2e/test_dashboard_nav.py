@@ -87,6 +87,6 @@ def test_mobile_viewport(e2e_server, browser, setup_app, unlock):
         assert page.locator("nav.sidebar a.nav-link").count() >= 1
         # Keyboard focus traversal reaches the top nav link (basic keyboard nav).
         page.keyboard.press("Tab")
-        assert page.locator("nav.sidebar a.nav-link").first.is_visible() or True
+        assert page.locator("nav.sidebar a.nav-link").first.is_visible()
     finally:
         ctx.close()

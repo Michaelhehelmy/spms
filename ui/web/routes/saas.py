@@ -28,8 +28,25 @@ def _require_saas_admin(request: Request, *, require_unlock: bool = True) -> Non
         deps.require_unlock(request)
 
 
+def _api_feature_denied() -> JSONResponse | None:
+    """P3-7: gate the SaaS developer API on the tenant plan's ``api`` feature.
+
+    Local mode and unlimited plans are unrestricted; a tenant on a plan without
+    ``api`` (demo/starter) gets a 403 with the standard API error shape.
+    """
+    if entitlements.feature_allowed("api"):
+        return None
+    return JSONResponse(
+        {"ok": False, "error": "feature_not_allowed", "feature": "api"},
+        status_code=403,
+    )
+
+
 @router.get("/api/saas/status")
 async def saas_status(request: Request):
+    denied = _api_feature_denied()
+    if denied is not None:
+        return denied
     # Read-only diagnostics; no secrets.
     return {
         "ok": True,
@@ -47,6 +64,9 @@ async def saas_status(request: Request):
 @router.get("/api/saas/tenants")
 async def saas_tenants_list(request: Request, status: str | None = None, limit: int = 200):
     """List provisioned tenants (scaffold). Protected: demo/cloud + unlock."""
+    denied = _api_feature_denied()
+    if denied is not None:
+        return denied
     _require_saas_admin(request, require_unlock=True)
     try:
         rows = tenant.list_tenants(limit=limit, status=status)
@@ -66,6 +86,9 @@ async def saas_tenants_provision(request: Request):
 
     Protected: demo/cloud mode + unlocked session + CSRF (middleware).
     """
+    denied = _api_feature_denied()
+    if denied is not None:
+        return denied
     _require_saas_admin(request, require_unlock=True)
     from ui.web import deps
 
