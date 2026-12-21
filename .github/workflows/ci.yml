@@ -56,10 +56,11 @@ jobs:
               python -m pip install --require-hashes \
                 -r requirements/runtime-linux-cp312.txt \
                 -r requirements/dev-linux-cp312.txt \
-                -r requirements/e2e-linux-cp312.txt \
                 -r requirements/ci-numpy.txt \
                 -r requirements/ci-extra-tools.txt
-              python -m playwright install --with-deps chromium firefox webkit
+              # Playwright/E2E extras are intentionally NOT installed here: the
+              # dedicated E2E workflow runs the browser suite (tests/e2e is
+              # auto-ignored without Playwright, see tests/e2e/conftest.py).
               ;;
             cp310)
               # 3.10 has runtime/dev locks but no ci-extra-tools (psycopg cp312) lock;
