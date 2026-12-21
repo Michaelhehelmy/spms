@@ -140,7 +140,7 @@ def tool_get_guest_last_visit_spend(args):
     gid = _safe_int((args or {}).get("guest_id") or (args or {}).get("id"))
     if not gid:
         return {"error": "guest_id is required"}
-    visit = _read("assistant_get_guest_last_visit", gid)
+    visit = _read("assistant_get_guest_last_visit", gid) or {}
     lv = visit.get("last_visit") or {}
     rid = lv.get("reservation_id") or lv.get("id")
     if not rid:
