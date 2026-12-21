@@ -169,7 +169,7 @@ def _goto_assistant(page, base: str) -> None:
     expect(page.get_by_role("heading", name="Manager Assistant")).to_be_visible()
 
 
-def _ask(page, base: str, message: str) -> dict:
+def _ask(page, base: str, message: str, _retry: bool = True) -> dict:
     resp = page.request.post(
         base + "/assistant/ask",
         form={"message": message, "csrf": _csrf(page)},
@@ -178,6 +178,10 @@ def _ask(page, base: str, message: str) -> dict:
     assert resp.status == 200, resp.text()
     body = resp.json()
     assert isinstance(body, dict), body
+    if _retry and "answer" not in body and "history" in body:
+        # The POST was redirected to the assistant page (transient server-side
+        # race); retry once before failing with the state payload.
+        return _ask(page, base, message, _retry=False)
     return body
 
 

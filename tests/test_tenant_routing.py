@@ -191,6 +191,10 @@ def test_unprovisioned_tenant_falls_back_to_default_db(tenant_env):
 
 
 def test_registry_custom_hostname_alias(tenant_env, monkeypatch):
+    # Deterministic regardless of test order: no env aliases and no warm cache
+    # from a previous test (the registry alias map is cached for 60s).
+    monkeypatch.delenv(tenant.TENANT_HOST_ALIASES_ENV, raising=False)
+    tenant._invalidate_alias_cache()
     tenant.provision_tenant_data("sunrise-camp", hostnames=["Booking.Example.COM"])
     assert tenant.resolve_tenant_alias("booking.example.com") == "sunrise-camp"
     assert tenant.resolve_tenant_alias("booking.example.com:443") == "sunrise-camp"

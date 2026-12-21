@@ -117,7 +117,9 @@ def test_load_brain_default_build_when_missing_and_mtime_oserror(tmp_path: Path,
 def test_save_brain_stat_oserror_sets_mtime_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     data = brain.build_default_brain({})
 
-    class StatFailurePath(Path):
+    # Subclass the concrete platform Path (PosixPath/WindowsPath) so 3.10's
+    # Path.__new__ finds the inherited ``_flavour`` attribute.
+    class StatFailurePath(type(Path())):
         def stat(self, *, follow_symlinks: bool = True) -> Any:  # type: ignore[override]
             raise OSError("stat denied after write")
 

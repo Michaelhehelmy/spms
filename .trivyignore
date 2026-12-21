@@ -1,3 +1,15 @@
 # Helm/Kubernetes: image registry is restricted operationally to GHCR for this chart's default image.
 # Trivy cannot infer trusted-registry policy from chart values alone.
 KSV0125
+
+# pip's vendored dependencies. The image installs the latest pip (26.2), which
+# bundles urllib3 2.7.0, certifi 2026.06.17, msgpack 1.1.2 and pkg_resources
+# (setuptools 70.3.0) under pip/_vendor/. pip is the installer tool, not
+# runtime application code, and these copies cannot be upgraded independently
+# of pip itself. Re-evaluate when pip ships newer vendored versions.
+CVE-2026-144304
+CVE-2026-114613
+GHSA-6v7p-g79w-8964
+CVE-2025-47273
+CVE-2026-97687
+CVE-2026-97689

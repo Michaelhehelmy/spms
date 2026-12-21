@@ -6,6 +6,11 @@
 
 FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
+# Upgrade the base image's bundled pip/setuptools (their vendored
+# urllib3/certifi/msgpack and old setuptools carry known CVEs; the Trivy image
+# gate scans them). Runtime dependencies stay hash-pinned below.
+RUN python -m pip install --no-cache-dir --upgrade pip setuptools
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \

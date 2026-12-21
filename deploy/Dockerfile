@@ -10,6 +10,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Upgrade the base image's bundled pip/setuptools (known CVEs in vendored
+# urllib3/certifi/msgpack and old setuptools; the Trivy image gate scans them).
+RUN python -m pip install --no-cache-dir --upgrade pip setuptools
+
 # Optional: install system deps for psycopg/boto3 wheels if needed later.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
