@@ -1054,7 +1054,8 @@ def test_tools_branches(monkeypatch):
             # error must be a deliberate business error, not a crash.
             assert str(exc)
         else:
-            assert isinstance(out, (dict, list, str, int, float, bool))
+            # Tools may legitimately return None ("no data" == JSON null).
+            assert out is None or isinstance(out, (dict, list, str, int, float, bool))
 
     # exercise error branches by making services raise
     def boom(*a, **k):
