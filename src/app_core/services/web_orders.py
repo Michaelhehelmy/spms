@@ -180,7 +180,8 @@ def apply_orders_payment_fields(conn) -> None:
             continue
         try:
             alter_sql = f"ALTER TABLE orders ADD COLUMN {name} {ddl}"
-            conn.execute(alter_sql)
+            # name/ddl come from the module-constant additions list, not user input.
+            conn.execute(alter_sql)  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
             added.append(name)
         except Exception:
             continue

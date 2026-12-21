@@ -337,7 +337,8 @@ def _table_exists(conn, name: str) -> bool:
 def _table_columns(conn, name: str) -> set[str]:
     if not _table_exists(conn, name):
         return set()
-    return {row[1] for row in conn.execute(f"PRAGMA table_info({name})").fetchall()}
+    # name is an internal table constant; PRAGMA cannot take bind parameters.
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({name})").fetchall()}  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
 
 
 def _to_bool(value: Any, default: bool = False) -> bool:

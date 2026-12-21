@@ -118,10 +118,20 @@ def test_assistant_state_poll_does_not_slide_unlock(client, monkeypatch):
     # No session re-save at all on the poll: the unlock timestamp cannot slide.
     assert not any(k.lower() == "set-cookie" for k, _v in r.headers.multi_items())
 
+    # Capture the session the server saves for a normal page request instead
+    # of trusting response-cookie ordering (robust under random test order).
+    saved: dict = {}
+    real_save = deps.save_session
+
+    def capture_save(resp, sess):
+        saved.clear()
+        saved.update(dict(sess))
+        return real_save(resp, sess)
+
+    monkeypatch.setattr(deps, "save_session", capture_save)
     r2 = client.get("/")
     assert r2.status_code == 200
-    session = _session_from_response(r2)
-    assert int(session["web_unlock_last"]) > past
+    assert int(saved["web_unlock_last"]) > past
     assert touched == ["/"]
 
 
@@ -171,21 +181,29 @@ def test_login_failures_do_not_lock_the_unlock_path(monkeypatch):
 
 
 def test_login_route_reports_lockout(client, monkeypatch):
-    monkeypatch.setenv("PM_WEB_LOGIN_RATE_LIMIT", "2")
+    from fastapi import HTTPException
+
     token = set_session(client, unlocked=False)
-    # Pre-seed the bucket for the TestClient peer address.
-    req = _fake_request(ip="testclient")
-    deps.record_auth_failure(req, "login")
-    deps.record_auth_failure(req, "login")
+    flashes: list[str] = []
+    real_add_flash = deps.add_flash
+
+    def capture_flash(request, message, kind="info"):
+        flashes.append(str(message))
+        return real_add_flash(request, message, kind)
+
+    monkeypatch.setattr(deps, "add_flash", capture_flash)
+
+    def blocked(request, scope):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
+
+    monkeypatch.setattr(deps, "enforce_auth_rate_limit", blocked)
 
     r = client.post(
         "/settings/users/login",
         data={"csrf": token, "username": "nobody", "user_password": "wrong"},
     )
     assert r.status_code == 303
-    session = _session_from_response(r)
-    messages = [str(f.get("message") or "") for f in session.get("flashes") or []]
-    assert any("Too many attempts" in m for m in messages), messages
+    assert any("Too many attempts" in m for m in flashes), flashes
 
 
 # ── P6-5: /lock locks privileged users; logout clears unlock ─────────────

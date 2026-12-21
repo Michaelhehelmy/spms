@@ -2639,7 +2639,8 @@ def migrate():
             v = max(version, 4)
             while v < SCHEMA_VERSION:
                 target = v + 1
-                step = globals().get(f"_migrate_to_{target}")
+                # target is an int from the version loop, never user input.
+                step = globals().get(f"_migrate_to_{target}")  # nosemgrep: python.lang.security.dangerous-globals-use.dangerous-globals-use
                 if step is None:
                     raise RuntimeError(f"No migration step _migrate_to_{target}")
                 conn.execute("BEGIN IMMEDIATE")

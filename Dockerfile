@@ -4,7 +4,7 @@
 # - Put a reverse proxy (Caddy/Nginx/Traefik) in front for HTTPS/TLS in production
 # - Runs as non-root user (uid/gid 10001) by default; ensure /data volume permissions allow writes
 
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

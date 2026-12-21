@@ -156,6 +156,9 @@ def test_updater_helpers(monkeypatch, tmp_path):
 
 def test_updater_git_and_update_flows(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "_project_root", lambda: tmp_path)
+    # Deterministic: this test exercises git/update flow branches, not the
+    # runtime-DB backup (which depends on ambient DB state under random order).
+    monkeypatch.setattr(updater, "_pre_update_backup", lambda: {"ok": True, "skipped": True, "reason": "test"})
 
     # get_local_state non-git
     st = updater.get_local_state()

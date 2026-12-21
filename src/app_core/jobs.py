@@ -1132,8 +1132,10 @@ def stop_default_job_worker(*, timeout: float = 2.0) -> bool:
     stop = getattr(thread, "stop", None)
     if callable(stop):
         stop()
-    elif hasattr(thread, "stop_event"):
-        thread.stop_event.set()
+    else:
+        stop_event = getattr(thread, "stop_event", None)
+        if stop_event is not None:
+            stop_event.set()
     if thread is not threading.current_thread():
         thread.join(timeout=max(float(timeout or 0), 0.0))
     return True
@@ -1222,7 +1224,8 @@ def reconcile_usage_counters(
 
     def _columns(name: str) -> set[str]:
         try:
-            return {str(r[1]) for r in conn.execute(f"PRAGMA table_info({name})").fetchall()}
+            # name is an internal table constant; PRAGMA cannot take bind parameters.
+            return {str(r[1]) for r in conn.execute(f"PRAGMA table_info({name})").fetchall()}  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
         except Exception:
             return set()
 

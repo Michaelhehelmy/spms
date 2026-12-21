@@ -38,7 +38,10 @@ jobs:
       # bindings), the Django tainted-url-host rule, and audit
       # "detected" pattern notices for sink-validated fixed-host HTTP
       # transports. The vendored, hash-pinned Turnstile loader is also
-      # excluded (upstream Cloudflare code, integrity-verified).
+      # excluded (upstream Cloudflare code, integrity-verified). The Android
+      # WebView scaffold's launcher activity is exported by platform
+      # requirement (MAIN/LAUNCHER intent filter) and handles no intent data,
+      # so the exported_activity rule is excluded for that scaffold.
       - name: Run Semgrep (SARIF)
         run: |
           semgrep scan \
@@ -50,6 +53,7 @@ jobs:
             --exclude-rule python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query \
             --exclude-rule python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected \
             --exclude-rule python.lang.security.audit.httpsconnection-detected.httpsconnection-detected \
+            --exclude-rule java.android.security.exported_activity.exported_activity \
             --error \
             --sarif --output semgrep.sarif \
             --exclude data --exclude models --exclude .git --exclude .pytest_cache \

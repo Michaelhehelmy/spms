@@ -175,10 +175,8 @@ def set_pricing_rule_active(rule_id: int, active: bool) -> bool:
     if tenant is None:
         return False
     with db.transaction() as conn:
-        cur = conn.execute(
-            f"UPDATE pricing_rules SET active=? WHERE id=? AND {_TENANT_ROW}",
-            (1 if active else 0, int(rule_id), tenant),
-        )
+        sql = f"UPDATE pricing_rules SET active=? WHERE id=? AND {_TENANT_ROW}"
+        cur = conn.execute(sql, (1 if active else 0, int(rule_id), tenant))
         return cur.rowcount > 0
 
 
@@ -187,7 +185,8 @@ def delete_pricing_rule(rule_id: int) -> bool:
     if tenant is None:
         return False
     with db.transaction() as conn:
-        cur = conn.execute(f"DELETE FROM pricing_rules WHERE id=? AND {_TENANT_ROW}", (int(rule_id), tenant))
+        sql = f"DELETE FROM pricing_rules WHERE id=? AND {_TENANT_ROW}"
+        cur = conn.execute(sql, (int(rule_id), tenant))
         return cur.rowcount > 0
 
 

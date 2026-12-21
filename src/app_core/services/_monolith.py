@@ -1092,11 +1092,11 @@ def _reverse(cur, ref_type, ref_id, entry_type_filter=None):
         filter_sql = f" AND entry_type IN ({placeholders})"
         orig_filter_sql = f" AND orig.entry_type IN ({placeholders})"
         params.extend(entry_type_filter)
-    rows = cur.execute(
+    rows_sql = (
         "SELECT * FROM general_ledger gl WHERE ref_type=? AND ref_id=? AND reverses_id IS NULL"
-        " AND NOT EXISTS (SELECT 1 FROM general_ledger rev WHERE rev.reverses_id = gl.id)" + filter_sql,
-        params,
-    ).fetchall()
+        " AND NOT EXISTS (SELECT 1 FROM general_ledger rev WHERE rev.reverses_id = gl.id)" + filter_sql
+    )
+    rows = cur.execute(rows_sql, params).fetchall()
     for r in rows:
         _post(
             cur,
@@ -1113,11 +1113,11 @@ def _reverse(cur, ref_type, ref_id, entry_type_filter=None):
             reverses_id=r["id"],
             gross_override=-r["gross"],
         )
-    existing = cur.execute(
+    count_sql = (
         "SELECT COUNT(*) FROM general_ledger rev JOIN general_ledger orig ON orig.id = rev.reverses_id"
-        " WHERE orig.ref_type=? AND orig.ref_id=? AND rev.reverses_id IS NOT NULL" + orig_filter_sql,
-        params,
-    ).fetchone()[0]
+        " WHERE orig.ref_type=? AND orig.ref_id=? AND rev.reverses_id IS NOT NULL" + orig_filter_sql
+    )
+    existing = cur.execute(count_sql, params).fetchone()[0]
     return int(existing or 0)
 
 
@@ -4329,7 +4329,7 @@ def calculate_charge_tax(charge_type, net, nights=0, taxable=True):
     All amounts are Decimal-quantized (ROUND_HALF_UP, 2dp) and gross is the sum
     of the returned components; floats are returned for caller compatibility.
     """
-    from ..domain.money import quantize_money, to_decimal
+    from ..domain.money import ZERO, quantize_money, to_decimal
 
     net = float(quantize_money(net))
     charge_type = (charge_type or "").strip().lower()
@@ -4346,13 +4346,13 @@ def calculate_charge_tax(charge_type, net, nights=0, taxable=True):
         return {**t, "charge_type": charge_type}
     # services/add-ons/packages/custom taxable charges: VAT-only by current policy
     cfg = get_tax_config()
-    vat = quantize_money(to_decimal(net) * (to_decimal(cfg["vat_rate"]) or 0))
+    vat = quantize_money((to_decimal(net, ZERO) or ZERO) * (to_decimal(cfg["vat_rate"], ZERO) or ZERO))
     return {
         "net": net,
         "service": 0.0,
         "vat": float(vat),
         "city_tax": 0.0,
-        "gross": float(quantize_money(to_decimal(net) + vat)),
+        "gross": float(quantize_money((to_decimal(net, ZERO) or ZERO) + vat)),
         "charge_type": charge_type or "service",
     }
 

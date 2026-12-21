@@ -658,7 +658,8 @@ def _execute_postgres(
                 )
                 schema_existed = cur.fetchone() is not None
                 if not schema_existed:
-                    cur.execute(f"CREATE SCHEMA {_quote_pg(schema)}")
+                    # Identifier is quote-escaped; no bind parameters possible in DDL.
+                    cur.execute(f"CREATE SCHEMA {_quote_pg(schema)}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
                 for table in tables:
                     name = str(table.get("name"))
                     columns = table.get("columns") or []
@@ -747,9 +748,10 @@ def _execute_postgres(
                         if _pg_type(pk_type) in ("BIGINT", "NUMERIC"):
                             seq = f"{schema}_{name}_{pk}_seq"[:63]
                             create_seq_sql = f"CREATE SEQUENCE {_quote_pg(schema)}.{_quote_pg(seq)}"
-                            cur.execute(create_seq_sql)
+                            cur.execute(create_seq_sql)  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
                             setval_sql = (
-                                f"SELECT setval(%s::regclass, COALESCE((SELECT MAX({_quote_pg(pk)}) "
+                                # Identifiers are quote-escaped; the sequence name is a bind parameter.
+                                f"SELECT setval(%s::regclass, COALESCE((SELECT MAX({_quote_pg(pk)}) "  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
                                 f"FROM {_quote_pg(schema)}.{_quote_pg(name)}), 0) + 1, false)"
                             )
                             cur.execute(setval_sql, (f"{schema}.{seq}",))

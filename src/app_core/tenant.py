@@ -33,7 +33,10 @@ TENANT_HOST_ALIASES_ENV = "SPMS_TENANT_HOST_ALIASES"
 TENANT_REGISTRATION_ENABLED_ENV = "SPMS_TENANT_REGISTRATION_ENABLED"
 TENANT_REGISTRATION_AUTO_APPROVE_ENV = "SPMS_TENANT_REGISTRATION_AUTO_APPROVE"
 TENANT_REQUIRE_EMAIL_VERIFICATION_ENV = "SPMS_TENANT_REQUIRE_EMAIL_VERIFICATION"
-_EMAIL_RE = re.compile(r"[^@\s]++@[^@\s.]++(?:\.[^@\s.]++)+")  # possessive, label-wise: linear-time (ReDoS-safe)
+# Label-wise match: every repetition is anchored by a literal separator and the
+# classes exclude those separators, so matching is linear-time (ReDoS-safe).
+# Possessive quantifiers (++) are avoided for Python 3.10 compatibility.
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 DEFAULT_TENANT_BASE_DOMAIN = "spmsos.com"
 RESERVED_TENANT_SLUGS = frozenset(
     {
@@ -1103,7 +1106,10 @@ def reset_tenant_owner_password(slug_raw: Any, token: Any, new_password: Any) ->
                 else:
                     token_consumed = False
         except Exception as exc:
-            logger.warning("password reset token cleanup failed for %s: %s", slug, exc)
+            # Only the tenant slug and exception type are logged - never the token.
+            logger.warning(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
+                "password reset token cleanup failed for %s (%s)", slug, type(exc).__name__
+            )
             token_consumed = False
     result: dict[str, Any] = {"tenant_key": slug, "ok": True, "recovery_codes": recovery_codes}
     if not token_consumed:
