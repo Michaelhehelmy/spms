@@ -58,10 +58,12 @@ jobs:
           tenant="${INPUT_TENANT:-}"
           if [ -z "$tenant" ]; then tenant="${VAR_TENANT:-}"; fi
           domain="${VAR_BASE_DOMAIN:-spmsos.com}"
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "north_star_host=$ns" >> "$GITHUB_OUTPUT"
-          echo "tenant_host=$tenant" >> "$GITHUB_OUTPUT"
-          echo "base_domain=$domain" >> "$GITHUB_OUTPUT"
+          {
+            echo "url=$url"
+            echo "north_star_host=$ns"
+            echo "tenant_host=$tenant"
+            echo "base_domain=$domain"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Run smoke check
         env:

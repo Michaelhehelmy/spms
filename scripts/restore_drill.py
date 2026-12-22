@@ -126,7 +126,7 @@ def _table_counts(conn: sqlite3.Connection) -> dict[str, int]:
     counts: dict[str, int] = {}
     for name in names:
         quoted = '"' + name.replace('"', '""') + '"'
-        counts[name] = int(conn.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
+        counts[name] = int(conn.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])  # nosec B608 - table identifier quoted/escaped from the DB schema; values are bound  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - identifier quoted/escaped from DB schema; values bound
     return counts
 
 

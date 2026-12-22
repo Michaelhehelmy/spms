@@ -901,7 +901,7 @@ def _sqlite_summary(path: Path) -> dict[str, Any]:
         for (name,) in rows:
             ident = str(name).replace('"', '""')
             try:
-                count = conn.execute(f'SELECT COUNT(*) FROM "{ident}"').fetchone()[0]  # nosec B608 - identifier quoted/escaped, read from the DB schema
+                count = conn.execute(f'SELECT COUNT(*) FROM "{ident}"').fetchone()[0]  # nosec B608 - identifier quoted/escaped, read from the DB schema  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - identifier quoted/escaped from DB schema; values bound
             except sqlite3.Error:
                 continue
             summary["tables"][str(name)] = int(count or 0)

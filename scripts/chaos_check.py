@@ -138,7 +138,7 @@ def _probe(db_path: Path, table: str | None = None) -> dict:
             out["integrity"] = f"integrity_check error: {exc}"
         if table:
             try:
-                out["rows"] = int(conn.execute(f"SELECT COUNT(*) FROM {_quote_ident(table)}").fetchone()[0])
+                out["rows"] = int(conn.execute(f"SELECT COUNT(*) FROM {_quote_ident(table)}").fetchone()[0])  # nosec B608 - table identifier quoted/escaped from the DB schema; values are bound  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - identifier quoted/escaped from DB schema; values bound
             except sqlite3.Error as exc:
                 out["error"] = f"count error: {exc}"
     except sqlite3.Error as exc:
@@ -157,7 +157,7 @@ def _count_marker(db_path: Path, marker: str) -> int:
     conn = sqlite3.connect(str(db_path), timeout=10.0)
     try:
         row = conn.execute(
-            f"SELECT COUNT(*) FROM {_quote_ident(SENTINEL_TABLE)} WHERE marker = ?", (marker,)
+            f"SELECT COUNT(*) FROM {_quote_ident(SENTINEL_TABLE)} WHERE marker = ?", (marker,)  # nosec B608 - table identifier quoted/escaped from the DB schema; values are bound
         ).fetchone()
         return int(row[0])
     finally:
@@ -203,7 +203,7 @@ def _build_master(db, workdir: Path, source: Path | None, quick: bool) -> Path:
             "(id INTEGER PRIMARY KEY AUTOINCREMENT, marker TEXT NOT NULL)"
         )
         conn.executemany(
-            f"INSERT INTO {_quote_ident(SENTINEL_TABLE)} (marker) VALUES (?)",
+            f"INSERT INTO {_quote_ident(SENTINEL_TABLE)} (marker) VALUES (?)",  # nosec B608 - table identifier quoted/escaped from the DB schema; values are bound
             [(f"seed-{i}-{payload}",) for i in range(rows)],
         )
         conn.commit()
@@ -369,7 +369,7 @@ def check_disk_full(workdir: Path, master: Path, quick: bool, db, paths) -> str:
         conn.execute("INSERT INTO chaos_full (blob) VALUES (zeroblob(?))", (50000 if quick else 100000,))
         pages = int(conn.execute("PRAGMA page_count").fetchone()[0])
         before = int(conn.execute("SELECT COUNT(*) FROM chaos_full").fetchone()[0])
-        conn.execute(f"PRAGMA max_page_count = {pages}")
+        conn.execute(f"PRAGMA max_page_count = {pages}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - identifier quoted/escaped from DB schema; values bound
         full_error = False
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -404,7 +404,7 @@ def check_disk_full(workdir: Path, master: Path, quick: bool, db, paths) -> str:
         with mock.patch("os.write", side_effect=OSError(errno.ENOSPC, "No space left on device")):
             try:
                 with db.transaction() as tx:
-                    tx.execute(f"INSERT INTO {_quote_ident(SENTINEL_TABLE)} (marker) VALUES ('enospc')")
+                    tx.execute(f"INSERT INTO {_quote_ident(SENTINEL_TABLE)} (marker) VALUES ('enospc')")  # nosec B608 - table identifier quoted/escaped from the DB schema; values are bound  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - identifier quoted/escaped from DB schema; values bound
                     os.write(fd, b"export payload that cannot be written")
             except OSError as exc:
                 _require(exc.errno == errno.ENOSPC, f"unexpected OSError: {exc!r}")

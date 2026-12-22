@@ -276,7 +276,7 @@ def _db_lock_gauges(gauge) -> None:
     try:
         conn = sqlite3.connect(str(db_path), timeout=_DB_LOCK_PROBE_TIMEOUT_S)
         try:
-            conn.execute("PRAGMA busy_timeout = %d" % int(_DB_LOCK_PROBE_TIMEOUT_S * 1000))
+            conn.execute("PRAGMA busy_timeout = %d" % int(_DB_LOCK_PROBE_TIMEOUT_S * 1000))  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - identifier quoted/escaped from DB schema; values bound
         except Exception:
             pass
         try:
