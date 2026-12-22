@@ -208,7 +208,7 @@
 
 {% else %}{# general #}
 <div class="subtab-help">Branding, barcode/label configuration, backups, network/LAN access, and the settings catalog.</div>
-<details class="help-box"><summary>How to use General settings</summary><ul><li><strong>Branding:</strong> property name/tagline and loading animation.</li><li><strong>Barcode/label:</strong> configure in settings catalog below; test label printing if needed.</li><li><strong>Backup:</strong> create a backup now (preserves runtime data).</li><li><strong>LAN/PWA access:</strong> run server bound to <code>0.0.0.0</code> on a fixed port and use a stable LAN IP so installed PWAs can reconnect to the same URL.</li><li><strong>Settings catalog:</strong> edit supported values (save requires unlock + super password).</li></ul></details>
+<details class="help-box"><summary>How to use General settings</summary><ul><li><strong>Branding:</strong> property name/tagline and loading animation.</li><li><strong>Barcode/label:</strong> configure in settings catalog below; test label printing if needed.</li><li><strong>Backup:</strong> create a backup now (preserves runtime data).</li><li><strong>Access/PWA:</strong> {% if is_local_mode %}run the server bound to <code>0.0.0.0</code> on a fixed port and use a stable LAN IP so installed PWAs can reconnect to the same URL.{% else %}use your workspace domain(s); see Access URLs below.{% endif %}</li><li><strong>Settings catalog:</strong> edit supported values (save requires unlock + super password).</li></ul></details>
 <div class="grid grid-2">
   <div class="panel"><h3>Branding &amp; animation</h3>
     <p class="muted">Gift: {{ brand.gift }}</p>
@@ -223,6 +223,9 @@
     <div style="margin-top:10px">
       <label>Hero photo for public page<input type="file" accept="image/jpeg,image/png,image/webp" class="js-media-upload" data-target="property-hero-image"/></label>
       <p class="muted">Upload fills the <code>property_hero_image</code> field in the settings catalog below — press <strong>Save settings</strong> there to apply. Hero appears above the fold on the public page.</p>
+      <label>Logo<input type="file" accept="image/jpeg,image/png,image/webp,image/svg+xml" class="js-media-upload" data-target="property-logo"/></label>
+      <label>Favicon<input type="file" accept="image/png,image/jpeg,image/webp,image/x-icon" class="js-media-upload" data-target="property-favicon"/></label>
+      <p class="muted">Logo/favicon fill <code>property_logo</code>/<code>property_favicon</code> below — press <strong>Save settings</strong> to apply. They are per tenant (each tenant has its own database and media storage).</p>
     </div>
   </div>
   <div class="panel"><h3>Maintenance &amp; devices</h3>
@@ -264,6 +267,7 @@
   </div>
 </div>
 
+{% if is_local_mode %}
 <div class="panel" style="margin-top:14px"><h3>LAN / Network access (PWA &amp; other devices)</h3>
   <p class="muted">To access SPMS OS from phones/tablets/other PCs on the same network, run the server on host <code>0.0.0.0</code> (launcher menu: <strong>LAN mode</strong> or <code>--host 0.0.0.0</code>) with a fixed port and <strong>SQLite-safe <code>--workers 1</code></strong>.</p>
   <ul class="muted" style="margin:6px 0 10px 18px">
@@ -280,6 +284,20 @@
     <p class="muted">No LAN IPv4 address auto-detected. Check your network adapter settings and use your machine’s LAN IP, e.g. <code>http://&lt;this-machine-LAN-IP&gt;:&lt;port&gt;</code>.</p>
   {% endif %}
 </div>
+{% else %}
+<div class="panel" style="margin-top:14px"><h3>Access URLs (hosted workspace)</h3>
+  <p class="muted">This workspace is hosted: every tenant is served from its own domain, so there is no LAN address to share.</p>
+  {% if hosted_urls %}
+    <p><strong>Use these addresses to open the app or install the PWA:</strong></p>
+    <ul>{% for u in hosted_urls %}<li><code>{{ u }}</code></li>{% endfor %}</ul>
+  {% endif %}
+  <ul class="muted" style="margin:6px 0 10px 18px">
+    <li><strong>Stable origin:</strong> keep using the same URL per device so an installed PWA reconnects to the same origin.</li>
+    <li><strong>Custom domains:</strong> managed in the tenant registry (Cloudflare Access can sit in front of the app).</li>
+    <li><strong>Install:</strong> open the URL on each device and use “Add to Home Screen / Install app”.</li>
+  </ul>
+</div>
+{% endif %}
 
 <div class="panel" style="margin-top:14px"><h3>Assistant Brain Bundle</h3>
   <p class="muted">Select which assistant brain/package SPMS OS uses. Bundles can provide persona, brain config, and optional local model artifacts.</p>
@@ -658,7 +676,7 @@
     <td>{% if spec[1] == 'bool' %}<select name="{{k}}"><option value="true" {% if values.get(k)=='true' %}selected{% endif %}>true</option><option value="false" {% if values.get(k)!='true' %}selected{% endif %}>false</option></select>
     {% elif spec[1] == 'enum' %}<select name="{{k}}">{% for o in spec[5] %}<option value="{{o}}" {% if values.get(k)==o %}selected{% endif %}>{{o}}</option>{% endfor %}</select>
     {% elif spec[1] == 'text' %}<textarea name="{{k}}">{{values.get(k,'')}}</textarea>
-    {% else %}<input name="{{k}}" value="{{values.get(k,'')}}" {% if k == 'property_hero_image' %}id="property-hero-image"{% endif %} {% if 'api_key' in k or 'password' in k or 'secret' in k %}type="password" autocomplete="off"{% endif %}/>{% endif %}</td></tr>
+    {% else %}<input name="{{k}}" value="{{values.get(k,'')}}" {% if k == 'property_hero_image' %}id="property-hero-image"{% elif k == 'property_logo' %}id="property-logo"{% elif k == 'property_favicon' %}id="property-favicon"{% endif %} {% if 'api_key' in k or 'password' in k or 'secret' in k %}type="password" autocomplete="off"{% endif %}/>{% endif %}</td></tr>
   {% endmacro %}
   <form method="post" action="/settings/save"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
   {% for sec_key, sec_label in [('property','Property & public page'),('reservations','Reservations'),('inventory','Inventory'),('financial','Financial & taxes'),('system','System & devices')] %}

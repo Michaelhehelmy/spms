@@ -41,6 +41,20 @@ SETTINGS_CATALOG = {
         "property",
         "Key of the hero photo shown at the top of the public page (upload in Settings -> Branding); blank uses the first room photo",
     ),
+    "property_logo": (
+        "Logo",
+        "str",
+        "",
+        "property",
+        "Key of the property logo (upload in Settings -> Branding); blank shows the default mark",
+    ),
+    "property_favicon": (
+        "Favicon",
+        "str",
+        "",
+        "property",
+        "Key of the browser favicon (upload in Settings -> Branding); blank uses the packaged icon",
+    ),
     "public_testimonial_text": (
         "Guest Testimonial",
         "text",

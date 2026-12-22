@@ -31,6 +31,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/openapi.json"): "public",
     ("GET", "/redoc"): "public",
     ("GET", "/favicon.ico"): "public",
+    ("GET", "/manifest.webmanifest"): "public",
     ("GET", "/health"): "public",
     ("GET", "/healthz"): "public",
     ("GET", "/readyz"): "public",

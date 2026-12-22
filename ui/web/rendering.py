@@ -104,6 +104,23 @@ def _cached_update_notice() -> dict | None:
     return None
 
 
+def _brand_media_url(setting_key: str) -> str:
+    """Resolve a branding media setting to a browser URL ('' when unset).
+
+    Values are media storage keys (served under /media/) but may also be an
+    absolute path or full URL for externally hosted assets.
+    """
+    try:
+        raw = str(services.get_setting(setting_key, "") or "").strip()
+    except Exception:
+        return ""
+    if not raw:
+        return ""
+    if raw.startswith(("http://", "https://", "/")):
+        return raw
+    return f"/media/{raw}"
+
+
 def render(request: Request, name: str, ctx: dict | None = None, status: int = 200) -> HTMLResponse:
     templates = request.app.state.templates
     # Cached update notice only: never run update checks inside a render.
@@ -160,6 +177,8 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
         "flashes": deps.pop_flashes(request),
         "unlocked": deps.is_unlocked(request),
         "brand_name": services.get_app_display_name(),
+        "brand_logo": _brand_media_url("property_logo"),
+        "brand_favicon": _brand_media_url("property_favicon"),
         "gift": services.get_gift_attribution(),
         "update_notice": update_notice,
         "update_notice_key": update_notice_key,

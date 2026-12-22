@@ -61,6 +61,7 @@ main{min-width:0;padding:clamp(12px,2vw,24px);overflow:auto}
 /* Brand / nav */
 .brand{display:flex;align-items:center;gap:10px;padding:4px 8px;margin-bottom:2px}
 .brand-mark{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--accent),#3b82f6);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px;letter-spacing:.02em;flex:0 0 auto}
+.brand-mark.brand-logo-img{object-fit:contain;background:transparent;padding:2px}
 .brand h1{font-size:15px;margin:0;color:var(--text);letter-spacing:.01em;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gift{font-size:11px;color:var(--warn);margin:0 8px 14px;padding-bottom:12px;border-bottom:1px solid var(--line)}
 .nav-section{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--text-muted);margin:12px 8px 6px;font-weight:700}

@@ -302,14 +302,40 @@ def settings(request: Request, tab: str = "general"):
     tab = (tab or "general").strip().lower()
     if tab not in allowed:
         tab = "general"
-    lan_ips = _detect_lan_ipv4s_web()
+    try:
+        from app_core import mode as _mode
+
+        is_local_mode = bool(_mode.is_local())
+    except Exception:
+        is_local_mode = True
     try:
         req_host = request.url.hostname or ""
         req_port = request.url.port or (443 if request.url.scheme == "https" else 80)
     except Exception:
         req_host, req_port = "", 8000
-    lan_urls = [f"http://{ip}:{req_port}" for ip in lan_ips]
     is_local_access = req_host in {"127.0.0.1", "localhost", "::1", ""}
+    # LAN discovery only makes sense for a local install; hosted tenants are
+    # reached through their own domain(s), so skip socket probing there.
+    lan_urls: list[str] = []
+    hosted_urls: list[str] = []
+    if is_local_mode:
+        lan_urls = [f"http://{ip}:{req_port}" for ip in _detect_lan_ipv4s_web()]
+    else:
+        scheme = request.url.scheme or "https"
+        if req_host:
+            netloc = req_host if req_port in (80, 443) else f"{req_host}:{req_port}"
+            hosted_urls.append(f"{scheme}://{netloc}")
+        try:
+            from app_core import tenant as _tenant
+
+            tkey = _tenant.get_current_tenant_id() or ""
+            base_domain = _tenant.tenant_base_domain()
+            if tkey and tkey != _tenant.DEFAULT_TENANT_ID and base_domain:
+                slug_url = f"https://{tkey}.{base_domain}"
+                if slug_url not in hosted_urls:
+                    hosted_urls.append(slug_url)
+        except Exception:
+            pass
     training_share = {}
     try:
         from app_core.assistant import training_data_share as tds
@@ -397,7 +423,8 @@ def settings(request: Request, tab: str = "general"):
             "update_apply": update_apply,
             "active_tab": tab,
             "lan_urls": lan_urls,
-            "lan_ips": lan_ips,
+            "hosted_urls": hosted_urls,
+            "is_local_mode": is_local_mode,
             "current_access_host": req_host,
             "is_local_access": is_local_access,
             "training_share": training_share,

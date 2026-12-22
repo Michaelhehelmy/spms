@@ -4,12 +4,11 @@
  * - Never caches authenticated HTML (no "/" precache, no HTML runtime cache)
  * - Bypasses non-GET requests and dynamic API responses
  */
-const CACHE_NAME = 'spms-static-v2';
+const CACHE_NAME = 'spms-static-v3';
 const CORE_ASSETS = [
   '/static/app.css',
   '/static/app.js',
   '/static/assistant_widget.js',
-  '/static/manifest.webmanifest',
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
   '/static/icons/apple-touch-icon.png',

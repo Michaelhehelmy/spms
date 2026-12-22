@@ -257,6 +257,7 @@ def _app_unlock_exempt(path: str) -> bool:
         "/healthz",
         "/readyz",
         "/favicon.ico",
+        "/manifest.webmanifest",
         "/robots.txt",
         "/sitemap.xml",
         "/unlock",
@@ -1116,9 +1117,63 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
 
         return Response(content=_metrics.render_prometheus(), media_type="text/plain; version=0.0.4")
 
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    def web_manifest():
+        # Per-tenant PWA manifest: the installed app shows the tenant brand and
+        # logo/favicon when configured, falling back to the packaged assets.
+        try:
+            from app_core import services as _services
+
+            name = str(_services.get_app_display_name() or "").strip() or "SPMS"
+            logo = str(_services.get_setting("property_logo", "") or "").strip()
+            favicon = str(_services.get_setting("property_favicon", "") or "").strip()
+        except Exception:
+            name, logo, favicon = "SPMS", "", ""
+
+        def _media_url(key: str) -> str:
+            if not key:
+                return ""
+            if key.startswith(("http://", "https://", "/")):
+                return key
+            return f"/media/{key}"
+
+        icons = []
+        for src in (_media_url(logo), _media_url(favicon)):
+            if src:
+                icons.append({"src": src, "sizes": "any", "purpose": "any"})
+        icons.extend(
+            [
+                {"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+                {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+            ]
+        )
+        manifest = {
+            "name": name,
+            "short_name": name[:12],
+            "description": f"{name} workspace",
+            "start_url": "/",
+            "scope": "/",
+            "display": "standalone",
+            "background_color": "#0b1020",
+            "theme_color": "#121a33",
+            "orientation": "portrait-primary",
+            "icons": icons,
+        }
+        return JSONResponse(manifest, media_type="application/manifest+json")
+
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
-        # Browsers request /favicon.ico by default; redirect to packaged app icon.
+        # Browsers request /favicon.ico by default; a tenant-configured favicon
+        # wins over the packaged app icon (per-tenant branding).
+        try:
+            from app_core import services as _services
+
+            key = str(_services.get_setting("property_favicon", "") or "").strip()
+        except Exception:
+            key = ""
+        if key:
+            url = key if key.startswith(("http://", "https://", "/")) else f"/media/{key}"
+            return RedirectResponse(url=url, status_code=307)
         return RedirectResponse(url="/static/icons/icon-192.png", status_code=307)
 
     @app.get("/v1/models", include_in_schema=False)
