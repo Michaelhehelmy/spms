@@ -12534,6 +12534,175 @@ def verify_user_password(username, password):
     return None
 
 
+def permission_matches(granted, permission):
+    """True when ``permission`` is covered by one of the granted entries.
+
+    Entries are case-insensitive. ``"*"`` grants everything and ``"ns.*"``
+    grants the whole namespace (``"reservations.*"`` matches both
+    ``"reservations.read"`` and ``"reservations"``).
+    """
+    want = str(permission or "").strip().lower()
+    if not want:
+        return False
+    for entry in granted or ():
+        have = str(entry or "").strip().lower()
+        if not have:
+            continue
+        if have == "*" or have == want:
+            return True
+        if have.endswith(".*") and (want == have[:-2] or want.startswith(have[:-1])):
+            return True
+    return False
+
+
+def _role_permission_entries(role):
+    """Raw permission entries stored for a role ([] when unknown/absent)."""
+    try:
+        row = (
+            db.connect()
+            .execute("SELECT permissions_json FROM roles WHERE lower(name)=lower(?)", (str(role or "").strip(),))
+            .fetchone()
+        )
+    except Exception:
+        return []
+    if not row:
+        return []
+    try:
+        raw = json.loads(row["permissions_json"] or "[]")
+    except Exception:
+        return []
+    if not isinstance(raw, list):
+        return []
+    return [str(p).strip() for p in raw if str(p).strip()]
+
+
+def _permission_catalog(extra=None):
+    """Concrete permission names known to the app (from every role + extras)."""
+    names = set()
+    try:
+        rows = db.connect().execute("SELECT permissions_json FROM roles").fetchall()
+    except Exception:
+        rows = []
+    for row in rows:
+        try:
+            entries = json.loads(row["permissions_json"] or "[]")
+        except Exception:
+            continue
+        for entry in entries or []:
+            text = str(entry).strip()
+            if text and text != "*" and not text.endswith(".*"):
+                names.add(text)
+    for entry in extra or ():
+        text = str(entry or "").strip()
+        if text and text != "*" and not text.endswith(".*"):
+            names.add(text)
+    return frozenset(names)
+
+
+def expand_permissions(entries, catalog=None):
+    """Expand role wildcards against the catalog of concrete permission names.
+
+    Wildcard entries are kept in the result (so namespaces added later remain
+    granted) and every catalog entry they cover is added as well.
+    """
+    catalog = (
+        _permission_catalog() if catalog is None else frozenset(str(p).strip() for p in catalog if str(p).strip())
+    )
+    expanded = set()
+    for entry in entries or ():
+        text = str(entry or "").strip()
+        if not text:
+            continue
+        expanded.add(text)
+        if text == "*":
+            expanded.update(catalog)
+        elif text.endswith(".*"):
+            prefix = text[:-1]
+            expanded.update(p for p in catalog if p.startswith(prefix))
+    return frozenset(expanded)
+
+
+def _resolve_user_role(user):
+    """Role for a user mapping / user id / username (or a bare role name)."""
+    if isinstance(user, dict):
+        return str(user.get("role") or "").strip()
+    role_attr = getattr(user, "role", None)
+    if role_attr:
+        return str(role_attr).strip()
+    if isinstance(user, int):
+        try:
+            row = db.connect().execute("SELECT role FROM users WHERE id=?", (int(user),)).fetchone()
+        except Exception:
+            row = None
+        return str(row["role"] or "").strip() if row else ""
+    text = str(user or "").strip()
+    if not text:
+        return ""
+    try:
+        row = db.connect().execute("SELECT role FROM users WHERE username=?", (text,)).fetchone()
+    except Exception:
+        row = None
+    return str(row["role"] or "").strip() if row else text
+
+
+def user_permissions(user, catalog=None):
+    """Effective permission patterns for a user, honoring role wildcards.
+
+    ``user`` may be a user mapping (``{"role": ...}`` as returned by
+    verify_user_password/list_users), a user id, a username, or a role name.
+    Permissions come from the RBAC ``roles`` table; ``"ns.*"`` entries are
+    expanded against the known permission catalog while staying in the set as
+    patterns. ``admin``/``owner`` and ``"*"`` grant everything; unknown
+    users/roles yield an empty set.
+    """
+    role = _resolve_user_role(user)
+    if not role:
+        return frozenset()
+    if role.strip().lower() in ("admin", "owner"):
+        return frozenset({"*"})
+    entries = _role_permission_entries(role)
+    if not entries:
+        return frozenset()
+    return expand_permissions(entries, catalog)
+
+
+def set_user_role(user_id, role, password):
+    """Change a user's RBAC role after verifying the acting credential.
+
+    ``password`` is the super-password proof (or ``"__session__"`` while the web
+    session is unlocked). The role must exist in the populated ``roles`` table.
+    Audited; returns the user id.
+    """
+    _require_super_password(password)
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        raise ValueError("A valid user id is required.")
+    requested = str(role or "").strip()
+    if not requested:
+        raise ValueError("Role is required.")
+    row = db.connect().execute("SELECT id, username, role FROM users WHERE id=?", (uid,)).fetchone()
+    if not row:
+        raise ValueError("User not found.")
+    try:
+        known = [str(r["name"]) for r in db.connect().execute("SELECT name FROM roles").fetchall()]
+    except Exception:
+        known = []
+    canonical = requested
+    if known:
+        match = next((name for name in known if name.lower() == requested.lower()), None)
+        if match is None:
+            raise ValueError(f"Unknown role {requested!r}; expected one of: {', '.join(sorted(known))}")
+        canonical = match
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE users SET role=?, updated_at=datetime('now','localtime') WHERE id=?",
+            (canonical, uid),
+        )
+    _audit("user_role_change", "user", uid, f"{row['role'] or ''} -> {canonical}", actor_role="admin")
+    return uid
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # RESERVATION GROUPS (P5 foundation, additive)
 # ═══════════════════════════════════════════════════════════════════════════

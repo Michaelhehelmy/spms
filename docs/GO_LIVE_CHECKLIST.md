@@ -1,77 +1,94 @@
-# Go-Live Checklist (Operational)
+# Go-Live Checklist (Hosted SPMS OS Cloud)
 
-Use this checklist to move SPMS from setup/testing to production-like operation. Items marked **(Automated/tooling available)** have in-app/CLI/script support; others are **operational/manual** and must be owned by operators.
+Operational gate list for the hosted multi-tenant deployment
+(`<tenant>.spmsos.com`, Oracle Cloud VM behind a Cloudflare tunnel). Use it
+together with [PRODUCTION_READINESS_HOSTED.md](PRODUCTION_READINESS_HOSTED.md)
+(the launch plan, SLOs and gate rationale) and
+[runbooks/HOSTED_DEPLOYMENT.md](runbooks/HOSTED_DEPLOYMENT.md) (how to do each
+step).
 
-## 1) Scope, ownership, and readiness
+For a **self-hosted/local** install use `docs/DEPLOYMENT.md` and
+`docs/PRODUCTION_ROADMAP.md` instead; this checklist is hosted-only.
 
-- [ ] **Define deployment scope (manual):** site(s), users/roles (operational), devices, Web UI vs Web, local/LAN/remote topology.
-- [ ] **Assign owners (manual):** system admin, app operator, backup/restore owner, security/contact, escalation path.
-- [ ] **Document environment (manual):** host(s), OS, install path, `PM_DATA_DIR`, branch/commit/version, service account, network exposure.
-- [ ] **Change/maintenance window plan (manual):** update cadence, restart procedure, rollback contacts.
+Items marked **(tooling)** have repo automation; **(manual)** items are
+operator actions. Record evidence (command output, report path, ticket) next
+to each checked item.
 
-## 2) Install and configuration validation
+## 1) Scope, ownership, and sign-off
 
-- [ ] **Install/verify runtime (automated/manual):** use supported install/setup scripts or manual venv; confirm Python 3.10+ and required deps.
-- [ ] **Select mode (manual):** Web UI per environment capability (Web UI preferred on constrained systems like iSH).
-- [ ] **Web runtime config (manual):** `--workers 1` enforced (mandatory for SQLite; never increase), correct `HOST`/`PORT`, `PYTHONPATH`/working directory set.
-- [ ] **Set secrets/env (manual, required):** strong `PM_WEB_SECRET_KEY` for any non-local/shared deployment (required for non-loopback unless explicit local/dev insecure override); set `PM_DATA_DIR` if using non-default location.
-- [ ] **Service/autostart (manual):** systemd/launchd/NSSM/Task Scheduler/supervisor/Docker configured with restart policy and correct env vars.
-- [ ] **Data directory & permissions (manual):** service user has least-privilege read/write access to data dir/runtime locations (single writer); install/source protected from unauthorized modification.
+- [ ] **(manual)** Launch owner, on-call operator, backup/restore owner, security contact and escalation path assigned.
+- [ ] **(manual)** Launch decision recorded with date and named approver; any waived gate has a written, dated risk acceptance.
+- [ ] **(manual)** Support channels and hours published (email/chat), plus the status page URL.
 
-## 3) Security and access control
+## 2) Hosted environment applied
 
-- [ ] **Transport security (manual):** local-only on `127.0.0.1` or LAN/remote behind **HTTPS** reverse proxy / VPN / Tailscale. No plain HTTP public exposure.
-- [ ] **Firewall/network controls (manual):** restrict inbound access to trusted sources/segments; only required ports exposed.
-- [ ] **TLS/domain (manual):** domain/DNS configured (if applicable), valid certificates, renewal/monitoring in place at proxy.
-- [ ] **CSRF/unlock model understood (manual):** operators trained on unlock requirements for sensitive/admin actions and the **accepted RISK-1 policy** (selected operational front-desk mutations may be CSRF-only in trusted deployments; sensitive/admin/financial/destructive actions remain unlock-gated with proofs/checks as required). Review `docs/web_authz_matrix.md` and `docs/SECURITY.md`.
-- [ ] **Compensating controls for accepted RISK-1 (manual):** trusted network only, strong persistent `PM_WEB_SECRET_KEY`, secure cookies on HTTPS, `--workers 1`, least-privilege service/file permissions, session timeout/lock discipline, and no insecure dev overrides.
-- [ ] **Super-password/credentials handling (manual):** secure storage/process for super password and admin workflows; avoid shared accounts where possible by policy.
-- [ ] **Printer/file/data handling (manual):** trusted printer targets, protected export/invoice/backup storage, controlled access to downloads/uploads.
+- [ ] **(tooling)** `oracle-provision.yml` deploy succeeded for the current `main` (environment `oracle`); deploy log linked.
+- [ ] **(manual)** `/etc/spms/spms.env` (root `600`) contains the hosted contract: `SPMS_MODE=cloud`, `SPMS_TENANT_HOST_ROUTING=1`, `SPMS_TENANT_STRICT=1`, `SPMS_TENANT_BASE_DOMAIN=spmsos.com`, `PM_DATA_DIR=/var/lib/spms`, `PM_WEB_COOKIE_SECURE=1`, `HOST=127.0.0.1`, `PORT=8000`, `SPMS_JOB_WORKER=1`, `SPMS_TRUST_PROXY_HEADERS=1`, `SPMS_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`.
+- [ ] **(manual)** Required secrets present in `/etc/spms/spms.env` (never printed): `PM_WEB_SECRET_KEY`, `SPMS_METRICS_TOKEN`, `SPMS_MCP_HTTP_TOKEN`, Turnstile keys, `SPMS_CF_ACCESS_*`, `CLOUDFLARE_*` for helper scripts.
+- [ ] **(manual)** `spms-web.service` and `cloudflared.service` active with `Restart=always`; hardened unit unchanged (`ProtectSystem=strict`, `ReadWritePaths=/var/lib/spms`, `UMask=0077`).
+- [ ] **(manual)** No inbound 80/443/8000 on the origin security list; ingress is tunnel-only (SSH restricted to operator IPs).
+- [ ] **(manual)** `/healthz`, `/readyz`, `/api/saas/status` return OK locally and through `https://app.spmsos.com`.
+- [ ] **(manual)** Control DB migrated (`db.migrate()` ran during deploy); `/var/lib/spms/tenants/` exists with correct ownership.
 
-## 4) Data, backups, and disaster recovery
+## 3) Cloudflare edge, DNS and Access
 
-- [ ] **Initial verified backup (automated/tooling):** create and verify backup before go-live (`Settings → Backup now` or `scripts/backup_runtime.py --backup` + `--verify`, or doctor equivalents).
-- [ ] **Backup before risky operations (manual + tooling):** take and verify backups before upgrades/migrations, restores, bulk changes, or other risky operations.
-- [ ] **Backup schedule & retention (manual):** define frequency (RPO), retention, and offsite/off-host encrypted copies.
-- [ ] **Restore runbook validated (manual + tooling):** perform or tabletop a **manual offline restore** drill in a non-production copy (stop app, verify backup, restore files, start, verify integrity/smoke tests).
-- [ ] **Data preservation confirmed (automated behavior):** understand updates preserve DB/exports/invoices/data dir; backups still mandatory.
+- [ ] **(manual)** Proxied DNS: `*.spmsos.com`, apex `spmsos.com`, `app.spmsos.com` (and `www` if used) all point at the tunnel; Universal SSL active for the one-level wildcard.
+- [ ] **(manual)** Tunnel ingress sends apex/platform/tenant hosts to `http://127.0.0.1:8000` with catch-all `404`; `httpHostHeader` is **not** overridden (SPMS needs the original Host).
+- [ ] **(manual)** Cloudflare Access applied: operator host app for `app.spmsos.com` (public paths for `/register`, `/public*`, `/media/*`, health/static) and per-tenant app or wildcard app with `tenant-<slug>` groups; every AUD is in `SPMS_CF_ACCESS_AUD`.
+- [ ] **(manual)** `SPMS_CF_ACCESS_ENABLED=1`, team domain set, `SPMS_CF_ACCESS_JWT_VERIFY=1` (preferred) or documented header-trust fallback; exempt host list reviewed.
+- [ ] **(manual)** WAF managed ruleset active and edge rate limiting enabled for `/unlock`, `/unlock/recovery`, `/settings/users/login`, `/api/*`, assistant endpoints (`deploy/terraform/cloudflare`).
+- [ ] **(manual)** Turnstile widget created; `SPMS_TURNSTILE_SITE_KEY`/`SPMS_TURNSTILE_SECRET_KEY` set; auth/recovery/support forms verified.
+- [ ] **(manual)** `scripts/cloudflare_smoke_check.py --expect-cloudflare` passes; unknown tenant host returns 404.
 
-## 5) Integrity, health, and monitoring
+## 4) Tenancy lifecycle and plan enforcement
 
-- [ ] **Baseline health/integrity (automated/tooling):** `PYTHONPATH=src python -m app_core.doctor --json` passes (review warnings); in-app integrity checks reviewed.
-- [ ] **Web probes configured (automated endpoints, manual wiring):** monitor `GET /health` and/or `GET /healthz` for liveness/basic health and `GET /readyz` for runtime readiness (including data-dir writability checks) via proxy/service monitor/uptime checks.
-- [ ] **Operational monitoring (manual):** alerts for downtime, 5xx/error spikes, disk space, CPU/memory (as relevant), certificate expiry, and backup job success/failure.
-- [ ] **Log access/review (manual):** identify app/proxy/system log locations and review process; protect logs and avoid secret leakage.
+- [ ] **(manual)** End-to-end lifecycle rehearsal on the hosted instance: register -> email verify (or manual link) -> approve -> provision -> first-run setup -> plan change -> suspend/resume -> offboard with exported archive.
+- [ ] **(manual)** Cross-tenant isolation probe: tenant A's session cannot read tenant B's reservations/settings/files; unprovisioned host is refused (no default-DB fallback).
+- [ ] **(manual)** Access group sync verified (`scripts/approve_tenant.py <slug> --approve --sync-access` or `scripts/cloudflare_access_sync.py --apply`) and `spms-web` restarted.
+- [ ] **(manual)** Plan enforcement spot check: over-limit create/upload blocked in the service layer with an upgrade message; `past_due`/`canceled` removes quota; plan change appears in `plan_history` and is visible on `/settings/subscription`.
+- [ ] **(manual)** Offboarding retains `backups/<slug>` and writes an offboarding archive; default tenant can never be suspended/offboarded.
 
-## 6) Updates and maintenance
+## 5) R2 storage, backups and disaster recovery
 
-- [ ] **Pre-update backup (manual + tooling):** take and verify a backup before any update/migration.
-- [ ] **Update procedure agreed (manual + tooling):** in-app **Settings → App updates** (git fast-forward) or `git pull --ff-only`; require clean working tree for auto-apply. For reproducible/pinned changes, use `GIT_REF=<tag|commit>` (or Windows `-GitRef`) and bootstrap scripts from the matching raw ref as needed.
-- [ ] **Restart procedure documented (manual):** restart required after apply; service restart commands/runbook verified.
-- [ ] **Dependency refresh plan (manual/tooling):** re-run setup (`ACTION=setup` / `-Action setup`) when dependencies change. If web deps fail on constrained environments (e.g. `pydantic-core`/Rust wheel issues), document dependency/toolchain workaround (`SKIP_WEB=1 MODE=web` / `-SkipWeb 1 -Mode web`) or use a supported host for web.
-- [ ] **Release/version tracking (manual):** record deployed tag/commit and app version (`pyproject.toml`/release notes) with change records.
-- [ ] **Rollback plan (manual):** known-good commit/tag identified, verified pre-update backup available, and restore path understood (including schema compatibility considerations). Restore is manual/offline and should be validated by restore drills. Runtime data (DB/exports/invoices/`PM_DATA_DIR`) is preserved by source updates but backups remain mandatory. Keep web on `--workers 1`, with strong `PM_WEB_SECRET_KEY` and HTTPS/reverse-proxy or private networking for shared access.
+- [ ] **(manual)** R2 bucket configured (endpoint, bucket, least-privilege token); `SPMS_STORAGE_BACKEND=r2`; upload, presigned download and media serving verified.
+- [ ] **(manual)** R2 protection: versioning enabled, object lock on `backups/`, lifecycle applied (`scripts/storage_lifecycle.py`), separate write-only backup token vs read-only restore token.
+- [ ] **(tooling)** Backup timer/cron runs `scripts/tenant_backup.py --all-tenants --upload --retain 14` nightly; manifest written; a failed tenant exits non-zero into an alert.
+- [ ] **(manual)** **Restore drill passed** on a scratch host: `scripts/restore_drill.py` report `ok: true`, integrity ok, manifest row counts match, measured **RTO <= 1 h** recorded.
+- [ ] **(manual)** RPO mechanism documented: 15-minute RPO requires Litestream WAL shipping or a backup interval of minutes, not just nightly snapshots.
+- [ ] **(manual)** Pre-restore safety copy procedure and manual offline restore documented for the on-call (no one-click restore exists).
 
-## 7) Functional pilot / acceptance
+## 6) Observability and alerting
 
-- [ ] **Seed/master data readiness (manual + app flows):** rooms/rates/inventory/meals/activities and settings reviewed; sensitive seed/import actions performed with required unlock/proofs and prior backups.
-- [ ] **Pilot workflows (manual):** test critical paths in production-like environment:
-  - [ ] Reservation create/check-in/checkout/payment/invoice flows
-  - [ ] POS/walk-in sales, inventory movements, batch/lot/FEFO/traceability as used
-  - [ ] Activities/bookings posting to folio where applicable
-  - [ ] Reports/exports/downloads and protected file access
-  - [ ] Assistant read-only queries (ops, integrity, updates, traceability) as needed
-- [ ] **Receipt/invoice/label outputs (manual):** verify formats, printer destinations (if used), and traceability fields where expected.
-- [ ] **User acceptance/sign-off (manual):** operators confirm workflows, data correctness, and support readiness.
+- [ ] **(manual)** Prometheus scrapes `127.0.0.1:8000/metrics` with the bearer token; Grafana dashboard imported.
+- [ ] **(manual)** **Alerts page on-call**: Alertmanager route configured and a test alert (`SPMSDown` or `SPMSBackupStale`) delivered and acknowledged.
+- [ ] **(manual)** Log shipping to OCI Logging (or equivalent) works; logs rotate; no secrets are shipped.
+- [ ] **(manual)** Error-budget policy agreed (burn alarm pauses rollout).
 
-## 8) Go-live and post-go-live
+## 7) Security
 
-- [ ] **Final pre-cutover backup & verify (automated/tooling).**
-- [ ] **Go-live communication (manual):** announce start, known limitations, support contacts, and downtime/update windows.
-- [ ] **Hypercare period (manual):** heightened monitoring, rapid issue triage, and daily integrity/backup checks initially.
-- [ ] **Post-go-live review (manual):** capture issues, tune alerts/backup cadence, document lessons learned, and schedule next update/restore drill.
+- [ ] **(manual)** `PM_WEB_SECRET_KEY` is strong and unique; key-rotation procedure rehearsed (rotating it invalidates sessions).
+- [ ] **(manual)** 2FA/TOTP and recovery codes enabled for owner/admin accounts; super password stored in a password manager.
+- [ ] **(manual)** SSH key and Cloudflare/GitHub tokens scoped and stored in the right vaults; no secrets in git (gitleaks green).
+- [ ] **(manual)** **Pentest / independent security review completed**, findings triaged; no open critical/high without accepted risk.
+- [ ] **(manual)** Dependency and image scans reviewed (`pip-audit`, `trivy`, `codeql`, `semgrep` workflows) for the release commit.
 
-## 9) Automated vs operational summary
+## 8) Legal, compliance and support
 
-- **Automated/tooling available:** install/setup scripts, in-app/CLI updates (ff-only), health probes, doctor/integrity checks, backup/verify helpers, startup migrations.
-- **Operational/manual (must be planned and executed):** topology/TLS/domain/DNS, firewall/VPN, secrets management, service hardening/autostart, monitoring/alerting, backup scheduling/offsite/retention, restore/DR drills, pilot/UAT, training, and governance/sign-off.
+- [ ] **(manual)** Terms of Service, Privacy Policy and DPA reviewed by counsel and published; `[BRACKET]` placeholders resolved (`docs/legal/`).
+- [ ] **(manual)** Data retention/deletion policy and tenant export procedure agreed (`BACKUP_RESTORE.md`, `SAAS_BETA.md`).
+- [ ] **(manual)** Sub-processor list (Oracle Cloud, Cloudflare, email provider) documented.
+- [ ] **(manual)** Production email configured (`PM_SMTP_*`) and verification/reset delivery tested; fallback (manual link sharing) documented if not.
+
+## 9) Pilot tenants and launch
+
+- [ ] **(manual)** 2–3 **pilot tenants** onboarded with named contacts and a hypercare window.
+- [ ] **(manual)** Basic capacity check done: tenant-per-host ceiling documented, p95 latency within SLO under expected pilot load.
+- [ ] **(manual)** Status page live and incident process walkthrough completed ([runbooks/INCIDENT_RESPONSE.md](runbooks/INCIDENT_RESPONSE.md), [runbooks/STATUS_PAGE.md](runbooks/STATUS_PAGE.md)).
+- [ ] **(manual)** Final pre-launch backup + verify completed.
+- [ ] **(manual)** Launch announced: start date, known limitations, support contacts, maintenance windows.
+- [ ] **(manual)** Hypercare: daily backup/integrity check, alert review, and a post-launch review scheduled.
+
+## 10) Automated vs operational summary
+
+- **Automated/tooling:** deploy workflow, hardened systemd unit, env-file merge contract, tenant provisioning/lifecycle CLI, per-tenant backup + manifest + sha256, restore drill, metrics/alerts/dashboard, Cloudflare Terraform module, restore-rehearsal CI workflow.
+- **Operational/manual (must be executed):** Cloudflare account/zone/Access/WAF application, R2 bucket and token setup, backup timer installation, paging route, restore drill on a real host, pentest, legal review, pilot tenant support, launch sign-off.

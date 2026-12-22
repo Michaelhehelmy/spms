@@ -223,6 +223,117 @@ cache purge, smoke `scripts/cloudflare_smoke_check.py --expect-cloudflare`) and
 
 ---
 
+## Part C — Hosted multi-tenant mode (`<tenant>.spmsos.com`)
+
+This is how the live VM is deployed: one `spms-web.service` process (uvicorn,
+`--workers 1`, `127.0.0.1:8000`) behind the `cloudflared` tunnel, with tenants at
+`https://<tenant>.spmsos.com`, public pages at
+`https://<tenant>.spmsos.com/public`, and base domain `spmsos.com`. The detailed
+operator runbook is [runbooks/HOSTED_DEPLOYMENT.md](runbooks/HOSTED_DEPLOYMENT.md);
+[SPMSOS_CLOUD_OPS.md](SPMSOS_CLOUD_OPS.md) covers Access/registration operations.
+
+### C1. Data layout (existing data becomes the control tenant)
+
+`PM_DATA_DIR=/var/lib/spms` (`src/app_core/paths.py`):
+
+- `/var/lib/spms/property_manager.db` = **control DB and default tenant DB**
+  (`local-default`): tenant registry plus the operator's own data.
+- `/var/lib/spms/tenants/<slug>/property_manager.db` = one DB per tenant.
+
+Switching from local to hosted needs **no migration**: the existing data
+already sits at the control path (`tenant_data_dir(None) == PM_DATA_DIR`). The
+deploy creates `/var/lib/spms/tenants`, then runs `db.migrate()` against the
+control DB before restarting the service. Nothing is moved or deleted.
+
+### C2. `spms.env` contract (never overwrites secrets)
+
+`/etc/spms/spms.env` (root, `600`) is updated by the deploy:
+
+- existing values are **never overwritten** - missing keys are appended;
+- `SPMS_MODE=local` is upgraded to `cloud`, and `SPMS_STORAGE_BACKEND=local`
+  to `r2` **only** when R2 is fully configured and `boto3` is installed;
+- any other value is an operator override and is preserved;
+- values are never echoed.
+
+Non-secret keys managed automatically: `PM_DATA_DIR=/var/lib/spms`,
+`SPMS_MODE=cloud`, `SPMS_TENANT_HOST_ROUTING=1`, `SPMS_TENANT_STRICT=1`,
+`SPMS_TENANT_BASE_DOMAIN=spmsos.com`, `PM_WEB_COOKIE_SECURE=1`,
+`HOST=127.0.0.1`, `PORT=8000`, `SPMS_JOB_WORKER=1`,
+`SPMS_ASSISTANT_MODEL_PULL=0`, `SPMS_TENANT_REGISTRATION_ENABLED=0` (set `1` to
+expose `/register`), `SPMS_TRUST_PROXY_HEADERS=1`,
+`SPMS_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`,
+`SPMS_STORAGE_BACKEND=local|r2`.
+
+### C3. Secret checklist
+
+GitHub Actions secrets (environment `oracle`):
+
+- required: `DEPLOY_SSH_HOST`, `DEPLOY_SSH_USER`, `DEPLOY_SSH_KEY`,
+  `DEPLOY_PATH` (optional `DEPLOY_SSH_PORT`)
+- optional, merged into `spms.env` only when absent: `SPMS_R2_ENDPOINT_URL`,
+  `SPMS_R2_BUCKET`, `SPMS_R2_REGION`, `SPMS_R2_ACCESS_KEY_ID`,
+  `SPMS_R2_SECRET_ACCESS_KEY`, `SPMS_METRICS_TOKEN`, `SPMS_MCP_HTTP_TOKEN`
+
+Add manually to `/etc/spms/spms.env` (`sudoedit`, then restart):
+
+- `PM_WEB_SECRET_KEY` (generated on first boot; rotate deliberately)
+- `SPMS_TURNSTILE_SITE_KEY` / `SPMS_TURNSTILE_SECRET_KEY`
+- `SPMS_CF_ACCESS_ENABLED=1`, `SPMS_CF_ACCESS_TEAM_DOMAIN`, `SPMS_CF_ACCESS_AUD`,
+  optional `SPMS_CF_ACCESS_JWT_VERIFY=1`, `SPMS_CF_ACCESS_EXEMPT_HOSTS`
+- `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID` for the
+  tenant/Access/tunnel helper scripts
+- `SPMS_POSTGRES_URL` only for the Postgres migration CLI
+
+Never commit, print, or paste these; `.env`/`*.key`/`*.pem` stay ignored.
+
+### C4. DNS and Cloudflare edge
+
+Proxied records in the `spmsos.com` zone, all pointed at the tunnel
+(`cloudflared tunnel route dns spms <host>`):
+
+| Name | Type | Target | Purpose |
+| --- | --- | --- | --- |
+| `*.spmsos.com` | CNAME | `<tunnel-id>.cfargotunnel.com` | all tenant hosts |
+| `spmsos.com` | flattened CNAME | tunnel | apex/landing |
+| `app.spmsos.com` | CNAME | tunnel | operator host: registration + public landing |
+
+Universal SSL covers the one-level `*.spmsos.com` wildcard. Deeper or
+customer-owned domains use Cloudflare for SaaS custom hostnames (see
+[SPMSOS_CLOUD_OPS.md](SPMSOS_CLOUD_OPS.md) §5b). Apply tunnel ingress with
+`scripts/cloudflare_tunnel_ingress.py --apply` and restart `cloudflared.service`.
+Access apps are per tenant host (`tenant-<slug>` group, AUD appended to
+`SPMS_CF_ACCESS_AUD`). Public pages stay on the tenant host under `/public` -
+no separate `public.` host. With a tunnel no inbound 80/443 is needed; if you
+use a proxied origin instead, restrict origin 443 to Cloudflare IP ranges.
+
+### C5. Hardened systemd unit
+
+`/etc/systemd/system/spms-web.service` is rewritten on deploy with
+`Restart=always`, `UMask=0077`, `NoNewPrivileges`, `PrivateTmp`,
+`PrivateDevices`, `ProtectSystem=strict`, `ProtectHome=read-only`,
+`ReadWritePaths=/var/lib/spms` (plus kernel/namespace restrictions). The repo
+checkout is read-only to the service, so in-app self-update is disabled by
+design; update via GitHub Actions. The sudoers contract (restart
+`spms-web.service`/`cloudflared.service`) is unchanged.
+
+### C6. Rollback to local mode
+
+```bash
+sudo cp -a /etc/spms/spms.env "/etc/spms/spms.env.bak-$(date -u +%Y%m%dT%H%M%SZ)"
+sudo sed -i -e 's/^SPMS_MODE=.*/SPMS_MODE=local/' \
+  -e 's/^SPMS_TENANT_HOST_ROUTING=.*/SPMS_TENANT_HOST_ROUTING=0/' \
+  -e 's/^SPMS_TENANT_STRICT=.*/SPMS_TENANT_STRICT=0/' \
+  -e 's/^SPMS_STRICT_TENANT=.*/SPMS_STRICT_TENANT=0/' /etc/spms/spms.env
+sudo systemctl restart spms-web.service
+curl -fsS http://127.0.0.1:8000/healthz && echo OK
+```
+
+Data needs no rollback (default tenant data never left `/var/lib/spms`;
+`tenants/<slug>` stays untouched). The next `oracle-provision.yml` run upgrades
+`SPMS_MODE=local` back to `cloud`, so pause the workflow while rolled back.
+
+---
+
 ## Container / Kubernetes variants (if not VM+systemd)
 
 - **Podman/Buildah in Cloud Shell** (no Docker daemon; `docker`→`podman`) →

@@ -6,6 +6,11 @@ consistent page image even while the app is running) at
 ``<DATA_DIR>/backups/<slug>/backup-<UTC timestamp>.db`` (or under ``--out``)
 and verifies it with ``PRAGMA integrity_check`` (+ foreign-key check).
 
+``--all-tenants`` backs up every *active* tenant from the control-DB registry
+plus the control DB itself (``local-default``), writing one snapshot per tenant
+and a JSON manifest with sha256 digests + per-table row counts (used by
+``scripts/restore_drill.py``). It exits non-zero when any tenant fails.
+
 Restore is STOP-THE-WORLD: copy the snapshot back over the tenant DB through
 the backup API into a temp file, verify it, then ``os.replace`` it into place.
 The app should be stopped (or writes paused) first — restoring under a running
@@ -21,6 +26,7 @@ Examples:
   python scripts/tenant_backup.py sunrise-camp --out /var/backups/spms
   python scripts/tenant_backup.py sunrise-camp --upload --retain 14
   python scripts/tenant_backup.py sunrise-camp --list-storage
+  python scripts/tenant_backup.py --all-tenants --upload --retain 14
   python scripts/tenant_backup.py sunrise-camp --restore <DATA_DIR>/backups/sunrise-camp/backup-....db
   python scripts/tenant_backup.py sunrise-camp --restore-from-storage backups/sunrise-camp/backup-....db
 """
@@ -42,6 +48,10 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+DEFAULT_SLUG = "local-default"
+BACKUP_PREFIX = "backups"
+MANIFEST_LATEST_KEY = f"{BACKUP_PREFIX}/manifest-latest.json"
+
 
 def _emit(payload: dict) -> None:
     print(json.dumps(payload))
@@ -61,7 +71,7 @@ def _base_data_dir(args: argparse.Namespace) -> Path:
 
 def _tenant_db_path(data_dir: Path, slug: str) -> Path:
     """Host tenant DB path: tenants/<slug>/property_manager.db (default tenant: DATA_DIR root)."""
-    if slug == "local-default":
+    if slug == DEFAULT_SLUG:
         return data_dir / "property_manager.db"
     return data_dir / "tenants" / slug / "property_manager.db"
 
@@ -102,7 +112,9 @@ def _copy_db(src_path: Path, dst_path: Path) -> None:
 
 
 def _timestamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    # Microseconds keep snapshot names strictly chronological, which matters
+    # because retention prunes by name (backup-<ts>.db) within one second.
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
 
 def _fresh_snapshot_path(out_dir: Path) -> Path:
@@ -122,8 +134,32 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _table_row_counts(path: Path) -> dict[str, int] | None:
+    """Per-table row counts of a snapshot (manifest input for restore drills)."""
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10.0)
+    except sqlite3.Error:
+        return None
+    try:
+        names = [
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ).fetchall()
+        ]
+        counts: dict[str, int] = {}
+        for name in names:
+            quoted = '"' + name.replace('"', '""') + '"'
+            counts[name] = int(conn.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
+        return counts
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
 def _storage_prefix(slug: str) -> str:
-    return f"backups/{slug}"
+    return f"{BACKUP_PREFIX}/{slug}"
 
 
 def _storage_upload(snapshot: Path, slug: str) -> dict:
@@ -198,19 +234,209 @@ def _prune_remote(slug: str, keep: int) -> list[str]:
     return removed
 
 
+def _registry_rows(control_db: Path) -> list[tuple[str, str]]:
+    """(tenant_key, status) rows from the control-DB registry.
+
+    Read directly from the control DB file so the result is independent of
+    any tenant context in the caller's process (e.g. ``SPMS_TENANT_ID`` set
+    in a cron environment). Raises ``sqlite3.Error`` when the registry is
+    unreadable so ``--all-tenants`` can fail loudly instead of backing up
+    only the control DB.
+    """
+    if not control_db.is_file():
+        return []
+    conn = sqlite3.connect(str(control_db), timeout=10.0)
+    try:
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='saas_tenants' LIMIT 1"
+        ).fetchone()
+        if not has_table:
+            return []
+        rows = conn.execute("SELECT tenant_key, status FROM saas_tenants ORDER BY id ASC").fetchall()
+        return [(str(r[0] or ""), str(r[1] or "")) for r in rows]
+    finally:
+        conn.close()
+
+
+def _backup_one(
+    slug: str,
+    data_dir: Path,
+    out_dir: Path,
+    *,
+    upload: bool,
+    retain: int,
+    include_tables: bool = False,
+) -> tuple[dict, int]:
+    """Back up one tenant DB. Returns (JSON payload, process exit code)."""
+    from app_core import tenant as tenant_mod
+
+    payload: dict[str, object] = {"slug": slug}
+    if not tenant_mod.is_valid_tenant_slug(slug):
+        payload.update(ok=False, error="invalid or reserved tenant slug")
+        return payload, 2
+    db_path = _tenant_db_path(data_dir, slug)
+    payload["db_path"] = str(db_path)
+    if not db_path.is_file():
+        payload.update(ok=False, error="tenant database not found")
+        return payload, 2
+
+    snapshot = _fresh_snapshot_path(out_dir)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        _copy_db(db_path, snapshot)
+    except (OSError, sqlite3.Error) as exc:
+        try:
+            snapshot.unlink()
+        except OSError:
+            pass
+        payload.update(ok=False, error=str(exc))
+        return payload, 1
+
+    integrity_ok = _integrity_ok(snapshot)
+    payload.update(
+        ok=integrity_ok,
+        snapshot=str(snapshot),
+        bytes=snapshot.stat().st_size if snapshot.exists() else 0,
+        integrity_ok=integrity_ok,
+    )
+    if not integrity_ok:
+        payload["error"] = "snapshot failed integrity check"
+    try:
+        payload["sha256"] = _sha256_file(snapshot)
+    except OSError:
+        pass
+    if include_tables and integrity_ok:
+        payload["tables"] = _table_row_counts(snapshot)
+    if integrity_ok and upload:
+        try:
+            payload["remote"] = _storage_upload(snapshot, slug)
+        except Exception as exc:
+            payload["ok"] = False
+            payload["remote_error"] = str(exc)
+    if retain > 0:
+        payload["pruned_local"] = _prune_local(out_dir, retain)
+        if upload:
+            try:
+                payload["pruned_remote"] = _prune_remote(slug, retain)
+            except Exception as exc:
+                payload["prune_remote_error"] = str(exc)
+    code = 0 if payload.get("ok") else 1
+    return payload, code
+
+
+def _run_all_tenants(args: argparse.Namespace, data_dir: Path) -> int:
+    """Back up every active tenant + the control DB, write/upload a manifest."""
+    upload = bool(args.upload)
+    retain = int(args.retain or 0)
+    control_db = data_dir / "property_manager.db"
+
+    registry_error: str | None = None
+    rows: list[tuple[str, str]] = []
+    try:
+        rows = _registry_rows(control_db)
+    except sqlite3.Error as exc:
+        registry_error = f"tenant registry unreadable: {exc}"
+
+    active: list[str] = []
+    skipped: list[dict[str, str]] = []
+    for key, status in rows:
+        if not key:
+            continue
+        if str(status).strip().lower() == "active":
+            active.append(key)
+        else:
+            skipped.append({"slug": key, "status": str(status)})
+
+    # The control DB is the default tenant's DB and is always backed up,
+    # whether or not the registry lists local-default as active.
+    slugs: list[str] = [DEFAULT_SLUG]
+    for key in active:
+        if key not in slugs:
+            slugs.append(key)
+
+    base_out = Path(args.out).expanduser().resolve() if args.out else None
+    entries: list[dict] = []
+    failed: list[str] = []
+    for slug in slugs:
+        out_dir = (base_out / slug) if base_out else (data_dir / BACKUP_PREFIX / slug)
+        entry, _code = _backup_one(
+            slug, data_dir, out_dir, upload=upload, retain=retain, include_tables=True
+        )
+        entries.append(entry)
+        if not entry.get("ok"):
+            failed.append(slug)
+
+    stamp = _timestamp()
+    manifest_local = data_dir / BACKUP_PREFIX / f"manifest-{stamp}.json"
+    manifest_key = f"{BACKUP_PREFIX}/manifest-{stamp}.json"
+    manifest: dict[str, object] = {
+        "ok": not failed and registry_error is None,
+        "mode": "all-tenants",
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "data_dir": str(data_dir),
+        "upload": upload,
+        "retain": retain,
+        "storage_backend": None,
+        "tenant_count": len(slugs),
+        "skipped_inactive": skipped,
+        "registry_error": registry_error,
+        "failed": failed,
+        "tenants": entries,
+        "manifest_path": str(manifest_local),
+        "manifest_key": manifest_key if upload else None,
+        "manifest_latest_key": MANIFEST_LATEST_KEY if upload else None,
+    }
+
+    if upload:
+        try:
+            from app_core import storage as storage_mod
+
+            backend = storage_mod.get_storage()
+            manifest["storage_backend"] = type(backend).__name__
+            data = json.dumps(manifest, default=str).encode()
+            backend.put_bytes(manifest_key, data)
+            backend.put_bytes(MANIFEST_LATEST_KEY, data)
+        except Exception as exc:
+            manifest["ok"] = False
+            manifest["manifest_upload_error"] = str(exc)
+            if "manifest" not in manifest["failed"]:
+                failed.append("manifest")  # type: ignore[union-attr]
+    try:
+        manifest_local.parent.mkdir(parents=True, exist_ok=True)
+        body = json.dumps(manifest, indent=2, default=str) + "\n"
+        manifest_local.write_text(body, encoding="utf-8")
+        # Local "latest" pointer so restore drills can run with
+        # --manifest <DATA_DIR>/backups/manifest-latest.json.
+        (manifest_local.parent / Path(MANIFEST_LATEST_KEY).name).write_text(body, encoding="utf-8")
+    except OSError as exc:
+        manifest["ok"] = False
+        manifest["manifest_write_error"] = str(exc)
+
+    _emit(manifest)
+    return 0 if manifest.get("ok") else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Backup or restore one tenant's SQLite DB (online-safe backup; stop-the-world restore).",
+        description="Backup or restore tenant SQLite DBs (online-safe backup; stop-the-world restore).",
         formatter_class=argparse.RawTextHelpFormatter,
         epilog=(
             "Restore replaces the tenant DB file: stop the app (or pause writes) first.\n"
-            "Refuses missing/corrupt snapshots without touching the tenant DB."
+            "Refuses missing/corrupt snapshots without touching the tenant DB.\n"
+            "--all-tenants backs up every active tenant + the control DB and exits\n"
+            "non-zero when any of them fails."
         ),
     )
-    ap.add_argument("slug", help="Tenant slug (canonical, e.g. sunrise-camp)")
+    ap.add_argument("slug", nargs="?", default=None, help="Tenant slug (canonical, e.g. sunrise-camp)")
     ap.add_argument("--out", default=None, help="Backup directory (default: <DATA_DIR>/backups/<slug>/)")
     ap.add_argument(
         "--data-dir", dest="data_dir", default=None, help="DATA_DIR root (default: PM_DATA_DIR / app default)"
+    )
+    ap.add_argument(
+        "--all-tenants",
+        dest="all_tenants",
+        action="store_true",
+        help="Back up every active tenant from the registry + the control DB (writes a manifest)",
     )
     ap.add_argument(
         "--restore",
@@ -242,6 +468,15 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     slug = str(args.slug or "")
+
+    if args.all_tenants:
+        if args.restore or args.restore_from_storage or args.list_storage:
+            ap.error("--all-tenants cannot be combined with --restore/--restore-from-storage/--list-storage")
+        if slug:
+            ap.error("slug is not allowed with --all-tenants")
+        return _run_all_tenants(args, _base_data_dir(args))
+    if not slug:
+        ap.error("slug is required unless --all-tenants is used")
 
     from app_core import tenant
 
@@ -333,44 +568,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # ── Backup ───────────────────────────────────────────────────────────
-    if not db_path.is_file():
-        return fail("tenant database not found", db_path=str(db_path))
-
     out_dir = Path(args.out).expanduser().resolve() if args.out else data_dir / "backups" / slug
-    snapshot = _fresh_snapshot_path(out_dir)
-    try:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        _copy_db(db_path, snapshot)
-    except (OSError, sqlite3.Error) as exc:
-        try:
-            snapshot.unlink()
-        except OSError:
-            pass
-        return fail(str(exc), code=1, db_path=str(db_path))
-
-    integrity_ok = _integrity_ok(snapshot)
-    payload: dict[str, object] = {
-        "ok": integrity_ok,
-        "slug": slug,
-        "snapshot": str(snapshot),
-        "bytes": snapshot.stat().st_size if snapshot.exists() else 0,
-        "integrity_ok": integrity_ok,
-    }
-    if integrity_ok and args.upload:
-        try:
-            payload["remote"] = _storage_upload(snapshot, slug)
-        except Exception as exc:
-            payload["ok"] = False
-            payload["remote_error"] = str(exc)
-    if args.retain > 0:
-        payload["pruned_local"] = _prune_local(snapshot.parent, args.retain)
-        if args.upload:
-            try:
-                payload["pruned_remote"] = _prune_remote(slug, args.retain)
-            except Exception as exc:
-                payload["prune_remote_error"] = str(exc)
+    payload, code = _backup_one(slug, data_dir, out_dir, upload=bool(args.upload), retain=int(args.retain or 0))
     _emit(payload)
-    return 0 if payload.get("ok") else 1
+    return code
 
 
 if __name__ == "__main__":

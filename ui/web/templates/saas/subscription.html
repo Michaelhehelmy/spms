@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% from "partials/ui.html" import page_header %}
+{% block content %}
+{{ page_header('Subscription & plan', 'Your current plan, limits, usage and billing details.') }}
+
+{% if plan_error %}
+<div class="flash error">{{ plan_error }}</div>
+{% endif %}
+
+{% set p = plan_info or {} %}
+{% set plan = p.get('plan') or {} %}
+{% set sub = p.get('subscription') or {} %}
+{% set u = usage_info or {} %}
+
+<div class="panel">
+  <h3>Current plan</h3>
+  <div class="table-wrap">
+    <table>
+      <tr><th>Workspace</th><td><code>{{ tenant_key }}</code></td></tr>
+      <tr><th>Plan</th><td><strong>{{ plan.get('label') or p.get('plan_name') or 'unknown' }}</strong> <code>{{ p.get('plan_name') or '' }}</code>{% if plan.get('unlimited') %} <span class="badge ok">unlimited</span>{% endif %}{% if p and not p.get('plan_known', true) %} <span class="badge warn">unknown plan</span>{% endif %}</td></tr>
+      <tr><th>Subscription</th><td><span class="badge {% if sub.get('status') in ('past_due', 'canceled') %}warn{% else %}ok{% endif %}">{{ sub.get('status') or 'active' }}</span></td></tr>
+      <tr><th>Billing email</th><td>{{ sub.get('billing_email') or '—' }}</td></tr>
+      <tr><th>Trial ends</th><td>{{ sub.get('trial_ends_at') or '—' }}</td></tr>
+      <tr><th>Last updated</th><td class="muted">{{ sub.get('updated_at') or '—' }}{% if sub.get('updated_by') %} by {{ sub.get('updated_by') }}{% endif %}</td></tr>
+    </table>
+  </div>
+</div>
+
+<div class="panel">
+  <h3>Workspace addresses</h3>
+  {% if public_url %}<p>Public site: <a href="{{ public_url }}" target="_blank" rel="noopener"><code>{{ public_url }}</code></a></p>{% endif %}
+  {% if workspace_url %}<p>App: <code>{{ workspace_url }}</code></p>{% endif %}
+  {% if domains %}
+  <p class="muted" style="margin-bottom:4px">Domains serving this tenant:</p>
+  <ul>{% for d in domains %}<li><code>{{ d }}</code></li>{% endfor %}</ul>
+  {% else %}
+  <p class="muted">No custom domains are registered for this workspace.</p>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h3>Usage vs plan limits</h3>
+  {% if u.get('warning') %}<p class="muted">⚠ {{ u.get('warning') }}</p>{% endif %}
+  {% if u.get('over_limit') %}<p class="err"><strong>Over limit:</strong> {{ u.get('over_limit') | join(', ') }}</p>{% endif %}
+  <div class="table-wrap">
+    <table>
+      <tr><th>Resource</th><th>Used</th><th>Limit</th><th>State</th></tr>
+      {% for resource, limit in (u.get('limits') or {}).items() %}
+      {% set used = (u.get('usage') or {}).get(resource) %}
+      <tr>
+        <td>{{ resource }}</td>
+        <td>{% if used is none %}<span class="muted" title="Usage unknown for this resource">?</span>{% else %}{{ used }}{% endif %}</td>
+        <td>{% if limit is none %}<span class="muted">unlimited</span>{% else %}{{ limit }}{% endif %}</td>
+        <td>
+          {% if limit is not none and used is not none and used > limit %}<span class="badge err">over</span>
+          {% elif used is none %}<span class="badge muted">unknown</span>
+          {% else %}<span class="badge ok">ok</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  <p class="muted" style="margin:6px 0 0">“?” means the count could not be read; “unlimited” means your plan sets no cap.</p>
+</div>
+
+{% if not is_default_tenant %}
+<div class="panel">
+  <h3>Billing email</h3>
+  <p class="muted">Used for invoices and subscription notices. It is not shown publicly.</p>
+  <form method="post" action="/settings/subscription/billing-email">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+    <label>Billing email
+      <input type="email" name="billing_email" value="{{ sub.get('billing_email') or '' }}" placeholder="billing@example.com"/>
+    </label>
+    <button style="margin-top:8px">Save billing email</button>
+  </form>
+</div>
+
+<div class="panel">
+  <h3>Request an upgrade</h3>
+  <p class="muted">This records your request for the operator. No payment is taken online and nothing changes until the operator confirms.</p>
+  <form method="post" action="/settings/subscription/upgrade">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+    <label>Requested plan
+      <select name="plan_name">
+        {% for pdef in plans %}<option value="{{ pdef.name }}" {% if pdef.name == (p.get('plan_name') or '') %}selected{% endif %}>{{ pdef.label }}{% if pdef.unlimited %} (unlimited){% endif %}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Note (optional)
+      <input name="note" maxlength="300" placeholder="e.g. more rooms for next season"/>
+    </label>
+    <button style="margin-top:8px">Request upgrade</button>
+  </form>
+</div>
+{% else %}
+<div class="panel">
+  <p class="muted">This is the platform/control workspace. Subscription billing applies to hosted tenant workspaces; no billing actions are available here.</p>
+</div>
+{% endif %}
+{% endblock %}

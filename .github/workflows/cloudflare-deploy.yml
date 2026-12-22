@@ -29,6 +29,22 @@ on:
         required: false
         default: ""
         type: string
+      deploy_terraform:
+        description: "Plan/apply the Cloudflare Terraform module (deploy/terraform/cloudflare)"
+        required: false
+        default: true
+        type: boolean
+  pull_request:
+    paths:
+      - "deploy/terraform/cloudflare/**"
+      - "deploy/cloudflare/**"
+      - ".github/workflows/cloudflare-deploy.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "deploy/terraform/cloudflare/**"
+      - ".github/workflows/cloudflare-deploy.yml"
 
 permissions:
   contents: read
@@ -36,9 +52,178 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  TERRAFORM_VERSION: "1.9.8"
 
 jobs:
+  # --- Edge infrastructure (Terraform) ---------------------------------------
+  # Plan on PR, apply on main. Requires repo secrets CLOUDFLARE_API_TOKEN,
+  # CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_ZONE_ID and vars CF_TF_STATE_BUCKET /
+  # CF_TF_STATE_ENDPOINT (+ TF_STATE_ACCESS_KEY_ID/SECRET for the R2 state
+  # bucket). Missing configuration skips the job with a warning.
+  terraform-plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: cloudflare-terraform
+      cancel-in-progress: false
+    env:
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+      TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TF_VAR_cloudflare_zone_id: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+      TF_VAR_base_domain: ${{ vars.SPMS_BASE_DOMAIN || 'spmsos.com' }}
+      TF_STATE_BUCKET: ${{ vars.CF_TF_STATE_BUCKET }}
+      TF_STATE_KEY: ${{ vars.CF_TF_STATE_KEY || 'cloudflare/spmsos/terraform.tfstate' }}
+      TF_STATE_ENDPOINT: ${{ vars.CF_TF_STATE_ENDPOINT }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.TF_STATE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_SECRET_ACCESS_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install terraform (checksum-verified)
+        run: |
+          set -euo pipefail
+          curl -fsSLo "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -fsSLo SHA256SUMS "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_SHA256SUMS"
+          grep "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" SHA256SUMS | sha256sum -c -
+          unzip -o -q "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" -d /tmp/tf
+          sudo mv /tmp/tf/terraform /usr/local/bin/terraform
+          terraform version
+      - name: Check configuration
+        id: guard
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_ZONE_ID TF_STATE_BUCKET TF_STATE_ENDPOINT; do
+            if [ -z "${!name:-}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::Missing${missing}; skipping Terraform (set repo secrets CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_ZONE_ID and vars CF_TF_STATE_BUCKET/CF_TF_STATE_ENDPOINT)."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Init
+        if: steps.guard.outputs.configured == 'true'
+        working-directory: deploy/terraform/cloudflare
+        run: |
+          set -euo pipefail
+          cat > backend.tf <<'EOF'
+          terraform {
+            backend "s3" {}
+          }
+          EOF
+          cat > backend.hcl <<EOF
+          bucket = "${TF_STATE_BUCKET}"
+          key    = "${TF_STATE_KEY}"
+          region = "auto"
+          endpoints = { s3 = "${TF_STATE_ENDPOINT}" }
+          use_path_style            = true
+          skip_credentials_validation = true
+          skip_metadata_api_check     = true
+          skip_region_validation      = true
+          skip_requesting_account_id  = true
+          skip_s3_checksum            = true
+          encrypt                     = true
+          EOF
+          terraform init -input=false -no-color -backend-config=backend.hcl
+      - name: Format and validate
+        if: steps.guard.outputs.configured == 'true'
+        working-directory: deploy/terraform/cloudflare
+        run: |
+          terraform fmt -check -recursive
+          terraform validate -no-color
+      - name: Plan
+        if: steps.guard.outputs.configured == 'true'
+        working-directory: deploy/terraform/cloudflare
+        run: terraform plan -input=false -no-color -lock-timeout=5m
+
+  terraform-apply:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_terraform)
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: cloudflare-terraform
+      cancel-in-progress: false
+    env:
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+      TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TF_VAR_cloudflare_zone_id: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+      TF_VAR_base_domain: ${{ vars.SPMS_BASE_DOMAIN || 'spmsos.com' }}
+      TF_STATE_BUCKET: ${{ vars.CF_TF_STATE_BUCKET }}
+      TF_STATE_KEY: ${{ vars.CF_TF_STATE_KEY || 'cloudflare/spmsos/terraform.tfstate' }}
+      TF_STATE_ENDPOINT: ${{ vars.CF_TF_STATE_ENDPOINT }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.TF_STATE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_SECRET_ACCESS_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install terraform (checksum-verified)
+        run: |
+          set -euo pipefail
+          curl -fsSLo "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -fsSLo SHA256SUMS "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_SHA256SUMS"
+          grep "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" SHA256SUMS | sha256sum -c -
+          unzip -o -q "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" -d /tmp/tf
+          sudo mv /tmp/tf/terraform /usr/local/bin/terraform
+          terraform version
+      - name: Check configuration
+        id: guard
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_ZONE_ID TF_STATE_BUCKET TF_STATE_ENDPOINT; do
+            if [ -z "${!name:-}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::Missing${missing}; skipping Terraform apply (refusing to apply without remote state)."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Init
+        if: steps.guard.outputs.configured == 'true'
+        working-directory: deploy/terraform/cloudflare
+        run: |
+          set -euo pipefail
+          cat > backend.tf <<'EOF'
+          terraform {
+            backend "s3" {}
+          }
+          EOF
+          cat > backend.hcl <<EOF
+          bucket = "${TF_STATE_BUCKET}"
+          key    = "${TF_STATE_KEY}"
+          region = "auto"
+          endpoints = { s3 = "${TF_STATE_ENDPOINT}" }
+          use_path_style            = true
+          skip_credentials_validation = true
+          skip_metadata_api_check     = true
+          skip_region_validation      = true
+          skip_requesting_account_id  = true
+          skip_s3_checksum            = true
+          encrypt                     = true
+          EOF
+          terraform init -input=false -no-color -backend-config=backend.hcl
+      - name: Apply
+        if: steps.guard.outputs.configured == 'true'
+        working-directory: deploy/terraform/cloudflare
+        run: terraform apply -input=false -no-color -auto-approve -lock-timeout=5m
+
+  # --- Container deploy + smoke (manual dispatch only) -----------------------
   test:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
       PYTHONPATH: src

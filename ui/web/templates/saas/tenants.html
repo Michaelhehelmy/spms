@@ -1,64 +1,165 @@
 {% extends "base.html" %}
 {% from "partials/ui.html" import page_header %}
 {% block content %}
-{{ page_header('Tenant registrations', 'Review, verify, approve, or reject hosted tenant signups.') }}
+{{ page_header('Tenant registrations', 'Review signups and manage each hosted tenant\'s plan, subscription, usage and lifecycle.') }}
 <div class="panel">
   <p class="muted">
     Auto-approve: <strong>{{ 'on' if auto_approve else 'off' }}</strong> ·
-    Email verification required: <strong>{{ 'yes' if require_verification else 'no' }}</strong>
-    (control via SPMS_TENANT_REGISTRATION_AUTO_APPROVE / SPMS_TENANT_REQUIRE_EMAIL_VERIFICATION)
+    Email verification required: <strong>{{ 'yes' if require_verification else 'no' }}</strong> ·
+    Registration rate limit: <strong>{{ registration_rate_limit.limit }}/{{ registration_rate_limit.window_seconds // 60 }} min</strong>
+    per client (control via SPMS_TENANT_REGISTRATION_AUTO_APPROVE / SPMS_TENANT_REQUIRE_EMAIL_VERIFICATION /
+    {{ registration_rate_limit.env }})
   </p>
   <form method="get" action="/saas/tenants" style="margin-bottom:10px">
     <label>Status
       <select name="status">
         <option value="">All</option>
-        {% for s in ['pending', 'pending_verification', 'active', 'rejected'] %}
+        {% for s in ['pending', 'pending_verification', 'active', 'suspended', 'rejected'] %}
         <option value="{{ s }}" {% if s == filter_status %}selected{% endif %}>{{ s }}</option>
         {% endfor %}
       </select>
     </label>
     <button>Filter</button>
   </form>
-  <div class="table-wrap">
-    <table>
-      <tr><th>Tenant</th><th>Name</th><th>Plan</th><th>Status</th><th>Owner email</th><th>Email verified</th><th>Created</th><th>Actions</th></tr>
-      {% for t in tenants %}
-      <tr>
-        <td><code>{{ t.tenant_key }}</code></td>
-        <td>{{ t.name }}</td>
-        <td>{{ t.plan_name }}</td>
-        <td><span class="badge">{{ t.status }}</span></td>
-        <td>{{ (t.metadata or {}).get('owner_email', '') }}</td>
-        <td>{{ 'yes' if (t.metadata or {}).get('email_verified_at') else 'no' }}</td>
-        <td class="muted">{{ t.created_at }}</td>
-        <td>
-          <form method="post" action="/saas/tenants/{{ t.tenant_key }}/plan" style="display:inline-flex;gap:4px;align-items:center">
-            <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+  {% for t in tenants %}
+  {% set p = t.plan_info or {} %}
+  {% set plan = p.get('plan') or {} %}
+  {% set sub = p.get('subscription') or {} %}
+  {% set u = t.usage_info or {} %}
+  <details class="panel" style="margin:10px 0">
+    <summary style="cursor:pointer; display:flex; gap:10px; align-items:center; flex-wrap:wrap">
+      <strong>{{ t.name or t.tenant_key }}</strong>
+      <code>{{ t.tenant_key }}</code>
+      <span class="badge {% if t.status == 'active' %}ok{% elif t.status == 'suspended' %}warn{% elif t.status == 'rejected' %}err{% endif %}">{{ t.status }}</span>
+      <span class="badge">{{ plan.get('label') or t.plan_name }}</span>
+      <span class="badge {% if sub.get('status') in ('past_due', 'canceled') %}warn{% else %}muted{% endif %}">subscription: {{ sub.get('status') or 'active' }}</span>
+      {% if u.get('over_limit') %}<span class="badge err">over limit: {{ u.get('over_limit') | join(', ') }}</span>{% endif %}
+    </summary>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px; margin-top:12px">
+      <div>
+        <h3>Plan</h3>
+        <p>
+          Current: <strong>{{ plan.get('label') or t.plan_name }}</strong>
+          <code>{{ p.get('plan_name') or t.plan_name }}</code>
+          {% if plan.get('unlimited') %}<span class="badge ok">unlimited</span>{% endif %}
+          {% if not p.get('plan_known', true) %}<span class="badge warn">unknown plan</span>{% endif %}
+        </p>
+        {% if t.plan_error %}<p class="err">{{ t.plan_error }}</p>{% endif %}
+        <form method="post" action="/saas/tenants/{{ t.tenant_key }}/plan">
+          <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+          <label>Change plan
             <select name="plan_name">
-              {% for p in plans %}<option value="{{ p }}" {% if p == t.plan_name %}selected{% endif %}>{{ p }}</option>{% endfor %}
+              {% for pdef in plans %}<option value="{{ pdef.name }}" {% if pdef.name == (p.get('plan_name') or t.plan_name) %}selected{% endif %}>{{ pdef.label }}{% if pdef.unlimited %} (unlimited){% endif %}</option>{% endfor %}
             </select>
-            <button>Set plan</button>
-          </form>
-          {% if t.status in ('pending', 'pending_verification') %}
-          <form method="post" action="/saas/tenants/{{ t.tenant_key }}/approve" style="display:inline">
-            <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-            <button class="ok">Approve</button>
-          </form>
-          <form method="post" action="/saas/tenants/{{ t.tenant_key }}/reject" style="display:inline">
-            <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-            <button class="err">Reject</button>
-          </form>
-          <form method="post" action="/saas/tenants/{{ t.tenant_key }}/resend-verification" style="display:inline">
-            <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
-            <button>Resend verification</button>
-          </form>
-          {% else %}<span class="muted">—</span>{% endif %}
-        </td>
-      </tr>
-      {% else %}
-      <tr><td colspan="8" class="muted">No tenant registrations.</td></tr>
-      {% endfor %}
-    </table>
-  </div>
+          </label>
+          <label>Reason (recorded in plan history)
+            <input name="reason" maxlength="200" placeholder="e.g. upgrade call"/>
+          </label>
+          <button>Set plan</button>
+        </form>
+      </div>
+
+      <div>
+        <h3>Subscription</h3>
+        <p>
+          Status: <span class="badge {% if sub.get('status') in ('past_due', 'canceled') %}warn{% else %}ok{% endif %}">{{ sub.get('status') or 'active' }}</span>
+          · Billing email: {{ sub.get('billing_email') or '—' }}
+          · Trial ends: {{ sub.get('trial_ends_at') or '—' }}
+        </p>
+        <form method="post" action="/saas/tenants/{{ t.tenant_key }}/subscription">
+          <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+          <label>Status
+            <select name="status">
+              {% for s in subscription_statuses %}<option value="{{ s }}" {% if s == (sub.get('status') or 'active') %}selected{% endif %}>{{ s }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>Billing email
+            <input type="email" name="billing_email" value="{{ sub.get('billing_email') or '' }}" placeholder="billing@example.com"/>
+          </label>
+          <label>Trial ends (ISO date)
+            <input name="trial_ends_at" value="{{ sub.get('trial_ends_at') or '' }}" placeholder="2027-01-31"/>
+          </label>
+          <label>Reason
+            <input name="reason" maxlength="200"/>
+          </label>
+          <button>Update subscription</button>
+          <p class="muted" style="margin:6px 0 0">past_due/canceled remove quota and gated features in hosted modes. Empty billing email/trial clears the field.</p>
+        </form>
+      </div>
+
+      <div>
+        <h3>Usage snapshot</h3>
+        {% if u.get('warning') %}<p class="muted">⚠ {{ u.get('warning') }}</p>{% endif %}
+        <div class="table-wrap">
+          <table>
+            <tr><th>Resource</th><th>Used</th><th>Limit</th><th>State</th></tr>
+            {% for resource, limit in (u.get('limits') or {}).items() %}
+            {% set used = (u.get('usage') or {}).get(resource) %}
+            <tr>
+              <td>{{ resource }}</td>
+              <td>{% if used is none %}<span class="muted" title="Usage unknown for this resource">?</span>{% else %}{{ used }}{% endif %}</td>
+              <td>{% if limit is none %}<span class="muted">unlimited</span>{% else %}{{ limit }}{% endif %}</td>
+              <td>
+                {% if limit is not none and used is not none and used > limit %}<span class="badge err">over</span>
+                {% elif used is none %}<span class="badge muted">unknown</span>
+                {% else %}<span class="badge ok">ok</span>{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </table>
+        </div>
+        <p class="muted" style="margin:6px 0 0">Snapshot at {{ u.get('generated_at') or 'request time' }} ({{ u.get('mode') or 'mode unknown' }}). “?” means the count could not be read; “unlimited” means the plan sets no cap.</p>
+      </div>
+    </div>
+
+    <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap; align-items:flex-start">
+      {% if t.status in ('pending', 'pending_verification') %}
+      <form method="post" action="/saas/tenants/{{ t.tenant_key }}/approve" style="display:inline">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+        <button class="ok">Approve</button>
+      </form>
+      <form method="post" action="/saas/tenants/{{ t.tenant_key }}/reject" style="display:inline">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+        <button class="err">Reject</button>
+      </form>
+      <form method="post" action="/saas/tenants/{{ t.tenant_key }}/resend-verification" style="display:inline">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+        <button>Resend verification</button>
+      </form>
+      {% endif %}
+      {% if t.status == 'suspended' %}
+      <form method="post" action="/saas/tenants/{{ t.tenant_key }}/resume" style="display:inline-flex; gap:4px; align-items:center">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+        <input name="reason" placeholder="Resume reason" maxlength="200"/>
+        <button class="ok">Resume tenant</button>
+      </form>
+      {% elif t.status == 'active' %}
+      <form method="post" action="/saas/tenants/{{ t.tenant_key }}/suspend" style="display:inline-flex; gap:4px; align-items:center">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+        <input name="reason" placeholder="Suspend reason" maxlength="200"/>
+        <button class="warn">Suspend tenant</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <details style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px">
+      <summary class="err" style="cursor:pointer"><strong>Offboard tenant (permanent)</strong></summary>
+      <p class="muted">Exports a verified archive first (when checked), then deletes the registry row and the tenant data directory. Backups and usage counters are retained. This cannot be undone from the UI.</p>
+      <form method="post" action="/saas/tenants/{{ t.tenant_key }}/offboard">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+        <label>Type <code>{{ t.tenant_key }}</code> to confirm
+          <input name="confirm" autocomplete="off" required/>
+        </label>
+        <label style="display:flex; gap:6px; align-items:center; margin:6px 0">
+          <input type="checkbox" name="export_first" checked/> Export data archive first (recommended)
+        </label>
+        <button class="err">Offboard {{ t.tenant_key }}</button>
+      </form>
+    </details>
+  </details>
+  {% else %}
+  <p class="muted">No tenant registrations.</p>
+  {% endfor %}
 </div>
 {% endblock %}

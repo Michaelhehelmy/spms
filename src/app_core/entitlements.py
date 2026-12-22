@@ -6,7 +6,8 @@ This module is intentionally lightweight and does not change existing behavior.
 
 from __future__ import annotations
 
-from typing import Any
+import json
+from typing import Any, Mapping
 
 from . import mode
 
@@ -100,6 +101,13 @@ MODE_DEFAULT_PLAN = {
     "cloud": "starter",
 }
 
+# Subscription state stored in saas_tenants.metadata["subscription"]["status"].
+# Missing metadata means "active" (existing tenants keep working). past_due and
+# canceled grant no quota or plan-gated feature in hosted modes; local mode is
+# always unrestricted.
+SUBSCRIPTION_STATUSES = ("trial", "active", "past_due", "canceled")
+INACTIVE_SUBSCRIPTION_STATUSES = frozenset({"past_due", "canceled"})
+
 
 def _normalize_mode(mode_value: str | None) -> str:
     if mode_value is None:
@@ -114,37 +122,73 @@ def get_plan(mode: str | None = None) -> dict[str, Any]:
     """Return the plan dict for the given/current mode.
 
     In hosted modes the active tenant's ``plan_name`` (control plane) wins over
-    the mode default; unknown plan names fall back to the mode default.
+    the mode default; unknown plan names fall back to the mode default. A
+    past_due/canceled subscription keeps the plan name visible but zeroes every
+    limit and sets ``subscription_inactive`` (check_limit/check_feature deny).
+    Local mode is always unrestricted.
     """
     active_mode = _normalize_mode(mode)
-    plan_name = _plan_name_for_context(active_mode) if mode is None else MODE_DEFAULT_PLAN.get(active_mode, "local_free")
+    subscription_status = "active"
+    if mode is None and active_mode != "local":
+        plan_name, subscription_status = _context_plan_state(active_mode)
+    else:
+        plan_name = MODE_DEFAULT_PLAN.get(active_mode, "local_free")
     plan = PLAN_DEFINITIONS.get(plan_name, PLAN_DEFINITIONS["local_free"])
     # Return a copy to prevent accidental mutation of module constants.
-    return {
+    result = {
         "name": plan["name"],
         "label": plan["label"],
         "limits": dict(plan["limits"]),
         "unlimited": bool(plan["unlimited"]),
         "mode": active_mode,
+        "subscription_status": subscription_status,
     }
+    if active_mode != "local" and subscription_status in INACTIVE_SUBSCRIPTION_STATUSES:
+        result["unlimited"] = False
+        result["limits"] = {resource: 0 for resource in result["limits"]}
+        result["subscription_inactive"] = True
+    return result
 
 
-def _plan_name_for_context(active_mode: str) -> str:
-    """Resolve the plan name: tenant plan in hosted modes, mode default otherwise."""
+def _context_plan_state(active_mode: str) -> tuple[str, str]:
+    """(plan_name, subscription_status) for the active tenant in hosted modes."""
     default = MODE_DEFAULT_PLAN.get(active_mode, "local_free")
-    if active_mode == "local":
-        return default
     try:
         from . import tenant
 
         key = tenant.get_current_tenant_id() or tenant.DEFAULT_TENANT_ID
         row = _registry_tenant_row(key)
         name = str((row or {}).get("plan_name") or "").strip()
-        if name in PLAN_DEFINITIONS:
-            return name
+        if name not in PLAN_DEFINITIONS:
+            name = default
+        return name, _subscription_status_from_row(row)
     except Exception:
-        pass
-    return default
+        return default, "active"
+
+
+def _plan_name_for_context(active_mode: str) -> str:
+    """Resolve the plan name: tenant plan in hosted modes, mode default otherwise."""
+    if active_mode == "local":
+        return MODE_DEFAULT_PLAN.get(active_mode, "local_free")
+    return _context_plan_state(active_mode)[0]
+
+
+def _subscription_status_from_row(row: Any) -> str:
+    """Subscription status from a registry row (missing metadata = active)."""
+    data = dict(row) if isinstance(row, Mapping) else {}
+    meta = data.get("metadata")
+    if not isinstance(meta, Mapping):
+        raw = data.get("metadata_json")
+        try:
+            parsed = json.loads(str(raw)) if raw else {}
+        except Exception:
+            parsed = {}
+        meta = parsed if isinstance(parsed, Mapping) else {}
+    sub = meta.get("subscription")
+    status = str(sub.get("status") or "") if isinstance(sub, Mapping) else ""
+    if not status:
+        status = str(meta.get("subscription_status") or "")
+    return status.strip().lower() or "active"
 
 
 def _registry_tenant_row(tenant_key: str) -> dict[str, Any] | None:
@@ -170,7 +214,7 @@ def _registry_tenant_row(tenant_key: str) -> dict[str, Any] | None:
         conn = sqlite3.connect(str(control), timeout=5.0)
         conn.row_factory = sqlite3.Row
         row = conn.execute(
-            "SELECT tenant_key, name, plan_name, status FROM saas_tenants WHERE tenant_key=? LIMIT 1",
+            "SELECT tenant_key, name, plan_name, status, metadata_json FROM saas_tenants WHERE tenant_key=? LIMIT 1",
             (str(tenant_key),),
         ).fetchone()
         return dict(row) if row is not None else None
@@ -315,6 +359,21 @@ def check_limit(
     limits = plan.get("limits", {})
     limit = limits.get(resource)
 
+    # A past_due/canceled subscription denies every resource (hosted modes
+    # only; local mode never carries the flag).
+    if plan.get("subscription_inactive"):
+        return {
+            "allowed": False,
+            "resource": resource,
+            "current": current,
+            "limit": limit,
+            "remaining": 0,
+            "plan": plan["name"],
+            "mode": active_mode,
+            "subscription_status": plan.get("subscription_status"),
+            "reason": "subscription_inactive",
+        }
+
     # Resolve current usage if not provided.
     usage_unavailable = False
     if current is None:
@@ -404,10 +463,16 @@ def require_limit(resource: str, requested: int = 1, label: str | None = None) -
     """Enforce a plan limit at a service boundary; local mode always allows.
 
     Raises ``ValueError`` with a clear message when the request would exceed the
-    plan limit. Returns the check result otherwise.
+    plan limit or the tenant subscription is inactive. Returns the check result
+    otherwise.
     """
     info = check_limit(resource, requested=requested)
     if not info.get("allowed", True):
+        if info.get("reason") == "subscription_inactive":
+            raise ValueError(
+                f"{label or resource} is unavailable: the tenant subscription is "
+                f"{info.get('subscription_status') or 'inactive'}. Reactivate the subscription to continue."
+            )
         raise ValueError(
             f"{label or resource} limit reached "
             f"(plan={info.get('plan')}, current={info.get('current')}, limit={info.get('limit')}). "
@@ -437,7 +502,10 @@ def check_feature(feature: str, mode: str | None = None) -> dict[str, Any]:
     active_mode = _normalize_mode(mode)
     plan = resolve_plan(mode)
     deny = PLAN_FEATURE_DENY.get(plan["name"])
-    if active_mode == "local" or plan.get("unlimited") or deny is None:
+    if plan.get("subscription_inactive"):
+        allowed = False
+        reason = "subscription_inactive"
+    elif active_mode == "local" or plan.get("unlimited") or deny is None:
         allowed = True
         reason = "unrestricted"
     else:
@@ -448,6 +516,7 @@ def check_feature(feature: str, mode: str | None = None) -> dict[str, Any]:
         "feature": str(feature),
         "plan": plan["name"],
         "mode": active_mode,
+        "subscription_status": plan.get("subscription_status"),
         "reason": reason,
     }
 
@@ -462,6 +531,11 @@ def require_feature(feature: str, mode: str | None = None) -> dict[str, Any]:
     """
     info = check_feature(feature, mode=mode)
     if not info.get("allowed", False):
+        if info.get("reason") == "subscription_inactive":
+            raise ValueError(
+                f"Feature {info.get('feature')!r} is unavailable: the tenant subscription is "
+                f"{info.get('subscription_status') or 'inactive'}. Reactivate the subscription to use it."
+            )
         raise ValueError(
             f"Feature {info.get('feature')!r} is not available on the current plan "
             f"(plan={info.get('plan')}). Upgrade the plan to use it."
@@ -493,6 +567,7 @@ def entitlement_diagnostics() -> dict[str, Any]:
     return {
         "mode": active_mode,
         "plan": plan,
+        "subscription_status": plan.get("subscription_status"),
         "usage": snapshot.get("counts", {}),
         "tenant_id": snapshot.get("tenant_id"),
         # Plan-gated features (api/mcp/backups/exports) for the active tenant.

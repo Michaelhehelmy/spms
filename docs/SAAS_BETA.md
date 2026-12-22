@@ -2,7 +2,9 @@
 
 Status of the hosted-beta checklist after signup, email verification, admin
 approval, and owner password reset were implemented. Legal text below is an
-**outline for counsel**, not legal advice or ready-to-publish policy.
+**outline for counsel**, not legal advice or ready-to-publish policy. For the
+current hosted launch state, SLOs and go/no-go gates see
+[PRODUCTION_READINESS_HOSTED.md](PRODUCTION_READINESS_HOSTED.md).
 
 ## Implemented in the app
 

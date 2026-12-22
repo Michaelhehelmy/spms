@@ -9,9 +9,11 @@ must never see, mutate or delete tenant A's rows.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from app_core import db, paths, tenant
+from app_core import db, paths, services, tenant
 
 
 @pytest.fixture(autouse=True)
@@ -348,3 +350,138 @@ def test_check_limit_local_mode_stays_permissive_on_count_error(clean_db, monkey
     info = entitlements.check_limit("rooms")
     assert info["allowed"] is True
     assert info["reason"] == "local_mode_allow"
+
+
+# ── Artifact dirs (invoice/export) are tenant-scoped ──────────────────────
+
+
+def _patch_artifact_dirs(monkeypatch, tmp_path):
+    """Point the monolith's module-level artifact dirs at the test DATA_DIR."""
+    from app_core.services import _monolith as _mono
+
+    monkeypatch.setattr(_mono, "INVOICE_DIR", tmp_path / "invoices", raising=False)
+    monkeypatch.setattr(_mono, "EXPORT_DIR", tmp_path / "exports", raising=False)
+    monkeypatch.setattr(_mono, "ANALYTICS_EXPORT_DIR", tmp_path / "exports" / "analytics", raising=False)
+
+
+def test_invoice_files_are_tenant_scoped(clean_db, tmp_path, monkeypatch):
+    """billing_docs must write where _list_invoice_files_for_reservation reads."""
+    from app_core.services import _monolith as _mono
+    from app_core.services import billing_docs
+
+    _patch_artifact_dirs(monkeypatch, tmp_path)
+    tenant.provision_tenant_data("alpha-camp")
+    tenant.provision_tenant_data("beta-camp")
+
+    with tenant.tenant_context("alpha-camp"):
+        # Single source of truth: both modules resolve the same directory.
+        assert billing_docs._invoice_dir() == _mono._invoices_dir()
+        assert billing_docs._invoice_dir() == tmp_path / "tenants" / "alpha-camp" / "invoices"
+        alpha_path = Path(services.save_invoice_file("alpha only", 7, "EGP"))
+
+    with tenant.tenant_context("beta-camp"):
+        # Beta can neither list nor read alpha's invoice for the same reservation id.
+        assert _mono._list_invoice_files_for_reservation(7) == []
+        beta_path = Path(services.save_invoice_file("beta only", 7, "EGP"))
+
+    assert alpha_path.parent == tmp_path / "tenants" / "alpha-camp" / "invoices"
+    assert beta_path.parent == tmp_path / "tenants" / "beta-camp" / "invoices"
+    assert alpha_path.read_text() == "alpha only"
+    assert beta_path.read_text() == "beta only"
+    # Nothing leaked into the global (single-tenant) invoice dir.
+    assert not list((tmp_path / "invoices").glob("*.txt"))
+
+    with tenant.tenant_context("alpha-camp"):
+        assert [f["name"] for f in _mono._list_invoice_files_for_reservation(7)] == [alpha_path.name]
+    with tenant.tenant_context("beta-camp"):
+        assert [f["name"] for f in _mono._list_invoice_files_for_reservation(7)] == [beta_path.name]
+
+    # Default/single-tenant context keeps the legacy global directory.
+    default_path = Path(services.save_invoice_file("default only", 8, "EGP"))
+    assert default_path.parent == tmp_path / "invoices"
+
+
+def test_invoice_write_is_confined_to_current_tenant_dir(clean_db, tmp_path, monkeypatch):
+    from app_core.services import billing_docs
+
+    _patch_artifact_dirs(monkeypatch, tmp_path)
+    tenant.provision_tenant_data("alpha-camp")
+    tenant.provision_tenant_data("beta-camp")
+    beta_dir = tmp_path / "tenants" / "beta-camp" / "invoices"
+    beta_dir.mkdir(parents=True, exist_ok=True)
+
+    with tenant.tenant_context("alpha-camp"):
+        for bad in ("../beta-camp/invoices/evil.txt", str(beta_dir / "evil.txt"), "sub/dir.txt", ".."):
+            with pytest.raises(ValueError, match="Invalid invoice filename"):
+                billing_docs._write_confined_invoice_file(bad, "x")
+        ok_path = Path(billing_docs._write_confined_invoice_file("good.txt", "ok"))
+        assert ok_path.parent == tmp_path / "tenants" / "alpha-camp" / "invoices"
+
+    assert list(beta_dir.iterdir()) == []
+
+
+# ── Header spoofing / host alias collisions ───────────────────────────────
+
+
+def test_header_spoof_cannot_override_host_tenant(clean_db, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_HOST_ROUTING_ENV, "1")
+    monkeypatch.setenv(tenant.TENANT_BASE_DOMAIN_ENV, "spmsos.com")
+    monkeypatch.setenv(tenant.TENANT_HEADER_ENABLED_ENV, "1")
+
+    def _req(host, header=None):
+        headers = {"host": host}
+        if header is not None:
+            headers[tenant.TENANT_HEADER_NAME] = header
+        return type("R", (), {"headers": headers})()
+
+    # The Host slug wins over a spoofed X-SPMS-Tenant header.
+    assert tenant.resolve_tenant_from_request(_req("alpha-camp.spmsos.com", "beta-camp")) == "alpha-camp"
+    # Platform/reserved hosts never become a tenant; the opt-in header applies.
+    assert tenant.resolve_tenant_from_request(_req("www.spmsos.com", "beta-camp")) == "beta-camp"
+    assert tenant.resolve_tenant_from_request(_req("spmsos.com", "beta-camp")) == "beta-camp"
+    # No host match and no header: default tenant.
+    assert tenant.resolve_tenant_from_request(_req("unknown.example.org")) == tenant.DEFAULT_TENANT_ID
+
+
+def test_host_alias_collision_with_slug_is_deterministic(clean_db, monkeypatch):
+    monkeypatch.setenv(tenant.TENANT_HOST_ROUTING_ENV, "1")
+    monkeypatch.setenv(tenant.TENANT_BASE_DOMAIN_ENV, "spmsos.com")
+    monkeypatch.setenv(tenant.TENANT_HOST_ALIASES_ENV, "beta-camp.spmsos.com=alpha-camp")
+
+    # Slug rules alone would say beta-camp ...
+    assert tenant.resolve_tenant_from_host("beta-camp.spmsos.com") == "beta-camp"
+    # ... but the explicit alias wins for the request (documented precedence).
+    req = type("R", (), {"headers": {"host": "beta-camp.spmsos.com"}})()
+    assert tenant.resolve_tenant_from_request(req) == "alpha-camp"
+
+
+# ── Tenant DB path routing is component-exact ────────────────────────────
+
+
+def test_tenant_db_paths_are_component_exact(clean_db):
+    tenant.provision_tenant_data("alpha-camp")
+    alpha = paths.tenant_data_dir("alpha-camp")
+    assert alpha == paths.DATA_DIR / "tenants" / "alpha-camp"
+    # No prefix/suffix confusion: sibling slugs never share or nest dirs.
+    for other in ("alpha-camp2", "alpha", "alpha-camp-2"):
+        other_dir = paths.tenant_data_dir(other)
+        assert other_dir != alpha
+        assert not other_dir.is_relative_to(alpha)
+        assert not alpha.is_relative_to(other_dir)
+
+    with tenant.tenant_context("alpha-camp"):
+        assert Path(db.effective_db_path()) == alpha / "property_manager.db"
+        assert Path(db.effective_db_path()) != paths.tenant_db_path("alpha-camp2")
+
+
+# ── Control registry reads ignore the ambient tenant ─────────────────────
+
+
+def test_control_registry_reads_ignore_tenant_context(clean_db):
+    tenant.provision_tenant_data("alpha-camp", name="Alpha")
+
+    with tenant.tenant_context("beta-camp"):
+        # Direct control-plane reads answer for alpha even from beta's context.
+        assert tenant.tenant_status("alpha-camp") == "active"
+        assert "alpha-camp" in {key for key, _ in tenant._control_tenant_rows()}
+

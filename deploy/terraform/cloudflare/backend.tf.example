@@ -1,0 +1,12 @@
+# Remote state (opt-in). Copy to `backend.tf` when you want remote state:
+#   cp backend.tf.example backend.tf
+#   terraform init -backend-config=backend.hcl -migrate-state
+#
+# Only the state key lives here; bucket/endpoint/credentials come from the
+# partial configuration in backend.hcl (or -backend-config flags / CI vars).
+# Without backend.tf, Terraform uses local state and everything still works.
+terraform {
+  backend "s3" {
+    key = "cloudflare/spmsos/terraform.tfstate"
+  }
+}

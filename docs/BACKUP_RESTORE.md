@@ -54,6 +54,26 @@ Wrappers:
 
 **Behavior:** helpers create/verify SQLite backups without deleting runtime data. Always verify before relying on a backup for restore.
 
+### 3.3 Hosted multi-tenant backups (per tenant + control DB)
+
+```bash
+# One tenant (snapshot under <DATA_DIR>/backups/<slug>/):
+python3 scripts/tenant_backup.py sunrise-camp --upload --retain 14
+
+# All active tenants + the control DB, uploaded to storage, with a manifest:
+python3 scripts/tenant_backup.py --all-tenants --upload --retain 14
+
+# Inspect remote snapshots / restore one tenant (stop its app first):
+python3 scripts/tenant_backup.py sunrise-camp --list-storage
+python3 scripts/tenant_backup.py sunrise-camp --restore-from-storage backups/sunrise-camp/backup-<ts>.db
+```
+
+`--all-tenants` reads the tenant registry from the control DB, skips tenants
+whose status is not `active`, always backs up the control DB (the
+`local-default` tenant DB), writes `backups/<slug>/backup-<ts>.db` per tenant
+plus `backups/manifest-<ts>.json` / `manifest-latest.json`, and exits non-zero
+when any tenant (or the manifest upload) fails.
+
 ## 4) Verify backups
 
 - Use `--verify` / `--verify-backup` on the backup file (read-only integrity/schema checks as implemented).
@@ -124,8 +144,8 @@ SHELL=/bin/bash
 
 Adjust the backup glob to wherever your `create_backup()` output lands (the
 default is the app data directory; `--to` writes an explicit path). Per-tenant
-hosted installs should also run `scripts/tenant_backup.py <slug>` for each
-tenant (see `docs/SPMSOS_CLOUD_OPS.md`).
+hosted installs should instead use the registry-wide job in §9.4 (see also
+`docs/SPMSOS_CLOUD_OPS.md`).
 
 ### 9.2 systemd timer example
 
@@ -193,8 +213,153 @@ restore with `litestream restore -config /etc/litestream.yml -o /tmp/restored.db
 Combine with the nightly verified snapshots above: Litestream for RPO,
 snapshots for provable integrity.
 
-## 10) Restore drills
+### 9.4 Hosted multi-tenant schedule (all tenants + control DB into R2)
 
-Quarterly restore rehearsals are documented as a checklist in
-`docs/RESTORE_REHEARSAL.md`; the automated drill lives in
-`tests/test_restore_drill.py`.
+On the control host (`PM_DATA_DIR=/var/lib/spms`, R2 credentials in the
+service environment) a single command backs up every active tenant, the
+control DB, and a manifest:
+
+```bash
+/opt/spms/.venv/bin/python /opt/spms/scripts/tenant_backup.py \
+  --all-tenants --upload --retain 14
+```
+
+What it does:
+
+- Reads the registry (`saas_tenants`) from the control DB; tenants whose
+  status is not `active` are skipped and listed under `skipped_inactive`.
+- Always backs up the control DB (it *is* the `local-default` tenant DB).
+- Per tenant: `backups/<slug>/backup-<UTC timestamp>.db` (+ `.sha256`).
+- Writes `backups/manifest-<ts>.json` and `manifest-latest.json` (sha256 +
+  per-table row counts per snapshot) locally and, with `--upload`, to R2.
+- Exits **non-zero** if any tenant fails or the manifest upload fails, while
+  still recording every successful tenant in the manifest (alert on the exit
+  code; inspect `failed` in the manifest).
+
+`/etc/systemd/system/spms-tenant-backup.service`:
+
+```ini
+[Unit]
+Description=SPMS hosted backup (all tenants + control DB)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=spms
+WorkingDirectory=/opt/spms
+EnvironmentFile=/etc/spms/backup.env
+# backup.env: PM_DATA_DIR=/var/lib/spms
+#             SPMS_STORAGE_BACKEND=r2
+#             SPMS_R2_BUCKET=... SPMS_R2_ENDPOINT_URL=...
+#             SPMS_R2_ACCESS_KEY_ID=... SPMS_R2_SECRET_ACCESS_KEY=...
+ExecStart=/opt/spms/.venv/bin/python /opt/spms/scripts/tenant_backup.py --all-tenants --upload --retain 14
+```
+
+Use the timer from §9.2 (`OnCalendar=*-*-* 02:15:00`). Keep `/etc/spms/backup.env`
+mode `600`: it holds the R2 credentials. Run a second copy at a different hour
+(e.g. 14:15) if the RPO needs to be shorter than a day.
+
+## 10) Hosted object storage (R2): layout, retention and protection
+
+Recommended bucket layout (one bucket, e.g. `spms-backups`):
+
+```text
+backups/
+  local-default/backup-<ts>.db (+ .sha256)     # control DB
+  <tenant-slug>/backup-<ts>.db (+ .sha256)     # one prefix per tenant
+  manifest-<ts>.json
+  manifest-latest.json
+exports/<tenant-slug>/...                      # artifact mirroring, when enabled
+invoices/<tenant-slug>/...
+```
+
+`backups/<slug>/...` is deliberately tenant-prefixed: it is the layout matched
+by backup metrics (`spms_backup_age_hours`), by `scripts/storage_lifecycle.py`
+retention rules, and `storage_key_for_local_path` never adds a second
+`tenants/<tid>/` prefix to paths already under `tenants/` or `backups/`.
+
+Bucket protection (recommended for the hosted deployment):
+
+- **Versioning: enabled** - an overwrite or delete of a good backup keeps the
+  previous version recoverable.
+- **Object lock: enabled** (governance or compliance mode) on the `backups/`
+  prefix. Choose a lock window at or below the lifecycle expiration (e.g.
+  lock 30 days, expire after 35+). Locked versions cannot be deleted before
+  expiry - not by a mistaken lifecycle rule, a bad script, or a compromised
+  key - and a new upload only adds a version, it never destroys the locked one.
+- **Lifecycle** (`python3 scripts/storage_lifecycle.py` applies the defaults to
+  R2; or configure in the R2 dashboard):
+  - `backups/` → expire after `PM_BACKUP_RETENTION_DAYS` (default 30 in
+    `storage_lifecycle.py`; raise it above the object-lock window),
+  - abort incomplete multipart uploads after 7 days,
+  - other prefixes: `exports/` 365d, `invoices/` 2555d (7 years),
+    `support_reports/` 180d.
+  Never set expiration shorter than the object-lock retention: locked objects
+  simply stay until the lock expires (deletes fail, no data is lost).
+- **Access control:** least-privilege R2 tokens - the backup timer token can
+  only write/list the `backups/` prefix; restore/drill uses a separate
+  read-only token. Encryption at rest is the R2 default.
+
+Retention is two-layered: `--retain N` prunes to the N newest snapshots per
+tenant (local and remote), while the bucket lifecycle is the hard floor for
+anything the script misses (orphaned objects, manifest history). Keep daily
+snapshots for at least the RPO window plus one full restore-drill cycle, and
+monthly copies for a year if the business needs point-in-time recovery further
+back (use a separate `backups/monthly/` prefix with its own lifecycle rule).
+
+## 11) Restore drills (quarterly)
+
+Goal: prove a backup actually restores and measure RTO - without touching live
+data. The automated drill is `scripts/restore_drill.py` (unit drill:
+`tests/test_restore_drill.py`; checklist: `docs/RESTORE_REHEARSAL.md`).
+
+1. Pick a recent snapshot (or use the latest manifest):
+
+   ```bash
+   ls -t /var/lib/spms/backups/*/backup-*.db | head
+   ```
+
+2. Run the drill. It restores through the SQLite backup API into a fresh
+   scratch directory, runs `PRAGMA integrity_check`/`foreign_key_check`,
+   verifies tables and row counts against the manifest, and writes a JSON
+   report with per-step timings:
+
+   ```bash
+   PM_DATA_DIR=/var/lib/spms /opt/spms/.venv/bin/python /opt/spms/scripts/restore_drill.py \
+     --backup /var/lib/spms/backups/sunrise-camp/backup-<ts>.db \
+     --manifest /var/lib/spms/backups/manifest-latest.json \
+     --tenant-slug sunrise-camp \
+     --scratch-dir /var/tmp/spms-drill \
+     --report /var/log/spms/restore-drill-sunrise-camp.json
+
+   # or straight from R2 (verifies the .sha256 sidecar):
+   PM_DATA_DIR=/var/lib/spms /opt/spms/.venv/bin/python /opt/spms/scripts/restore_drill.py \
+     --backup backups/sunrise-camp/backup-<ts>.db --from-storage \
+     --scratch-dir /var/tmp/spms-drill --cleanup
+   ```
+
+   The drill **refuses** (exit 2) any scratch directory inside the live
+   `DATA_DIR`; it can never overwrite a live tenant DB. Exit codes: 0 ok,
+   1 drill failed (integrity/manifest), 2 refused/invalid input.
+
+3. Review the report: `ok: true`, `integrity.integrity_check: ["ok"]`,
+   `manifest.row_count_mismatches: []`, and record `rto_seconds`. A missing or
+   extra table is a finding - investigate before trusting the backup set.
+
+4. Quarterly full-platform drill: repeat for every active tenant (or at least
+   the three largest plus a random sample), then do one end-to-end rehearsal:
+   restore into a staging copy, start the app with `--workers 1`, run
+   `python -m app_core.doctor --json` and `GET /health`, log in, and spot-check
+   recent records. Log the measured numbers and any manual steps.
+
+5. Remove the scratch copy after review (`--cleanup` removes it automatically
+   on success; without it the restored copy is kept for inspection).
+
+Expected RTO (input for the DR plan):
+
+- Measured: `rto_seconds` from each drill report (restore + integrity +
+  manifest verification on the host that will actually perform a restore).
+- Target: < 30 minutes per tenant for full service restore (download +
+  restore + startup migrations + smoke test), < 2 hours for the whole
+  platform. Re-baseline the target from measured drills each quarter; a drill
+  exceeding the target is a finding, not a pass.

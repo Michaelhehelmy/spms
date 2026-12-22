@@ -275,6 +275,13 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/saas/tenants/{slug}/reject"): "unlock+permission:settings.manage",
     ("POST", "/saas/tenants/{slug}/resend-verification"): "unlock+permission:settings.manage",
     ("POST", "/saas/tenants/{slug}/plan"): "unlock+permission:settings.manage",
+    ("POST", "/saas/tenants/{slug}/subscription"): "unlock+permission:settings.manage",
+    ("POST", "/saas/tenants/{slug}/suspend"): "unlock+permission:settings.manage",
+    ("POST", "/saas/tenants/{slug}/resume"): "unlock+permission:settings.manage",
+    ("POST", "/saas/tenants/{slug}/offboard"): "unlock+permission:settings.manage",
+    ("GET", "/settings/subscription"): "unlock",
+    ("POST", "/settings/subscription/billing-email"): "unlock+permission:settings.manage",
+    ("POST", "/settings/subscription/upgrade"): "unlock+permission:settings.manage",
 }
 
 

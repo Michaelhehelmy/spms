@@ -25,6 +25,8 @@ def _run(module, monkeypatch, responses, argv=None):
     def fake_fetch(url, timeout=10):
         return next(url_iter)
 
+    # The /public reachability check goes through fetch_status (raw HTTP).
+    monkeypatch.setattr(module, "fetch_status", lambda url, timeout=10: (200, ""))
     monkeypatch.setattr(module, "fetch_json", fake_fetch)
     monkeypatch.setattr(
         sys, "argv", ["cloudflare_smoke_check.py", "--base-url", "https://spms.example.com"] + (argv or [])
@@ -42,7 +44,7 @@ def test_smoke_all_ok(monkeypatch, capsys):
     ]
     assert _run(module, monkeypatch, responses, ["--expect-cloudflare"]) == 0
     out = capsys.readouterr().out
-    assert "saas_status: status=200 ok=True" in out
+    assert "saas_status: status=200 ok=true" in out
 
 
 def test_smoke_protected_saas_status_is_ok(monkeypatch):

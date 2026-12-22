@@ -604,20 +604,37 @@ def pre_migration_snapshot(dest_dir: str | Path | None = None) -> dict[str, Any]
 
 
 def _detect_backup_files() -> dict[str, Any]:
-    """Best-effort scan for recent backup files in DATA_DIR (read-only, no secrets)."""
+    """Best-effort scan for recent backup files in DATA_DIR (read-only, no secrets).
+
+    Covers both the classic flat layout (``property_manager.backup.*.db`` in the
+    DATA_DIR root) and the hosted layout (``backups/<tenant>/backup-*.db`` plus
+    ``pre-migration/*.db``), so backup-recency warnings stay meaningful on a
+    multi-tenant host.
+    """
     try:
         data_dir = Path(paths.DATA_DIR)
         if not data_dir.exists() or not data_dir.is_dir():
             return {"found": 0, "recent_backups": []}
-        candidates = []
+        candidates: list[Path] = []
         for pat in ("*.db", "*.sqlite", "*.sqlite3", "*.bak", "*.backup", "*.zip"):
             try:
                 candidates.extend(list(data_dir.glob(pat)))
             except Exception:
                 pass
+        for sub, pat in ((data_dir / "backups", "backup-*.db"), (data_dir / "pre-migration", "*.db")):
+            try:
+                if sub.is_dir():
+                    candidates.extend(list(sub.rglob(pat)))
+            except Exception:
+                pass
+        seen: set[Path] = set()
         backups = []
         for p in candidates:
             try:
+                resolved = p.resolve()
+                if resolved in seen:
+                    continue
+                seen.add(resolved)
                 name = p.name.lower()
                 if "property_manager" not in name and "backup" not in name and not name.endswith(".bak"):
                     continue
@@ -687,6 +704,211 @@ def _backup_restore_guidance() -> dict[str, Any]:
             "recommendation": "Verify backups before restore and never delete runtime data during update/backup/restore operations.",
         },
     }
+
+
+def _registry_tenant_rows(data_dir: Path) -> tuple[list[dict[str, str]], str | None]:
+    """(rows, error) from the control-DB tenant registry (direct read, no tenant context)."""
+    control = Path(data_dir) / "property_manager.db"
+    if not control.is_file():
+        return [], None
+    conn = None
+    try:
+        conn = sqlite3.connect(str(control), timeout=5.0)
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='saas_tenants' LIMIT 1"
+        ).fetchone()
+        if not has_table:
+            return [], None
+        rows = conn.execute("SELECT tenant_key, status FROM saas_tenants ORDER BY id ASC").fetchall()
+        return (
+            [{"tenant_key": str(r[0] or ""), "status": str(r[1] or "")} for r in rows if str(r[0] or "").strip()],
+            None,
+        )
+    except sqlite3.Error as exc:
+        return [], f"tenant registry unreadable: {exc}"
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _tenant_db_file(data_dir: Path, slug: str) -> Path:
+    """Tenant DB path (control DB for the default tenant, tenants/<slug>/ otherwise)."""
+    if slug == "local-default":
+        return Path(data_dir) / "property_manager.db"
+    return Path(data_dir) / "tenants" / slug / "property_manager.db"
+
+
+def _tenant_backup_files(data_dir: Path, slug: str) -> list[Path]:
+    """Local snapshots for a tenant (backups/<slug>/backup-*.db; root backups for default)."""
+    files: list[Path] = []
+    backup_dir = Path(data_dir) / "backups" / slug
+    if backup_dir.is_dir():
+        files.extend(backup_dir.glob("backup-*.db"))
+    if slug == "local-default":
+        files.extend(Path(data_dir).glob("property_manager.backup.*.db"))
+    return sorted(f for f in files if f.is_file())
+
+
+def all_tenants_status(*, data_dir: str | Path | None = None, deep: bool = True) -> dict[str, Any]:
+    """Read-only registry-wide DB/backup readiness check for hosted installs.
+
+    Iterates the control-DB registry (every status) and checks each tenant DB
+    plus its local backup recency. ``deep`` additionally runs
+    ``PRAGMA quick_check`` on every tenant DB. Never writes anything.
+    """
+    base = Path(data_dir).expanduser().resolve() if data_dir else Path(paths.DATA_DIR)
+    rows, registry_error = _registry_tenant_rows(base)
+    ordered: list[dict[str, str]] = [{"tenant_key": "local-default", "status": "active"}]
+    ordered.extend(r for r in rows if r.get("tenant_key") != "local-default")
+
+    now = time.time()
+    tenants: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in ordered:
+        slug = str(row.get("tenant_key") or "")
+        if not slug or slug in seen:
+            continue
+        seen.add(slug)
+        db_file = _tenant_db_file(base, slug)
+        entry: dict[str, Any] = {
+            "slug": slug,
+            "registry_status": row.get("status") or "active",
+            "db_path": str(db_file),
+            "db_exists": db_file.is_file(),
+            "issues": [],
+        }
+        issues: list[dict[str, str]] = entry["issues"]
+        if db_file.is_file():
+            try:
+                entry["size_bytes"] = db_file.stat().st_size
+                conn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True, timeout=5.0)
+                try:
+                    entry["user_version"] = conn.execute("PRAGMA user_version").fetchone()[0]
+                    if deep:
+                        quick = conn.execute("PRAGMA quick_check").fetchall()
+                        values = [str(r[0]) for r in quick]
+                        entry["quick_check"] = values[:5]
+                        entry["quick_check_ok"] = len(values) == 1 and values[0].strip().lower() == "ok"
+                        if not entry["quick_check_ok"]:
+                            issues.append(
+                                {
+                                    "severity": "error",
+                                    "code": "quick_check_failed",
+                                    "message": f"PRAGMA quick_check reported: {values[:3]}",
+                                }
+                            )
+                finally:
+                    conn.close()
+            except sqlite3.Error as exc:
+                issues.append({"severity": "error", "code": "db_unreadable", "message": str(exc)})
+        else:
+            issues.append(
+                {"severity": "error", "code": "db_missing", "message": "tenant database file is missing"}
+            )
+        backups = _tenant_backup_files(base, slug)
+        entry["backup_count"] = len(backups)
+        latest_age: float | None = None
+        if backups:
+            try:
+                latest = max(backups, key=lambda p: p.stat().st_mtime)
+                latest_age = round(max(0.0, (now - latest.stat().st_mtime) / 3600.0), 2)
+                entry["latest_backup"] = str(latest)
+            except OSError:
+                latest_age = None
+        entry["latest_backup_age_hours"] = latest_age
+        status_active = str(row.get("status") or "active").strip().lower() == "active"
+        backup_severity = "warn" if status_active else "info"
+        if not backups:
+            issues.append(
+                {
+                    "severity": backup_severity,
+                    "code": "backup_missing",
+                    "message": "no local backup snapshots found",
+                }
+            )
+        elif latest_age is not None and latest_age > 48:
+            issues.append(
+                {
+                    "severity": backup_severity,
+                    "code": "backup_stale",
+                    "message": f"latest local backup is ~{latest_age:.1f}h old",
+                }
+            )
+        entry["ok"] = not any(i.get("severity") in ("error", "warn") for i in issues)
+        tenants.append(entry)
+
+    registered = {t["slug"] for t in tenants}
+    unregistered: list[str] = []
+    tenants_root = base / "tenants"
+    try:
+        if tenants_root.is_dir():
+            for child in sorted(tenants_root.iterdir()):
+                if child.is_dir() and child.name not in registered:
+                    unregistered.append(child.name)
+    except OSError:
+        pass
+
+    pre_migration = _exists_info(base / "pre-migration")
+    try:
+        snapshots = sorted((base / "pre-migration").glob("*.db")) if pre_migration.get("is_dir") else []
+        if snapshots:
+            pre_migration["latest_snapshot"] = str(snapshots[-1])
+            pre_migration["latest_age_hours"] = round(
+                max(0.0, (now - snapshots[-1].stat().st_mtime) / 3600.0), 2
+            )
+        pre_migration["snapshot_count"] = len(snapshots)
+    except OSError:
+        pass
+
+    failed = [t["slug"] for t in tenants if not t["ok"]]
+    return {
+        "ok": not failed and registry_error is None,
+        "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "data_dir": str(base),
+        "deep": bool(deep),
+        "registry_error": registry_error,
+        "tenant_count": len(tenants),
+        "failed": failed,
+        "tenants": tenants,
+        "unregistered_tenant_dirs": unregistered,
+        "pre_migration_dir": pre_migration,
+        "backup_root": _exists_info(base / "backups"),
+    }
+
+
+def format_all_tenants_status(report: dict[str, Any]) -> str:
+    lines = [
+        f"SPMS tenants DB/backup check — {report.get('checked_at', '')}",
+        f"Data dir: {report.get('data_dir', '')}",
+        f"Overall: {'OK' if report.get('ok') else 'ISSUES DETECTED'} "
+        f"(tenants={report.get('tenant_count', 0)}, failed={report.get('failed') or []})",
+    ]
+    if report.get("registry_error"):
+        lines.append(f"  - registry_error: {report.get('registry_error')}")
+    for t in report.get("tenants") or []:
+        state = "OK" if t.get("ok") else "ISSUES"
+        lines.append(
+            f"\n- {t.get('slug')} [{state}] status={t.get('registry_status')} db_exists={t.get('db_exists')} "
+            f"schema={t.get('user_version')} backups={t.get('backup_count')} "
+            f"latest_backup_age_hours={t.get('latest_backup_age_hours')}"
+        )
+        if "quick_check_ok" in t:
+            lines.append(f"    quick_check_ok: {t.get('quick_check_ok')}")
+        for issue in t.get("issues") or []:
+            lines.append(f"    [{issue.get('severity')}] {issue.get('code')}: {issue.get('message')}")
+    unregistered = report.get("unregistered_tenant_dirs") or []
+    if unregistered:
+        lines.append(f"\nTenant dirs without a registry row: {unregistered}")
+    pm = report.get("pre_migration_dir") or {}
+    if pm:
+        lines.append(
+            f"\nPre-migration dir: exists={pm.get('exists')} writable={pm.get('writable')} "
+            f"snapshots={pm.get('snapshot_count', 0)} latest_age_hours={pm.get('latest_age_hours')}"
+        )
+    return "\n".join(lines)
 
 
 def _config_issues() -> list[dict[str, str]]:
@@ -1143,7 +1365,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--backup-to", help="Destination path for --backup/backup creation")
     ap.add_argument("--verify-backup", help="Verify a SQLite backup/candidate DB file (integrity/schema checks)")
+    ap.add_argument(
+        "--all-tenants",
+        dest="all_tenants",
+        action="store_true",
+        help="Read-only registry-wide DB/backup readiness check for hosted (multi-tenant) installs",
+    )
     args = ap.parse_args(argv)
+
+    if args.all_tenants:
+        if args.backup or args.backup_to or args.verify_backup:
+            ap.error("--all-tenants cannot be combined with --backup/--backup-to/--verify-backup")
+        status = all_tenants_status()
+        if args.json:
+            print(json.dumps(status, indent=2, default=str))
+        else:
+            print(format_all_tenants_status(status))
+        return 0 if status.get("ok") else 1
 
     if args.verify_backup:
         from .commands import execute_action

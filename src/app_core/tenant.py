@@ -33,6 +33,7 @@ TENANT_HOST_ALIASES_ENV = "SPMS_TENANT_HOST_ALIASES"
 TENANT_REGISTRATION_ENABLED_ENV = "SPMS_TENANT_REGISTRATION_ENABLED"
 TENANT_REGISTRATION_AUTO_APPROVE_ENV = "SPMS_TENANT_REGISTRATION_AUTO_APPROVE"
 TENANT_REQUIRE_EMAIL_VERIFICATION_ENV = "SPMS_TENANT_REQUIRE_EMAIL_VERIFICATION"
+TENANT_REGISTRATION_RATE_LIMIT_ENV = "SPMS_TENANT_REGISTER_RATE_LIMIT_PER_HOUR"
 # Label-wise match: every repetition is anchored by a literal separator and the
 # classes exclude those separators, so matching is linear-time (ReDoS-safe).
 # Possessive quantifiers (++) are avoided for Python 3.10 compatibility.
@@ -514,7 +515,13 @@ def get_tenant(tenant_key: str) -> dict[str, Any] | None:
 
 
 def list_tenants(*, limit: int = 200, status: str | None = None) -> list[dict[str, Any]]:
-    """List tenants from saas_tenants (scaffold diagnostics/provisioning use)."""
+    """List tenants from saas_tenants (scaffold diagnostics/provisioning use).
+
+    A missing control DB (or one without the registry table yet) lists as
+    empty instead of creating/erroring - safe for read-only CLI use.
+    """
+    if not _control_db_path().exists():
+        return []
     db = _db()
     try:
         lim = max(1, min(int(limit or 200), 1000))
@@ -526,11 +533,16 @@ def list_tenants(*, limit: int = 200, status: str | None = None) -> list[dict[st
         where = "WHERE status=?"
         params.append(str(status).strip())
     params.append(lim)
-    rows = db.query_all(
-        f"SELECT id, tenant_key, name, plan_name, status, metadata_json, created_at, updated_at "
-        f"FROM saas_tenants {where} ORDER BY id ASC LIMIT ?",
-        tuple(params),
-    )
+    try:
+        rows = db.query_all(
+            f"SELECT id, tenant_key, name, plan_name, status, metadata_json, created_at, updated_at "
+            f"FROM saas_tenants {where} ORDER BY id ASC LIMIT ?",
+            tuple(params),
+        )
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return []
+        raise
     out: list[dict[str, Any]] = []
     for r in rows or []:
         d = _row_to_dict(r)
@@ -706,6 +718,368 @@ def is_tenant_provisioned(tenant_key: Any) -> bool:
     return tenant_status(tenant_key) == "active"
 
 
+# ── Tenant lifecycle: suspend / resume / offboard ────────────────────────
+#
+# Status vocabulary (saas_tenants.status):
+#   active                             served normally
+#   suspended                          disabled: not served, data kept
+#   pending / pending_verification     registration awaiting approval
+#   rejected                           registration refused
+# Every status other than "active" already means "not served" at the hosted
+# edge (tenant_status/is_tenant_provisioned, registry host aliases only map
+# active tenants), so suspend/resume is just an explicit, reversible
+# transition with metadata for the reason and the previous status.
+
+TENANT_STATUS_ACTIVE = "active"
+TENANT_STATUS_SUSPENDED = "suspended"
+
+
+def _managed_tenant_key(tenant_key: Any, *, action: str) -> str:
+    """Normalize/validate a key that lifecycle operations may act on.
+
+    Rejects empty/ambiguous keys and the default tenant: the control plane
+    itself is never suspended or offboarded through these helpers.
+    """
+    key = normalize_tenant_key(tenant_key, default="")
+    if not key:
+        raise ValueError("tenant_key is required")
+    if not is_canonical_tenant_key(key):
+        raise ValueError(
+            "tenant_key must be a canonical slug (lowercase letters, digits, '_' or '-'), "
+            f"got {tenant_key!r}"
+        )
+    if key == DEFAULT_TENANT_ID:
+        raise ValueError(f"Refusing to {action} the default tenant {DEFAULT_TENANT_ID!r}")
+    return key
+
+
+def _control_tenant_record(tenant_key: str) -> dict[str, Any] | None:
+    """Registry row read directly from the control DB file.
+
+    Independent of the ambient tenant context (and of ``SPMS_TENANT_ID``
+    pinning): lifecycle administration always looks at the control registry.
+    """
+    control = _control_db_path()
+    if not control.exists():
+        return None
+    conn = None
+    try:
+        conn = sqlite3.connect(str(control), timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT id, tenant_key, name, plan_name, status, metadata_json, created_at, updated_at "
+            "FROM saas_tenants WHERE tenant_key=? LIMIT 1",
+            (tenant_key,),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+    return _row_to_dict(row)
+
+
+def _control_db_execute(sql: str, params: tuple[Any, ...] = ()) -> int:
+    """Run one write against the control DB file; returns the affected rows."""
+    control = _control_db_path()
+    conn = sqlite3.connect(str(control), timeout=30.0)
+    try:
+        conn.execute("PRAGMA busy_timeout = 30000")
+        cur = conn.execute(sql, params)
+        conn.commit()
+        return int(cur.rowcount or 0)
+    finally:
+        conn.close()
+
+
+def _update_control_tenant(tenant_key: str, *, status: str, metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Persist a status/metadata change for one registry row and return it."""
+    meta_json = json.dumps(dict(metadata), separators=(",", ":"), sort_keys=True)
+    _control_db_execute(
+        "UPDATE saas_tenants SET status=?, metadata_json=?, updated_at=datetime('now','localtime') "
+        "WHERE tenant_key=?",
+        (status, meta_json, tenant_key),
+    )
+    _invalidate_alias_cache()
+    updated = _control_tenant_record(tenant_key)
+    if updated is None:
+        raise LookupError(f"Unknown tenant: {tenant_key!r}")
+    return updated
+
+
+def suspend_tenant(tenant_key: Any, *, reason: str | None = None) -> dict[str, Any]:
+    """Disable a tenant (status='suspended') without touching its data.
+
+    A suspended tenant is no longer served: ``is_tenant_provisioned`` is
+    False, host routing 404s it and registry host aliases stop resolving.
+    The previous status is kept in metadata so ``resume_tenant`` restores it.
+    Idempotent: suspending an already-suspended tenant returns its row.
+    """
+    key = _managed_tenant_key(tenant_key, action="suspend")
+    row = _control_tenant_record(key)
+    if row is None:
+        raise LookupError(f"Unknown tenant: {key!r}")
+    current = str(row.get("status") or "").strip().lower() or TENANT_STATUS_ACTIVE
+    if current == TENANT_STATUS_SUSPENDED:
+        return row
+    meta = dict(row.get("metadata") or {})
+    meta.setdefault("status_before_suspend", current)
+    meta["suspended_at"] = datetime.now(timezone.utc).isoformat()
+    if reason is not None and str(reason).strip():
+        meta["suspend_reason"] = str(reason).strip()
+    updated = _update_control_tenant(key, status=TENANT_STATUS_SUSPENDED, metadata=meta)
+    logger.info("Tenant %s suspended (was %s)", key, current)
+    return updated
+
+
+def resume_tenant(tenant_key: Any, *, reason: str | None = None) -> dict[str, Any]:
+    """Re-enable a suspended tenant (restores the pre-suspension status).
+
+    Idempotent: resuming an active tenant returns its row unchanged. A
+    warning is attached when the tenant's data directory is missing (the
+    registry is repaired but the tenant still has nothing to serve).
+    """
+    key = _managed_tenant_key(tenant_key, action="resume")
+    row = _control_tenant_record(key)
+    if row is None:
+        raise LookupError(f"Unknown tenant: {key!r}")
+    current = str(row.get("status") or "").strip().lower()
+    if current == TENANT_STATUS_ACTIVE:
+        return row
+    meta = dict(row.get("metadata") or {})
+    previous = str(meta.pop("status_before_suspend", "") or "").strip().lower()
+    meta.pop("suspended_at", None)
+    meta.pop("suspend_reason", None)
+    meta["resumed_at"] = datetime.now(timezone.utc).isoformat()
+    if reason is not None and str(reason).strip():
+        meta["resume_reason"] = str(reason).strip()
+    restored = previous if previous in {TENANT_STATUS_ACTIVE, "pending", "pending_verification"} else TENANT_STATUS_ACTIVE
+    result = _update_control_tenant(key, status=restored, metadata=meta)
+    try:
+        from app_core import paths as _paths
+
+        if not Path(_paths.tenant_data_dir(key)).is_dir():
+            result["warning"] = "tenant data directory is missing; registry was reactivated without data"
+    except Exception:
+        pass
+    return result
+
+
+_SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
+
+
+def _utc_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _snapshot_sqlite(src: Path, dst: Path) -> None:
+    """Consistent copy of a (possibly live) SQLite DB via the online backup API."""
+    source = sqlite3.connect(str(src), timeout=30.0)
+    try:
+        target = sqlite3.connect(str(dst))
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+    finally:
+        source.close()
+
+
+def _sqlite_summary(path: Path) -> dict[str, Any]:
+    """Small non-secret summary of a SQLite file: size and per-table row counts."""
+    summary: dict[str, Any] = {"bytes": 0, "tables": {}}
+    try:
+        summary["bytes"] = path.stat().st_size
+    except OSError:
+        return summary
+    conn = None
+    try:
+        conn = sqlite3.connect(str(path))
+        rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+        for (name,) in rows:
+            ident = str(name).replace('"', '""')
+            try:
+                count = conn.execute(f'SELECT COUNT(*) FROM "{ident}"').fetchone()[0]  # nosec B608 - identifier quoted/escaped, read from the DB schema
+            except sqlite3.Error:
+                continue
+            summary["tables"][str(name)] = int(count or 0)
+    except sqlite3.Error:
+        pass
+    finally:
+        if conn is not None:
+            conn.close()
+    return summary
+
+
+def _export_tenant_archive(
+    tenant_key: str, tenant_dir: Path, row: Mapping[str, Any] | None
+) -> tuple[Path, dict[str, Any]]:
+    """Zip one tenant's data for offboarding and return (archive, summary).
+
+    Contents: a consistent SQLite snapshot (backup API, so a live WAL is
+    included), all other files under the tenant dir except deployment secrets
+    (``spms.env``) and SQLite sidecars, plus a ``manifest.json`` with
+    non-secret registry fields. The archive must be non-empty or the whole
+    offboard aborts before anything is deleted.
+    """
+    import shutil as _shutil
+    import tempfile as _tempfile
+    import zipfile as _zipfile
+
+    from app_core import paths as _paths
+
+    data_dir = Path(_paths.DATA_DIR)
+    out_dir = data_dir / "offboarding" / tenant_key
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = _utc_stamp()
+    archive = out_dir / f"{tenant_key}-offboard-{stamp}.zip"
+    counter = 2
+    while archive.exists():
+        archive = out_dir / f"{tenant_key}-offboard-{stamp}-{counter}.zip"
+        counter += 1
+
+    staging = Path(_tempfile.mkdtemp(prefix=".staging-", dir=str(out_dir)))
+    try:
+        db_file = tenant_dir / "property_manager.db"
+        db_copied = False
+        if db_file.is_file():
+            _snapshot_sqlite(db_file, staging / "property_manager.db")
+            db_copied = True
+        files_copied = 0
+        for src in sorted(tenant_dir.rglob("*")):
+            if not src.is_file() or src.is_symlink():
+                continue
+            rel = src.relative_to(tenant_dir)
+            if rel == Path("property_manager.db"):
+                continue
+            if rel.parent == Path(".") and (
+                rel.name == "spms.env" or rel.name in {f"property_manager.db{s}" for s in _SQLITE_SIDECARS}
+            ):
+                continue
+            dest = staging / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            _shutil.copy2(src, dest)
+            files_copied += 1
+        meta = dict(row.get("metadata") or {}) if row else {}
+        manifest = {
+            "format": 1,
+            "tenant_key": tenant_key,
+            "name": (row or {}).get("name"),
+            "plan_name": (row or {}).get("plan_name"),
+            "status": (row or {}).get("status"),
+            "created_at": (row or {}).get("created_at"),
+            "updated_at": (row or {}).get("updated_at"),
+            "hostnames": list(meta.get("hostnames") or []),
+            "tenant_db": f"tenants/{tenant_key}/property_manager.db",
+            "db_included": db_copied,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+        }
+        (staging / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+
+        with _zipfile.ZipFile(archive, "w", _zipfile.ZIP_DEFLATED) as zf:
+            for src in sorted(staging.rglob("*")):
+                if src.is_file():
+                    zf.write(src, src.relative_to(staging).as_posix())
+        if archive.stat().st_size <= 0:
+            raise RuntimeError(f"Offboarding archive is empty: {archive}")
+        summary = {
+            "archive_bytes": archive.stat().st_size,
+            "files": files_copied,
+            "db_included": db_copied,
+            "db": _sqlite_summary(staging / "property_manager.db") if db_copied else {"bytes": 0, "tables": {}},
+        }
+        return archive, summary
+    except Exception:
+        try:
+            archive.unlink()
+        except OSError:
+            pass
+        raise
+    finally:
+        _shutil.rmtree(staging, ignore_errors=True)
+
+
+def deprovision_tenant(
+    tenant_key: Any,
+    *,
+    export_first: bool = True,
+    confirm: str | None = None,
+) -> dict[str, Any]:
+    """Permanently offboard a tenant: export its data, then delete it.
+
+    Steps (in order): validate the key and confirmation token → write a
+    verified archive (when ``export_first``) → delete the registry row →
+    delete ``<DATA_DIR>/tenants/<slug>``. Archive failure aborts before any
+    deletion. The registry row goes first so a partial failure can never leave
+    an active registry entry pointing at data that no longer exists.
+
+    Control-plane operation: stop the tenant's app/container (and drain its
+    requests) before offboarding, and run it from the control instance - the
+    registry is read/written directly on the control DB file, never through
+    the ambient tenant context.
+
+    ``confirm`` is the confirmation token: it must repeat the tenant key
+    exactly (``deprovision_tenant("sunrise-camp", confirm="sunrise-camp")``).
+    The default tenant is always refused.
+
+    Returns ``{"tenant_key", "archive", "exported", "registry_removed",
+    "data_dir_removed", "retained_backups", "summary"}``. Backups under
+    ``<DATA_DIR>/backups/<slug>`` and usage counters are deliberately retained
+    (recovery/billing history) and reported instead of deleted.
+    """
+    import shutil as _shutil
+
+    from app_core import paths as _paths
+
+    key = _managed_tenant_key(tenant_key, action="offboard")
+    if str(confirm or "").strip() != key:
+        raise ValueError(
+            f"Confirmation token required to offboard {key!r}: pass confirm={key!r}"
+        )
+
+    tenant_dir = Path(_paths.tenant_data_dir(key))
+    data_dir = Path(_paths.DATA_DIR).resolve()
+    resolved = tenant_dir.resolve()
+    if resolved == data_dir or data_dir not in resolved.parents:
+        raise ValueError(f"Refusing to offboard {key!r}: unexpected tenant directory {resolved}")
+
+    row = _control_tenant_record(key)
+    if row is None and not tenant_dir.exists():
+        raise LookupError(f"Unknown tenant: {key!r}")
+
+    archive: Path | None = None
+    summary: dict[str, Any] = {}
+    if export_first:
+        archive, summary = _export_tenant_archive(key, tenant_dir, row)
+
+    registry_removed = False
+    if row is not None:
+        registry_removed = _control_db_execute("DELETE FROM saas_tenants WHERE tenant_key=?", (key,)) > 0
+        _invalidate_alias_cache()
+
+    data_dir_removed = False
+    if tenant_dir.exists():
+        _shutil.rmtree(tenant_dir)
+        data_dir_removed = True
+
+    backups_dir = data_dir / "backups" / key
+    result = {
+        "ok": True,
+        "tenant_key": key,
+        "archive": str(archive) if archive is not None else None,
+        "exported": archive is not None,
+        "registry_removed": registry_removed,
+        "data_dir_removed": data_dir_removed,
+        "retained_backups": [str(backups_dir)] if backups_dir.exists() else [],
+        "summary": summary,
+    }
+    logger.info("Tenant %s offboarded (archive=%s)", key, result["archive"])
+    return result
+
+
+
 def _claimed_hostnames(*, exclude_tenant_key: str = "") -> dict[str, str]:
     """hostname → tenant_key for custom hosts already registered in the control DB.
 
@@ -836,6 +1210,36 @@ def tenant_registration_auto_approve() -> bool:
     if raw is None or not raw.strip():
         return True
     return _truthy_env(TENANT_REGISTRATION_AUTO_APPROVE_ENV)
+
+
+DEFAULT_REGISTRATION_RATE_LIMIT = 5
+MAX_REGISTRATION_RATE_LIMIT = 100
+REGISTRATION_RATE_LIMIT_WINDOW_SECONDS = 3600
+
+
+def registration_rate_limit() -> int:
+    """Per-client hourly cap for public registration attempts.
+
+    Read from ``SPMS_TENANT_REGISTER_RATE_LIMIT_PER_HOUR`` (default 5,
+    clamped to 1..100). The web layer enforces it per client IP; this module
+    owns the setting so every transport sees the same value.
+    """
+    raw = os.environ.get(TENANT_REGISTRATION_RATE_LIMIT_ENV)
+    try:
+        value = int(str(raw).strip()) if raw is not None and str(raw).strip() else DEFAULT_REGISTRATION_RATE_LIMIT
+    except (TypeError, ValueError):
+        value = DEFAULT_REGISTRATION_RATE_LIMIT
+    return max(1, min(value, MAX_REGISTRATION_RATE_LIMIT))
+
+
+def registration_rate_limit_settings() -> dict[str, Any]:
+    """Normalized rate-limit settings for the registration endpoint."""
+    return {
+        "scope": "register",
+        "limit": registration_rate_limit(),
+        "window_seconds": REGISTRATION_RATE_LIMIT_WINDOW_SECONDS,
+        "env": TENANT_REGISTRATION_RATE_LIMIT_ENV,
+    }
 
 
 def _validate_registration_slug(raw: str) -> str:
@@ -1026,6 +1430,36 @@ def reject_tenant_registration(slug_raw: Any) -> dict[str, Any]:
         return provision_tenant(slug, status="rejected")
 
 
+def tenant_registration_state(slug_raw: Any) -> dict[str, Any]:
+    """Normalized registration state for admin/auth surfaces.
+
+    One source of truth for the pending / pending_verification / rejected /
+    active vocabulary plus the email-verification gate, so the web layer does
+    not have to re-derive whether a registration may be approved.
+    """
+    slug = _validate_registration_slug(str(slug_raw or "").strip())
+    with tenant_context(DEFAULT_TENANT_ID):
+        row = get_tenant(slug)
+    if row is None:
+        raise LookupError(f"Unknown tenant registration: {slug}")
+    meta = dict(row.get("metadata") or {})
+    status = str(row.get("status") or "").strip().lower() or "pending"
+    email_required = tenant_require_email_verification()
+    email_verified = bool(str(meta.get("email_verified_at") or "").strip())
+    return {
+        "tenant_key": slug,
+        "name": str(row.get("name") or ""),
+        "plan_name": str(row.get("plan_name") or ""),
+        "status": status,
+        "owner_email": str(meta.get("owner_email") or ""),
+        "auto_approve": tenant_registration_auto_approve(),
+        "email_verification_required": email_required,
+        "email_verified": email_verified,
+        "can_approve": status not in ("active", "rejected") and (email_verified or not email_required),
+        "can_reject": status != "rejected",
+    }
+
+
 # ── Owner password reset (email token) ───────────────────────────────────
 
 PASSWORD_RESET_TTL_MINUTES = 60
@@ -1115,3 +1549,321 @@ def reset_tenant_owner_password(slug_raw: Any, token: Any, new_password: Any) ->
     if not token_consumed:
         result["warning"] = "Password changed, but the reset token could not be invalidated; it will expire shortly."
     return result
+
+
+# ── Plans & subscriptions (business plane) ──────────────────────────────
+#
+# The control-plane registry row is authoritative for a tenant's plan and
+# subscription state:
+#   saas_tenants.plan_name            plan id from entitlements.PLAN_DEFINITIONS
+#   metadata["subscription"]         {"status", "billing_email", "trial_ends_at", ...}
+#   metadata["plan_history"]         bounded audit trail of plan changes
+#   metadata["subscription_history"] bounded audit trail of subscription changes
+# Subscription status vocabulary: trial / active / past_due / canceled.
+# Missing status means "active": existing tenants are never locked out by the
+# mere absence of subscription metadata. past_due/canceled grant no quota or
+# gated feature in hosted modes (entitlements.resolve_plan), while local mode
+# stays unrestricted.
+
+_MAX_PLAN_HISTORY = 50
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _plan_definition(plan_name: str) -> dict[str, Any] | None:
+    from app_core import entitlements
+
+    plan = entitlements.PLAN_DEFINITIONS.get(str(plan_name or ""))
+    if plan is None:
+        return None
+    return {
+        "name": plan["name"],
+        "label": plan["label"],
+        "limits": dict(plan["limits"]),
+        "unlimited": bool(plan["unlimited"]),
+    }
+
+
+def _subscription_state(metadata: Mapping[str, Any] | None) -> dict[str, str]:
+    """Normalized subscription view of a registry row's metadata.
+
+    Canonical storage is ``metadata["subscription"]``; legacy top-level
+    ``subscription_status``/``billing_email`` keys are still read. A missing
+    status reads as ``active`` (entitlements treat it the same way).
+    """
+    meta = dict(metadata or {})
+    sub = meta.get("subscription")
+    state = {"status": "", "billing_email": "", "trial_ends_at": "", "updated_at": "", "updated_by": ""}
+    if isinstance(sub, Mapping):
+        for key in state:
+            state[key] = str(sub.get(key) or "")
+    if not state["status"]:
+        state["status"] = str(meta.get("subscription_status") or "")
+    if not state["billing_email"]:
+        state["billing_email"] = str(meta.get("billing_email") or "")
+    state["status"] = state["status"].strip().lower() or "active"
+    state["billing_email"] = state["billing_email"].strip().lower()
+    return state
+
+
+def _tenant_plan_payload(tenant_key: str, row: Mapping[str, Any]) -> dict[str, Any]:
+    meta = dict(row.get("metadata") or {})
+    plan_name = str(row.get("plan_name") or "").strip() or "local_free"
+    plan = _plan_definition(plan_name)
+    return {
+        "tenant_key": tenant_key,
+        "plan_name": plan_name,
+        "plan_known": plan is not None,
+        "plan": plan or _plan_definition("local_free"),
+        "status": str(row.get("status") or ""),
+        "subscription": _subscription_state(meta),
+        "plan_history": list(meta.get("plan_history") or []),
+        "subscription_history": list(meta.get("subscription_history") or []),
+        "default_tenant": tenant_key == DEFAULT_TENANT_ID,
+    }
+
+
+def _control_db_update_tenant(
+    tenant_key: str,
+    *,
+    plan_name: str | None = None,
+    metadata: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Update plan/metadata (and nothing else) on one control-DB registry row."""
+    sets = ["updated_at=datetime('now','localtime')"]
+    params: list[Any] = []
+    if plan_name is not None:
+        sets.append("plan_name=?")
+        params.append(str(plan_name))
+    if metadata is not None:
+        sets.append("metadata_json=?")
+        params.append(json.dumps(dict(metadata), separators=(",", ":"), sort_keys=True))
+    params.append(tenant_key)
+    _control_db_execute("UPDATE saas_tenants SET " + ", ".join(sets) + " WHERE tenant_key=?", tuple(params))  # nosec B608 - fixed column names; values bound
+    _invalidate_alias_cache()
+    row = _control_tenant_record(tenant_key)
+    if row is None:
+        raise LookupError(f"Unknown tenant: {tenant_key!r}")
+    return row
+
+
+def _apply_subscription_update(
+    metadata: dict[str, Any],
+    *,
+    status: Any = None,
+    billing_email: Any = None,
+    trial_ends_at: Any = None,
+    actor: str = "",
+    reason: str = "",
+) -> dict[str, str]:
+    """Merge subscription fields into ``metadata`` (in place) with history.
+
+    ``None`` leaves a field unchanged; an empty string clears
+    ``billing_email``/``trial_ends_at``. Returns the normalized new state.
+    """
+    from app_core import entitlements
+
+    current = _subscription_state(metadata)
+    changes: dict[str, str] = {}
+    if status is not None:
+        normalized = str(status).strip().lower()
+        if normalized not in entitlements.SUBSCRIPTION_STATUSES:
+            raise ValueError(
+                f"Unknown subscription status {status!r}; expected one of: "
+                f"{', '.join(entitlements.SUBSCRIPTION_STATUSES)}"
+            )
+        changes["status"] = normalized
+    if billing_email is not None:
+        email = str(billing_email).strip().lower()
+        if email and not _EMAIL_RE.fullmatch(email):
+            raise ValueError("A valid billing email is required.")
+        changes["billing_email"] = email
+    if trial_ends_at is not None:
+        raw = str(trial_ends_at).strip()
+        if raw:
+            try:
+                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("trial_ends_at must be an ISO-8601 date or datetime.") from exc
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            changes["trial_ends_at"] = parsed.isoformat()
+        else:
+            changes["trial_ends_at"] = ""
+    if not changes:
+        return current
+    now = _iso_now()
+    updated = {**current, **changes, "updated_at": now, "updated_by": str(actor or "")}
+    if reason:
+        updated["reason"] = str(reason)
+    metadata["subscription"] = updated
+    history = list(metadata.get("subscription_history") or [])
+    history.append(
+        {
+            "at": now,
+            "actor": str(actor or ""),
+            "reason": str(reason or ""),
+            "status_from": current.get("status") or "",
+            "status_to": updated.get("status") or "",
+            "billing_email": updated.get("billing_email") or "",
+            "trial_ends_at": updated.get("trial_ends_at") or "",
+        }
+    )
+    metadata["subscription_history"] = history[-_MAX_PLAN_HISTORY:]
+    return updated
+
+
+def get_tenant_plan(tenant_key: Any) -> dict[str, Any]:
+    """Current plan, limits, subscription state and audit trail for a tenant.
+
+    Read-only. The default (control-plane) tenant is readable even before its
+    registry row exists (synthesized local_free/active view); unknown tenants
+    raise LookupError.
+    """
+    key = normalize_tenant_key(tenant_key, default="")
+    if not key:
+        raise ValueError("tenant_key is required")
+    row = _control_tenant_record(key)
+    if row is None:
+        if key == DEFAULT_TENANT_ID:
+            row = {"tenant_key": key, "plan_name": "local_free", "status": "active", "metadata": {}}
+        else:
+            raise LookupError(f"Unknown tenant: {key!r}")
+    return _tenant_plan_payload(key, row)
+
+
+def set_tenant_plan(
+    tenant_key: Any,
+    plan_name: Any,
+    *,
+    actor: str = "",
+    reason: str = "",
+    billing_email: str = "",
+    trial_ends_at: str = "",
+) -> dict[str, Any]:
+    """Change a tenant's plan and record an auditable history entry.
+
+    ``plan_name`` must be a key of ``entitlements.PLAN_DEFINITIONS``. The
+    optional billing fields are merged into the subscription metadata (empty
+    string = leave unchanged; use ``set_tenant_subscription`` to clear).
+    Refuses the default tenant. Returns the ``get_tenant_plan`` payload.
+    """
+    from app_core import entitlements
+
+    key = _managed_tenant_key(tenant_key, action="change the plan of")
+    requested = str(plan_name or "").strip().lower()
+    if requested not in entitlements.PLAN_DEFINITIONS:
+        raise ValueError(
+            f"Unknown plan {plan_name!r}; expected one of: {', '.join(sorted(entitlements.PLAN_DEFINITIONS))}"
+        )
+    row = _control_tenant_record(key)
+    if row is None:
+        raise LookupError(f"Unknown tenant: {key!r}")
+    meta = dict(row.get("metadata") or {})
+    previous = str(row.get("plan_name") or "").strip() or "local_free"
+    now = _iso_now()
+    history = list(meta.get("plan_history") or [])
+    history.append(
+        {
+            "at": now,
+            "actor": str(actor or ""),
+            "reason": str(reason or ""),
+            "from": previous,
+            "to": requested,
+        }
+    )
+    meta["plan_history"] = history[-_MAX_PLAN_HISTORY:]
+    meta["plan_changed_at"] = now
+    meta["plan_changed_by"] = str(actor or "")
+    if billing_email or trial_ends_at:
+        _apply_subscription_update(
+            meta,
+            billing_email=billing_email or None,
+            trial_ends_at=trial_ends_at or None,
+            actor=actor,
+            reason=reason,
+        )
+    updated = _control_db_update_tenant(key, plan_name=requested, metadata=meta)
+    logger.info("Tenant %s plan changed %s -> %s", key, previous, requested)
+    return _tenant_plan_payload(key, updated)
+
+
+def set_tenant_subscription(
+    tenant_key: Any,
+    status: Any = None,
+    *,
+    billing_email: Any = None,
+    trial_ends_at: Any = None,
+    actor: str = "",
+    reason: str = "",
+) -> dict[str, Any]:
+    """Update subscription state (trial/active/past_due/canceled) for a tenant.
+
+    ``None`` leaves a field unchanged; ``""`` clears billing_email/trial_ends_at.
+    past_due/canceled remove quota and gated features in hosted modes (see
+    entitlements.resolve_plan); local mode is unaffected. Refuses the default
+    tenant. Returns the ``get_tenant_plan`` payload.
+    """
+    key = _managed_tenant_key(tenant_key, action="change the subscription of")
+    row = _control_tenant_record(key)
+    if row is None:
+        raise LookupError(f"Unknown tenant: {key!r}")
+    meta = dict(row.get("metadata") or {})
+    if status is None and billing_email is None and trial_ends_at is None:
+        return _tenant_plan_payload(key, row)
+    _apply_subscription_update(
+        meta,
+        status=status,
+        billing_email=billing_email,
+        trial_ends_at=trial_ends_at,
+        actor=actor,
+        reason=reason,
+    )
+    updated = _control_db_update_tenant(key, metadata=meta)
+    logger.info("Tenant %s subscription updated (%s)", key, _subscription_state(meta).get("status"))
+    return _tenant_plan_payload(key, updated)
+
+
+def tenant_usage(tenant_key: Any) -> dict[str, Any]:
+    """Entitlement usage snapshot plus the current plan/limits for a tenant.
+
+    Runs the usage snapshot inside the tenant's context (its own DB/storage)
+    and pairs it with the registry plan. Missing/unreadable tenant data yields
+    empty counts plus a warning instead of failing the admin view.
+    """
+    from app_core import entitlements
+
+    key = normalize_tenant_key(tenant_key, default="")
+    if not key:
+        raise ValueError("tenant_key is required")
+    info = get_tenant_plan(key)
+    counts: dict[str, Any] = {}
+    mode_name = ""
+    warning = ""
+    try:
+        with tenant_context(key):
+            snapshot = entitlements.usage_snapshot(tenant_id=key)
+            counts = dict(snapshot.get("counts") or {})
+            mode_name = str(snapshot.get("mode") or "")
+    except Exception as exc:  # unprovisioned/tenant-DB errors must not break the admin UI
+        warning = f"usage unavailable: {type(exc).__name__}"
+    limits = dict((info.get("plan") or {}).get("limits") or {})
+    over_limit = []
+    for resource, limit in limits.items():
+        used = counts.get(resource)
+        if limit is not None and isinstance(used, (int, float)) and used > limit:
+            over_limit.append(resource)
+    return {
+        "tenant_key": key,
+        "plan_name": info.get("plan_name"),
+        "plan": info.get("plan"),
+        "subscription": info.get("subscription"),
+        "usage": counts,
+        "limits": limits,
+        "over_limit": sorted(over_limit),
+        "mode": mode_name,
+        "warning": warning,
+        "generated_at": _iso_now(),
+    }

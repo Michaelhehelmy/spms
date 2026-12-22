@@ -1,0 +1,22 @@
+# Partial backend configuration for the S3-compatible backend (R2).
+# Copy to `backend.hcl` (git-ignored) and run:
+#   terraform init -backend-config=backend.hcl -migrate-state
+#
+# Credentials come from the AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+# environment variables (never put them in this file).
+
+bucket = "spms-terraform-state"
+region = "auto"
+endpoints = {
+  s3 = "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"
+}
+use_path_style              = true
+skip_credentials_validation = true
+skip_metadata_api_check     = true
+skip_region_validation      = true
+skip_requesting_account_id  = true
+skip_s3_checksum            = true
+encrypt                     = true
+
+# Requires Terraform >= 1.10 (CI currently pins 1.9.8, so it is off):
+# use_lockfile = true

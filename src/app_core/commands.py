@@ -1487,6 +1487,22 @@ def _unlock_satisfied(ctx: ActionContext, proofs: Mapping[str, Any]) -> bool:
     return _proof_key(proofs, _PROOF_ALIASES[PROOF_UNLOCK])
 
 
+def _permission_matches(granted: Any, permission: str) -> bool:
+    """Wildcard-aware permission match (``*`` and ``ns.*``)."""
+    want = str(permission or "").strip().lower()
+    if not want:
+        return False
+    for entry in granted or ():
+        have = str(entry or "").strip().lower()
+        if not have:
+            continue
+        if have == "*" or have == want:
+            return True
+        if have.endswith(".*") and (want == have[:-2] or want.startswith(have[:-1])):
+            return True
+    return False
+
+
 def _permission_granted(ctx: ActionContext, permission: str) -> bool:
     perms = ctx.permissions
     if perms is None:
@@ -1498,11 +1514,19 @@ def _permission_granted(ctx: ActionContext, permission: str) -> bool:
         # Unlocked transports historically imply admin-equivalent manager.
         if ctx.unlocked or ctx.confirmed:
             return True
+        # RBAC groundwork: a named non-privileged role can still be granted by
+        # its roles-table permissions (wildcards expanded by the service).
+        if role:
+            try:
+                role_perms = _service_provider().user_permissions({"role": role})
+            except Exception:
+                role_perms = None
+            if role_perms and _permission_matches(role_perms, permission):
+                return True
         return False
     if isinstance(perms, str):
         perms = frozenset({perms})
-    perms = frozenset(str(p) for p in perms)
-    return "*" in perms or permission in perms or "*" in {p.lower() for p in perms}
+    return _permission_matches(perms, permission)
 
 
 def _proof_satisfied(proof: str, ctx: ActionContext, proofs: Mapping[str, Any]) -> bool:

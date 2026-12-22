@@ -24,6 +24,10 @@ Prints exactly one JSON object to stdout; secret values are never printed.
 Examples:
   python scripts/provision_tenant.py sunrise-camp --name "Sunrise Camp"
   python scripts/provision_tenant.py sunrise-camp --port 18001 --plan pro
+  python scripts/provision_tenant.py list
+  python scripts/provision_tenant.py suspend sunrise-camp --reason "non-payment"
+  python scripts/provision_tenant.py resume sunrise-camp
+  python scripts/provision_tenant.py offboard sunrise-camp --confirm sunrise-camp
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ if str(SRC) not in sys.path:
 
 DEFAULT_IMAGE = "ghcr.io/michaelhehelmy/spms:cloud-latest"
 FIRST_PORT = 18001
+SUBCOMMANDS = ("provision", "list", "suspend", "resume", "offboard")
 
 # Matches a compose port mapping ("127.0.0.1:18001:8000" or "18001:8000") and
 # captures the published host port. Applied per generated compose file only.
@@ -180,6 +185,118 @@ def _write_env_file(env_file: Path, slug: str) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    args_in = list(argv) if argv is not None else sys.argv[1:]
+    if args_in and args_in[0] in SUBCOMMANDS:
+        cmd, rest = args_in[0], args_in[1:]
+        if cmd == "provision":
+            return _provision_main(rest)
+        return _lifecycle_main(cmd, rest)
+    return _provision_main(args_in)
+
+
+def _lifecycle_main(cmd: str, argv: list[str]) -> int:
+    """list / suspend / resume / offboard subcommands (same JSON output contract)."""
+    descriptions = {
+        "list": "List registered tenants with their data-dir status.",
+        "suspend": "Disable a tenant (status='suspended'); its data is kept.",
+        "resume": "Re-enable a suspended tenant.",
+        "offboard": "Export a tenant's data, then delete its data dir and registry row.",
+    }
+    ap = argparse.ArgumentParser(
+        prog=f"provision_tenant.py {cmd}",
+        description=descriptions[cmd],
+        formatter_class=argparse.RawTextHelpFormatter,
+    )
+    if cmd != "list":
+        ap.add_argument("slug", help="Tenant slug (canonical, e.g. sunrise-camp; reserved names rejected)")
+    else:
+        ap.add_argument("--status", default=None, help="Only tenants with this registry status")
+        ap.add_argument("--limit", type=int, default=200, help="Max rows (default 200)")
+    if cmd in ("suspend", "resume"):
+        ap.add_argument("--reason", default=None, help="Free-text reason stored in tenant metadata")
+    if cmd == "offboard":
+        ap.add_argument("--confirm", required=True, help="Confirmation token: repeat the tenant slug exactly")
+        ap.add_argument(
+            "--no-export",
+            dest="export",
+            action="store_false",
+            default=True,
+            help="Skip the data archive before deleting (destructive!)",
+        )
+    ap.add_argument(
+        "--data-dir", dest="data_dir", default=None, help="DATA_DIR root (default: PM_DATA_DIR / app default)"
+    )
+    args = ap.parse_args(argv)
+
+    # Lifecycle commands act on the control plane: never let an ambient
+    # per-tenant env pin route the registry reads/writes to a tenant DB.
+    os.environ.pop("SPMS_TENANT_ID", None)
+    if args.data_dir:
+        os.environ["PM_DATA_DIR"] = str(Path(args.data_dir).expanduser())
+
+    from app_core import paths, tenant
+
+    if args.data_dir:
+        _apply_data_dir(Path(args.data_dir).expanduser().resolve())
+
+    def fail(message: str, code: int = 2, **extra: object) -> int:
+        payload: dict[str, object] = {"ok": False, "error": message}
+        if cmd != "list":
+            payload["slug"] = str(args.slug or "")
+        payload.update(extra)
+        _emit(payload)
+        return code
+
+    try:
+        if cmd == "list":
+            tenants: list[dict[str, object]] = []
+            for row in tenant.list_tenants(limit=args.limit, status=args.status):
+                slug = str(row.get("tenant_key") or "")
+                db_file: Path | None = None
+                try:
+                    db_file = Path(paths.tenant_db_path(slug))
+                except Exception:
+                    db_file = None
+                exists = bool(db_file is not None and db_file.is_file())
+                tenants.append(
+                    {
+                        "tenant_key": slug,
+                        "name": row.get("name"),
+                        "plan_name": row.get("plan_name"),
+                        "status": row.get("status"),
+                        "hostnames": list((row.get("metadata") or {}).get("hostnames") or []),
+                        "db_path": str(db_file) if db_file is not None else "",
+                        "db_exists": exists,
+                        "db_bytes": db_file.stat().st_size if exists and db_file is not None else 0,
+                    }
+                )
+            _emit({"ok": True, "data_dir": str(paths.DATA_DIR), "tenants": tenants, "count": len(tenants)})
+            return 0
+
+        slug = str(args.slug or "")
+        if cmd == "suspend":
+            row = tenant.suspend_tenant(slug, reason=args.reason)
+        elif cmd == "resume":
+            row = tenant.resume_tenant(slug, reason=args.reason)
+        else:
+            result = tenant.deprovision_tenant(slug, export_first=bool(args.export), confirm=str(args.confirm))
+            _emit({"ok": True, **result})
+            return 0
+        _emit(
+            {
+                "ok": True,
+                "tenant": {k: row.get(k) for k in ("tenant_key", "name", "plan_name", "status")},
+                "metadata": row.get("metadata") or {},
+            }
+        )
+        return 0
+    except (ValueError, LookupError) as exc:
+        return fail(str(exc))
+    except Exception as exc:  # noqa: BLE001 - CLI boundary: report as JSON, never traceback to stdout
+        return fail(str(exc), code=1)
+
+
+def _provision_main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Provision a per-tenant SPMS instance (tenant DB + spms.env + loopback docker-compose.yml).",
         formatter_class=argparse.RawTextHelpFormatter,

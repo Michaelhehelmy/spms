@@ -274,3 +274,281 @@ def test_restore_preserves_exports_and_invoices(drill_db, tmp_path):
     assert _snapshot(drill_db) == before
     assert export_file.read_text(encoding="utf-8") == "keep-export"
     assert invoice_file.read_text(encoding="utf-8") == "keep-invoice"
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# Hosted backup tooling: tenant_backup --all-tenants, restore_drill, doctor
+# registry-wide check, and tenant-scoped storage keys.
+# ─────────────────────────────────────────────────────────────────────────
+
+import hashlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from contextlib import redirect_stdout
+from io import StringIO
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_script(name: str):
+    spec = importlib.util.spec_from_file_location(f"{name}_drill_test", ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _make_sqlite(path: Path, rows: int = 1) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.execute("CREATE TABLE rooms (id INTEGER PRIMARY KEY, name TEXT)")
+        for i in range(rows):
+            conn.execute("INSERT INTO rooms (name) VALUES (?)", (f"room-{i}",))
+        conn.commit()
+    finally:
+        conn.close()
+    return path
+
+
+def _make_registry(data_dir: Path, rows: list[tuple[str, str]]) -> Path:
+    control = _make_sqlite(data_dir / "property_manager.db", rows=0)
+    conn = sqlite3.connect(str(control))
+    try:
+        conn.execute("CREATE TABLE saas_tenants (id INTEGER PRIMARY KEY, tenant_key TEXT, status TEXT)")
+        conn.executemany("INSERT INTO saas_tenants (tenant_key, status) VALUES (?, ?)", rows)
+        conn.commit()
+    finally:
+        conn.close()
+    return control
+
+
+def _last_json(buf: StringIO) -> dict:
+    lines = [line for line in buf.getvalue().strip().splitlines() if line.strip()]
+    assert lines, "no JSON output"
+    return json.loads(lines[-1])
+
+
+def test_tenant_backup_all_tenants_uploads_manifest_and_skips_inactive(tmp_path, monkeypatch):
+    from app_core import storage
+
+    data_dir = tmp_path / "data"
+    _make_registry(
+        data_dir,
+        [("local-default", "active"), ("alpha", "active"), ("beta", "active"), ("gamma", "suspended")],
+    )
+    _make_sqlite(data_dir / "tenants" / "alpha" / "property_manager.db", rows=3)
+    _make_sqlite(data_dir / "tenants" / "beta" / "property_manager.db", rows=2)
+    _make_sqlite(data_dir / "tenants" / "gamma" / "property_manager.db", rows=1)
+
+    object_store = tmp_path / "object-store"
+    monkeypatch.setattr(storage, "get_storage", lambda **kw: storage.LocalFSStorage(base_dir=object_store))
+
+    module = _load_script("tenant_backup")
+    buf = StringIO()
+    with redirect_stdout(buf):
+        rc = module.main(["--all-tenants", "--data-dir", str(data_dir), "--upload", "--retain", "2"])
+    payload = _last_json(buf)
+    assert rc == 0, payload
+    assert payload["ok"] is True
+    assert [t["slug"] for t in payload["tenants"]] == ["local-default", "alpha", "beta"]
+    assert payload["skipped_inactive"] == [{"slug": "gamma", "status": "suspended"}]
+    alpha = next(t for t in payload["tenants"] if t["slug"] == "alpha")
+    assert alpha["tables"] == {"rooms": 3}
+    assert alpha["remote"]["key"].startswith("backups/alpha/")
+    assert (object_store / "backups" / "alpha").is_dir()
+    assert list((object_store / "backups" / "alpha").glob("backup-*.db.sha256"))
+    manifest_path = data_dir / "backups" / "manifest-latest.json"
+    assert json.loads(manifest_path.read_text())["mode"] == "all-tenants"
+    assert (object_store / "backups" / "manifest-latest.json").is_file()
+
+    # The written manifest drives a restore drill for one tenant.
+    drill = _load_script("restore_drill")
+    report = drill.run_drill(
+        alpha["snapshot"],
+        scratch_dir=tmp_path / "drill-scratch",
+        manifest=manifest_path,
+        tenant_slug="alpha",
+    )
+    assert report["ok"] is True, report
+    assert report["manifest"]["tenant"] == "alpha"
+
+    # Retention keeps exactly one newest snapshot per tenant, locally and remotely.
+    with redirect_stdout(StringIO()):
+        rc2 = module.main(["--all-tenants", "--data-dir", str(data_dir), "--upload", "--retain", "1"])
+    assert rc2 == 0
+    for slug in ("local-default", "alpha", "beta"):
+        assert len(list((data_dir / "backups" / slug).glob("backup-*.db"))) == 1
+        assert len(list((object_store / "backups" / slug).glob("backup-*.db"))) == 1
+
+
+def test_tenant_backup_all_tenants_exits_nonzero_on_failure(tmp_path):
+    data_dir = tmp_path / "data"
+    _make_registry(data_dir, [("alpha", "active"), ("beta", "active"), ("../escape", "active")])
+    _make_sqlite(data_dir / "tenants" / "alpha" / "property_manager.db")
+
+    module = _load_script("tenant_backup")
+    buf = StringIO()
+    with redirect_stdout(buf):
+        rc = module.main(["--all-tenants", "--data-dir", str(data_dir)])
+    payload = _last_json(buf)
+    assert rc == 1
+    assert payload["ok"] is False
+    assert "beta" in payload["failed"]  # registry row active but DB missing
+    assert "../escape" in payload["failed"]  # invalid registry slug is refused
+    assert not (tmp_path / "escape").exists()
+
+
+def test_restore_drill_roundtrip_with_manifest(tmp_path):
+    src = _make_sqlite(tmp_path / "backup.db", rows=4)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"tables": {"rooms": 4}}), encoding="utf-8")
+
+    module = _load_script("restore_drill")
+    report = module.run_drill(str(src), scratch_dir=tmp_path / "scratch", manifest=manifest)
+    assert report["ok"] is True, report
+    assert report["integrity"]["ok"] is True
+    assert report["integrity"]["integrity_check"] == ["ok"]
+    assert report["manifest"]["ok"] is True and report["manifest"]["checked"] is True
+    assert report["rto_seconds"] >= 0
+    for key in ("resolve_s", "restore_s", "integrity_s", "manifest_s", "total_s"):
+        assert key in report["timings"], key
+    restored = Path(report["restored_path"])
+    assert restored.is_file() and restored != src
+
+
+def test_restore_drill_reports_row_count_mismatch(tmp_path):
+    src = _make_sqlite(tmp_path / "backup.db", rows=2)
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps({"row_counts": {"rooms": 5, "ghost": 1}}), encoding="utf-8")
+
+    module = _load_script("restore_drill")
+    report = module.run_drill(str(src), scratch_dir=tmp_path / "scratch", manifest=manifest)
+    assert report["ok"] is False
+    section = report["manifest"]
+    assert section["ok"] is False
+    assert section["tables_missing"] == ["ghost"]
+    assert section["row_count_mismatches"] == [{"table": "rooms", "expected": 5, "actual": 2}]
+
+
+def test_restore_drill_refuses_scratch_inside_live_data_dir(tmp_path, monkeypatch):
+    from app_core import paths
+
+    live = tmp_path / "live"
+    live.mkdir()
+    monkeypatch.setattr(paths, "DATA_DIR", live, raising=False)
+    src = _make_sqlite(tmp_path / "backup.db")
+
+    module = _load_script("restore_drill")
+    report = module.run_drill(str(src), scratch_dir=live / "scratch")
+    assert report["refused"] is True
+    assert report["ok"] is False
+    assert "refusing" in report["error"]
+    assert not (live / "scratch").exists()
+
+
+def test_restore_drill_from_storage_key_verifies_sha256(tmp_path, monkeypatch):
+    from app_core import storage
+
+    src = _make_sqlite(tmp_path / "backup.db", rows=2)
+    store = storage.LocalFSStorage(base_dir=tmp_path / "store")
+    digest = hashlib.sha256(src.read_bytes()).hexdigest()
+    store.put_bytes("backups/alpha/backup-x.db", src.read_bytes())
+    store.put_bytes("backups/alpha/backup-x.db.sha256", f"{digest}  backup-x.db\n".encode())
+    monkeypatch.setattr(storage, "get_storage", lambda **kw: store)
+
+    module = _load_script("restore_drill")
+    report = module.run_drill("backups/alpha/backup-x.db", from_storage=True, scratch_dir=tmp_path / "scratch")
+    assert report["ok"] is True, report
+    assert report["source"]["kind"] == "storage"
+    assert report["source"]["sha256"] == digest
+
+
+def test_restore_drill_cli_writes_report(tmp_path):
+    src = _make_sqlite(tmp_path / "backup.db")
+    report_path = tmp_path / "report.json"
+    env = dict(os.environ)
+    env["PM_DATA_DIR"] = str(tmp_path / "live")
+    env["PYTHONPATH"] = str(ROOT / "src")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "restore_drill.py"),
+            "--backup",
+            str(src),
+            "--scratch-dir",
+            str(tmp_path / "scratch"),
+            "--report",
+            str(report_path),
+        ],
+        cwd=str(ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["ok"] is True
+    assert json.loads(report_path.read_text())["ok"] is True
+
+
+def test_doctor_all_tenants_status_and_cli(tmp_path, monkeypatch, capsys):
+    from app_core import doctor
+
+    data_dir = tmp_path / "data"
+    _make_registry(data_dir, [("local-default", "active"), ("alpha", "active"), ("gone", "active")])
+    _make_sqlite(data_dir / "tenants" / "alpha" / "property_manager.db")
+    for slug in ("alpha", "local-default"):
+        backup_dir = data_dir / "backups" / slug
+        backup_dir.mkdir(parents=True)
+        (backup_dir / "backup-1.db").write_bytes(b"x")
+
+    status = doctor.all_tenants_status(data_dir=data_dir)
+    assert status["tenant_count"] == 3
+    assert status["failed"] == ["gone"]
+    assert status["pre_migration_dir"]["exists"] is False
+    text = doctor.format_all_tenants_status(status)
+    assert "gone" in text and "Pre-migration dir" in text
+
+    monkeypatch.setattr(paths, "DATA_DIR", data_dir)
+    rc = doctor.main(["--all-tenants", "--json"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["data_dir"] == str(data_dir.resolve())
+    assert rc == 1
+
+
+def test_detect_backup_files_includes_hosted_layout(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    backup_dir = data_dir / "backups" / "alpha"
+    backup_dir.mkdir(parents=True)
+    (backup_dir / "backup-1.db").write_bytes(b"x")
+    monkeypatch.setattr(paths, "DATA_DIR", data_dir)
+    detected = doctor._detect_backup_files()
+    assert detected["found"] >= 1
+    assert any("backups" in item["path"] for item in detected["recent_backups"])
+
+
+def test_create_backup_targets_effective_tenant_db(two_tenants, tmp_path):
+    from app_core import tenant
+
+    alpha, _beta = two_tenants
+    with tenant.tenant_context(alpha):
+        result = doctor.create_backup(tmp_path / "alpha-backup.db")
+    assert result["ok"] is True, result
+    assert result["source"] == str(paths.tenant_db_path(alpha))
+
+
+def test_storage_keys_do_not_double_prefix_scoped_roots(tmp_path, monkeypatch):
+    from app_core import storage, tenant
+
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    monkeypatch.delenv(tenant.TENANT_ID_ENV, raising=False)
+    tenant_key = tmp_path / "tenants" / "acme" / "exports" / "a.txt"
+    assert storage.storage_key_for_local_path(tenant_key, tenant_prefix=True) == "tenants/acme/exports/a.txt"
+    backup_key = tmp_path / "backups" / "acme" / "backup-1.db"
+    assert storage.storage_key_for_local_path(backup_key, tenant_prefix=True) == "backups/acme/backup-1.db"
+    plain = tmp_path / "exports" / "a.txt"
+    assert storage.storage_key_for_local_path(plain, tenant_prefix=True).startswith("tenants/")

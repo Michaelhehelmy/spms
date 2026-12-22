@@ -4,11 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       base_url:
-        description: "Base URL to check (e.g. https://spms.example.com)"
-        required: true
+        description: "Base URL to check (e.g. https://app.spmsos.com); optional"
+        required: false
+        default: ""
+        type: string
+      north_star_host:
+        description: "Canonical platform host (default app.spmsos.com)"
+        required: false
+        default: ""
+        type: string
+      tenant_host:
+        description: "Known tenant host to check (e.g. acacia.spmsos.com); optional"
+        required: false
+        default: ""
         type: string
   schedule:
-    - cron: "17 */6 * * *" # every 6 hours; requires SMOKE_BASE_URL secret/var
+    - cron: "17 */6 * * *" # every 6 hours
 
 permissions:
   contents: read
@@ -25,23 +36,42 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Resolve smoke URL
+      - name: Resolve smoke targets
         id: cfg
         env:
           INPUT_URL: ${{ inputs.base_url || '' }}
           VAR_URL: ${{ vars.SMOKE_BASE_URL || '' }}
           SECRET_URL: ${{ secrets.SMOKE_BASE_URL || '' }}
+          INPUT_NS: ${{ inputs.north_star_host || '' }}
+          VAR_NS: ${{ vars.SMOKE_NORTH_STAR_HOST || '' }}
+          INPUT_TENANT: ${{ inputs.tenant_host || '' }}
+          VAR_TENANT: ${{ vars.SMOKE_TENANT_HOST || '' }}
+          VAR_BASE_DOMAIN: ${{ vars.SMOKE_BASE_DOMAIN || '' }}
         run: |
           set -euo pipefail
           url="${INPUT_URL:-}"
           if [ -z "$url" ]; then url="${VAR_URL:-}"; fi
           if [ -z "$url" ]; then url="${SECRET_URL:-}"; fi
-          if [ -z "$url" ]; then
-            echo "No smoke base URL configured. Set workflow input, vars.SMOKE_BASE_URL, or secrets.SMOKE_BASE_URL." >&2
-            exit 1
-          fi
+          ns="${INPUT_NS:-}"
+          if [ -z "$ns" ]; then ns="${VAR_NS:-}"; fi
+          if [ -z "$ns" ]; then ns="app.spmsos.com"; fi
+          tenant="${INPUT_TENANT:-}"
+          if [ -z "$tenant" ]; then tenant="${VAR_TENANT:-}"; fi
+          domain="${VAR_BASE_DOMAIN:-spmsos.com}"
           echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "north_star_host=$ns" >> "$GITHUB_OUTPUT"
+          echo "tenant_host=$tenant" >> "$GITHUB_OUTPUT"
+          echo "base_domain=$domain" >> "$GITHUB_OUTPUT"
 
       - name: Run smoke check
+        env:
+          BASE_URL: ${{ steps.cfg.outputs.url }}
+          NORTH_STAR_HOST: ${{ steps.cfg.outputs.north_star_host }}
+          TENANT_HOST: ${{ steps.cfg.outputs.tenant_host }}
+          BASE_DOMAIN: ${{ steps.cfg.outputs.base_domain }}
         run: |
-          python3 scripts/cloudflare_smoke_check.py --base-url "${{ steps.cfg.outputs.url }}" --expect-cloudflare
+          set -euo pipefail
+          args=(--expect-cloudflare --north-star-host "$NORTH_STAR_HOST" --base-domain "$BASE_DOMAIN")
+          if [ -n "$BASE_URL" ]; then args+=(--base-url "$BASE_URL"); fi
+          if [ -n "$TENANT_HOST" ]; then args+=(--tenant-host "$TENANT_HOST"); fi
+          python3 scripts/cloudflare_smoke_check.py "${args[@]}"

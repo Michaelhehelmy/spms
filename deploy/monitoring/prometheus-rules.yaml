@@ -1,14 +1,12 @@
 # Prometheus alert rules for SPMS (deploy/monitoring).
 #
-# Scrape config:
-#   - job_name: spms
-#     metrics_path: /metrics
-#     static_configs:
-#       - targets: ["spms.example.com:443"]
-#     scheme: https
+# Hosted scrape layout (Oracle Cloud VM): Prometheus scrapes the app on the
+# loopback interface, e.g. http://127.0.0.1:8000/metrics, with a bearer token
+# from SPMS_METRICS_TOKEN. See deploy/monitoring/prometheus-scrape.example.yml
+# and deploy/monitoring/README.md. SLO definitions live in docs/OBSERVABILITY.md;
+# runbooks are indexed there and in docs/TROUBLESHOOTING.md.
 #
-# SLO definitions live in docs/OBSERVABILITY.md; runbooks in docs/TROUBLESHOOTING.md
-# and docs/BACKUP_RESTORE.md.
+# Every alert has a severity label, a summary and a runbook hint.
 groups:
   - name: spms-availability
     rules:
@@ -18,8 +16,17 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "SPMS instance is down"
-          runbook: "docs/TROUBLESHOOTING.md"
+          summary: "SPMS instance is down (scrape target unreachable)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> process down: check `systemctl status spms-web`, /health, disk space, then docs/TROUBLESHOOTING.md"
+
+      - alert: SPMSMetricsAbsent
+        expr: absent(spms_up)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SPMS /metrics output is missing (monitoring is blind)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> metrics missing: curl -H 'Authorization: Bearer $SPMS_METRICS_TOKEN' http://127.0.0.1:8000/metrics; check token, tunnel and app logs"
 
       - alert: SPMSHighErrorRate
         expr: |
@@ -31,7 +38,19 @@ groups:
           severity: warning
         annotations:
           summary: "SPMS 5xx error ratio above 5% for 10m"
-          runbook: "docs/TROUBLESHOOTING.md"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> 5xx: group by route in Grafana, correlate x-request-id in logs, then docs/TROUBLESHOOTING.md"
+
+      - alert: SPMSHighErrorRateCritical
+        expr: |
+          sum(rate(spms_http_requests_total{status=~"5.."}[5m]))
+            /
+          clamp_min(sum(rate(spms_http_requests_total[5m])), 0.001) > 0.20
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SPMS 5xx error ratio above 20% for 5m (major outage)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> 5xx: check /readyz, DB lock, tenant resolution, recent deploy; roll back per docs/DEPLOYMENT.md"
 
       - alert: SPMSLatencyP95High
         expr: |
@@ -41,19 +60,106 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "SPMS p95 request latency above 2.5s for 10m"
-          runbook: "docs/TROUBLESHOOTING.md"
+          summary: "SPMS p95 request latency above 2.5s for 10m (SLO is p95 < 1s)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> latency: compare DB lock waits, slow routes in Grafana, and host load; docs/TROUBLESHOOTING.md"
 
-  - name: spms-operations
-    rules:
-      - alert: SPMSBackupStale
-        expr: spms_backup_age_hours > 48
-        for: 1h
+      - alert: SPMSProcessFlapping
+        expr: resets(spms_uptime_seconds[1h]) > 2
+        for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "No SPMS backup newer than 48h"
-          runbook: "docs/BACKUP_RESTORE.md"
+          summary: "SPMS process restarted more than twice in the last hour"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> restarts: journalctl -u spms-web -n 200; check OOM (dmesg), disk, and PM_DATA_DIR permissions"
+
+  - name: spms-capacity
+    rules:
+      - alert: SPMSDiskHigh
+        expr: spms_disk_used_ratio > 0.85
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SPMS data filesystem is more than 85% full"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> disk: du -sh $PM_DATA_DIR/*; prune verified backups per retention policy (docs/BACKUP_RESTORE.md), check WAL size"
+
+      - alert: SPMSDiskCritical
+        expr: spms_disk_used_ratio > 0.95
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SPMS data filesystem is more than 95% full"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> disk: free space now (prune old backups/exports), or SQLite writes will start failing; docs/BACKUP_RESTORE.md"
+
+  - name: spms-backups
+    rules:
+      - alert: SPMSBackupStale
+        expr: spms_backup_age_hours > 26
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No SPMS backup newer than 26h (RPO risk)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> backups: check the backup timer/cron and recent backup job errors; docs/BACKUP_RESTORE.md"
+
+      - alert: SPMSBackupMissing
+        expr: absent(spms_backup_age_hours)
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SPMS has no detectable backup artifact (restore impossible)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> backups: run `python3 -m app_core.doctor --backup`, verify it, then docs/BACKUP_RESTORE.md"
+
+  - name: spms-tenancy
+    rules:
+      - alert: SPMSTenantResolutionFailures
+        expr: sum(rate(spms_tenant_resolution_failures_total[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tenant resolution is failing (host/header/Access) at >6/min"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> tenant routing: check the control DB registry, host aliases (SPMS_TENANT_HOST_ALIASES), Access AUD config; docs/SPMSOS_CLOUD_OPS.md"
+
+      - alert: SPMSUnavailable503Burst
+        expr: sum(rate(spms_http_requests_total{status="503"}[5m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Burst of 503 responses (tenant routing failure or overload)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> tenant routing: grep web_tenant_resolution_failed in logs; docs/SPMSOS_CLOUD_OPS.md"
+
+      - alert: SPMSTenantDatabaseMissing
+        expr: spms_tenant_databases_missing > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "An active tenant has no provisioned database file"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> tenant routing: `scripts/approve_tenant.py --list`; reprovision with `--approve`; docs/SPMSOS_CLOUD_OPS.md"
+
+  - name: spms-jobs
+    rules:
+      - alert: SPMSJobBacklog
+        expr: spms_job_queue_depth > 50 or spms_job_oldest_pending_age_seconds > 900
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Job queue backlog: >50 pending or oldest pending older than 15m"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> jobs: check worker process and saas_jobs last_error; retry dead jobs after fixing the cause"
+
+      - alert: SPMSStrandedJobs
+        expr: spms_job_oldest_running_age_seconds > 3600 or spms_jobs_lease_expired > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Running jobs are stranded (lease expired or running > 1h)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> jobs: check the worker logs; expired leases are reclaimable via claim_next; reset stuck rows to pending after inspecting last_error"
 
       - alert: SPMSDeadJobs
         expr: sum(spms_jobs{status="dead"}) > 20
@@ -62,8 +168,30 @@ groups:
           severity: warning
         annotations:
           summary: "More than 20 dead jobs (backups/emails may be failing)"
-          runbook: "docs/TROUBLESHOOTING.md"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> jobs: inspect saas_jobs.last_error by job_type, fix, then requeue; docs/TROUBLESHOOTING.md"
 
+  - name: spms-database
+    rules:
+      - alert: SPMSDatabaseBusy
+        expr: avg_over_time(spms_db_write_locked[5m]) > 0.2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SQLite write lock is contended (DB busy on >20% of scrapes)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> DB lock: find long transactions/odd jobs, confirm --workers 1, check spms_db_wal_bytes; docs/TROUBLESHOOTING.md"
+
+      - alert: SPMSWalGrowing
+        expr: spms_db_wal_bytes > 536870912
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SQLite WAL file is larger than 512MB (checkpoint starvation?)"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> DB lock: a long-lived reader is blocking checkpoints; find it, then let WAL checkpoint or restart the app during a quiet window"
+
+  - name: spms-operations
+    rules:
       - alert: SPMSOrderBacklog
         expr: sum(spms_orders{status="pending"}) > 100
         for: 1h
@@ -71,4 +199,4 @@ groups:
           severity: info
         annotations:
           summary: "More than 100 pending storefront orders"
-          runbook: "docs/SPMSOS_CLOUD_OPS.md"
+          runbook: "docs/OBSERVABILITY.md#runbook-index -> business: review pending orders in the storefront admin; docs/SPMSOS_CLOUD_OPS.md"

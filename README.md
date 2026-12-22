@@ -189,6 +189,23 @@ PYTHONPATH=src python -m uvicorn ui.web.server:app --host 127.0.0.1 --port 8000 
 - **App icon / launcher:** no native installer icons are bundled. For browser/mobile install use "Add to Home Screen" (add PWA assets like `manifest.webmanifest` and icons under `ui/web/static/` and link from `ui/web/templates/base.html` if needed); for Windows/Linux create OS shortcuts (`.lnk`/`.desktop`) pointing to the venv launcher with a custom icon.
 - See `docs/DEPLOYMENT.md` and `docs/SECURITY.md` for examples and hardening.
 
+## Hosted deployment (Oracle Cloud)
+
+SPMS OS Cloud runs multi-tenant on an Oracle Cloud VM behind a Cloudflare
+tunnel: tenants at `https://<tenant>.spmsos.com`, public pages at
+`https://<tenant>.spmsos.com/public`, operator/registration host
+`https://app.spmsos.com`, landing at `https://spmsos.com`. One
+`spms-web.service` process (uvicorn, `--workers 1`) serves every tenant; each
+tenant has its own SQLite database file under `PM_DATA_DIR/tenants/<slug>/`,
+with the control registry in the default DB at `PM_DATA_DIR`. Cloudflare
+provides DNS/TLS, WAF, rate limiting and Access; media/backups can use R2.
+
+- **Launch plan, SLOs and go/no-go gates:** `docs/PRODUCTION_READINESS_HOSTED.md`
+- **Hosted go-live checklist:** `docs/GO_LIVE_CHECKLIST.md`
+- **Operator runbook (deploy, rollback, tenant lifecycle):** `docs/runbooks/HOSTED_DEPLOYMENT.md`, `docs/runbooks/INDEX.md`
+- **Cloudflare/Access operations:** `docs/SPMSOS_CLOUD_OPS.md`
+- **Threat model:** `docs/THREAT_MODEL.md`
+
 ## Security model (Web) — summary
 
 - **CSRF:** all state-changing web requests (POST/PUT/PATCH/DELETE) are CSRF-protected (form tokens and/or header/middleware enforcement per request type).

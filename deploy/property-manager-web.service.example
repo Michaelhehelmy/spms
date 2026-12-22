@@ -10,8 +10,10 @@ User=pmgr
 Group=pmgr
 WorkingDirectory=/opt/spms
 
-# Persistent runtime data (DB/exports/invoices). Back this up regularly.
+# Persistent runtime data (DB/exports/invoices/tenants). Back this up regularly.
 Environment=PM_DATA_DIR=/var/lib/spms
+# Prefer a root-only env file over inline secrets:
+#   EnvironmentFile=/etc/spms/spms.env   (chmod 600, never committed)
 # REQUIRED for non-local/shared access: generate a strong random secret (e.g. openssl rand -hex 32)
 Environment=PM_WEB_SECRET_KEY=change-me-to-a-long-random-secret
 # Enable Secure cookies when behind HTTPS reverse proxy.
@@ -23,16 +25,33 @@ Environment=PORT=8000
 
 # Ensure app packages are importable from repo checkout layout
 Environment=PYTHONPATH=/opt/spms/src:/opt/spms
+# Keep the checkout read-only under ProtectSystem=strict below.
+Environment=PYTHONDONTWRITEBYTECODE=1
 
 # If using a venv, point ExecStart to /opt/spms/.venv/bin/python
 ExecStart=/opt/spms/.venv/bin/python -m uvicorn ui.web.server:app --host 127.0.0.1 --port 8000 --workers 1
 
-Restart=on-failure
+Restart=always
 RestartSec=5
 TimeoutStopSec=30
-# Prevent accidental writes outside allowed paths (relax if your deployment needs differ)
+# New files (DB, exports, tenant dirs) are owner-only.
+UMask=0077
+# Hardening: the service may only write under PM_DATA_DIR (adjust
+# ReadWritePaths if you change PM_DATA_DIR). ProtectSystem=strict makes the
+# repo checkout and the rest of the filesystem read-only, so in-app self-update
+# is disabled here by design - update via git/CI and restart.
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/spms
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target
@@ -40,6 +59,8 @@ WantedBy=multi-user.target
 # Usage notes:
 # 1) Copy to /etc/systemd/system/spms-web.service and edit paths/user/secrets.
 # 2) sudo mkdir -p /var/lib/spms && sudo chown -R pmgr:pmgr /var/lib/spms
-# 3) sudo systemctl daemon-reload && sudo systemctl enable --now property-manager-web
+# 3) sudo systemctl daemon-reload && sudo systemctl enable --now spms-web
 # 4) Put Caddy/Nginx in front for HTTPS. Do NOT expose HTTP directly to the internet.
 # 5) SQLite safety: keep --workers 1. Runtime data (DB/exports/invoices/PM_DATA_DIR) is preserved across restarts/updates.
+# 6) Hosted multi-tenant layout: PM_DATA_DIR is the control/default tenant DB and
+#    tenants live under PM_DATA_DIR/tenants/<slug>; see docs/runbooks/HOSTED_DEPLOYMENT.md.

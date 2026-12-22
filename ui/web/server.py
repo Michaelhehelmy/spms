@@ -479,6 +479,12 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 _safe_detail(_exc),
             )
             try:
+                from app_core import metrics as _metrics
+
+                _metrics.record_tenant_resolution_failure(type(_exc).__name__)
+            except Exception:
+                pass
+            try:
                 _tracing.reset_span(_trace_token)
             except Exception:
                 pass

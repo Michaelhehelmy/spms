@@ -44,10 +44,14 @@ PYTHONPATH=src python3 scripts/migrate_sqlite_to_postgres.py --json --out /tmp/s
 Execute is explicitly guarded:
 
 ```bash
-PYTHONPATH=src python3 scripts/migrate_sqlite_to_postgres.py --postgres-url "$SPMS_POSTGRES_URL" --execute --json
+PYTHONPATH=src python3 scripts/migrate_sqlite_to_postgres.py \
+  --postgres-url "$SPMS_POSTGRES_URL" --execute --confirm MIGRATE --json
 ```
 
-Current scaffold refuses writes unless explicitly implemented/reviewed; use report for planning.
+Dry-run is the default. The execute path requires the optional `psycopg`
+driver, runs in a single transaction, verifies per-table SHA-256 checksums,
+rolls back automatically on mismatch, and prints restore guidance. Use the
+dry-run report for planning first.
 
 ## Demo reset
 

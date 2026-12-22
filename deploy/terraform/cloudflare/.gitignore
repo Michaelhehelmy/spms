@@ -1,0 +1,14 @@
+# Local-only Terraform inputs/state for this module (never commit them).
+.terraform/
+terraform.tfstate
+terraform.tfstate.*
+*.tfplan
+crash.log
+
+# Remote backend wiring created from the .example files.
+backend.tf
+backend.hcl
+
+# Environment-specific variables (terraform.tfvars.example is tracked).
+terraform.tfvars
+*.auto.tfvars

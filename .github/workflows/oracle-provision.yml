@@ -102,11 +102,44 @@ jobs:
           DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
           DEPLOYMENT_MODE: ${{ inputs.deployment_mode || 'incremental' }}
           REPO_URL: ${{ env.REPO_URL }}
+          # Optional hosted-deployment secrets. Empty/missing values are simply
+          # skipped; values already present in /etc/spms/spms.env always win.
+          SPMS_R2_ENDPOINT_URL: ${{ secrets.SPMS_R2_ENDPOINT_URL }}
+          SPMS_R2_BUCKET: ${{ secrets.SPMS_R2_BUCKET }}
+          SPMS_R2_REGION: ${{ secrets.SPMS_R2_REGION }}
+          SPMS_R2_ACCESS_KEY_ID: ${{ secrets.SPMS_R2_ACCESS_KEY_ID }}
+          SPMS_R2_SECRET_ACCESS_KEY: ${{ secrets.SPMS_R2_SECRET_ACCESS_KEY }}
+          SPMS_METRICS_TOKEN: ${{ secrets.SPMS_METRICS_TOKEN }}
+          SPMS_MCP_HTTP_TOKEN: ${{ secrets.SPMS_MCP_HTTP_TOKEN }}
         run: |
           set -euo pipefail
           key_file="$(cat "$RUNNER_TEMP/spms_key_path")"
-          trap 'rm -f "$key_file"' EXIT
+          secret_payload="$(mktemp "${RUNNER_TEMP:-/tmp}/spms-secrets.XXXXXX")"
+          trap 'rm -f "$key_file" "$secret_payload"' EXIT
+          umask 077
+          {
+            for name in \
+              SPMS_R2_ENDPOINT_URL SPMS_R2_BUCKET SPMS_R2_REGION \
+              SPMS_R2_ACCESS_KEY_ID SPMS_R2_SECRET_ACCESS_KEY \
+              SPMS_METRICS_TOKEN SPMS_MCP_HTTP_TOKEN; do
+              value="${!name:-}"
+              [ -n "$value" ] || continue
+              case "$value" in
+                *$'\n'*|*$'\r'*) echo "Refusing a multiline value for $name" >&2; exit 1 ;;
+              esac
+              printf '%s=%s\n' "$name" "$value"
+            done
+          } >"$secret_payload"
           port="${DEPLOY_SSH_PORT:-22}"
+          # Optional deploy secrets travel over SSH stdin (never argv or logs)
+          # to a root-only staging file that the remote bootstrap merges once,
+          # only for keys absent from /etc/spms/spms.env.
+          if [ -s "$secret_payload" ]; then
+            stage_cmd='sudo -n mkdir -p /etc/spms && sudo -n chmod 700 /etc/spms'
+            stage_cmd="$stage_cmd && sudo -n sh -c \"umask 077; cat > /etc/spms/spms.env.incoming && chmod 600 /etc/spms/spms.env.incoming\""
+            ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes \
+              "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" "$stage_cmd" <"$secret_payload"
+          fi
           ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes \
             "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" bash -s -- "$DEPLOY_PATH" "$REPO_URL" "${DEPLOYMENT_MODE:-incremental}" <<'REMOTE'
           set -euo pipefail
@@ -208,27 +241,10 @@ jobs:
               fi
             fi
           fi
-          sudo -n mkdir -p /etc/spms /var/lib/spms
+          sudo -n mkdir -p /etc/spms /var/lib/spms/tenants
           sudo -n chown -R "$user:$group" /var/lib/spms
           sudo -n chmod 700 /etc/spms /var/lib/spms
           if sudo -n test -e /etc/spms/spms.env; then sudo -n chmod 600 /etc/spms/spms.env; fi
-
-          # Persistent secrets only create if missing; never overwrite or print existing secrets.
-          if ! sudo -n test -s /etc/spms/spms.env; then
-            sudo -n sh -c '
-              umask 077
-              K="$(openssl rand -hex 32)"
-              {
-                printf "PM_WEB_SECRET_KEY=%s\n" "$K"
-                printf "PM_DATA_DIR=%s\n" "/var/lib/spms"
-                printf "PM_WEB_COOKIE_SECURE=%s\n" "1"
-                printf "HOST=%s\n" "127.0.0.1"
-                printf "PORT=%s\n" "8000"
-                printf "SPMS_MODE=%s\n" "local"
-                printf "SPMS_STORAGE_BACKEND=%s\n" "local"
-              } > /etc/spms/spms.env
-            '
-          fi
 
           # Repo, no destructive git operations.
           if [ -d "$repo/.git" ]; then
@@ -252,10 +268,113 @@ jobs:
           . .venv/bin/activate
           python -m pip install --require-hashes -r requirements/runtime-linux-cp312.txt
 
+          # Hosted runtime env (multi-tenant). Contract: existing values are
+          # NEVER overwritten (secrets above all). Missing keys are appended and
+          # only a known legacy non-secret default (SPMS_MODE=local,
+          # SPMS_STORAGE_BACKEND=local) is upgraded; anything else is treated as
+          # an operator override. Nothing in this block prints a value.
+          r2_importable=0
+          if "$repo/.venv/bin/python" -c 'import boto3' >/dev/null 2>&1; then r2_importable=1; fi
+          sudo -n sh -c '
+            set -eu
+            umask 077
+            env_file=/etc/spms/spms.env
+            incoming=/etc/spms/spms.env.incoming
+            r2_importable="$1"
+
+            # 1) Deploy-provided values: add only keys absent from the live file.
+            if [ -s "$incoming" ]; then
+              [ -e "$env_file" ] || : > "$env_file"
+              while IFS= read -r line || [ -n "$line" ]; do
+                case "$line" in ""|\#*) continue ;; esac
+                key=${line%%=*}
+                case "$key" in ""|*[!A-Z0-9_]*) continue ;; esac
+                if ! grep -q "^${key}=" "$env_file"; then
+                  printf "%s\n" "$line" >> "$env_file"
+                fi
+              done < "$incoming"
+              rm -f "$incoming"
+            fi
+
+            # 2) First boot: create the file with a generated web secret only.
+            if [ ! -s "$env_file" ]; then
+              {
+                printf "PM_WEB_SECRET_KEY=%s\n" "$(openssl rand -hex 32)"
+                printf "PM_DATA_DIR=%s\n" "/var/lib/spms"
+              } > "$env_file"
+            fi
+
+            set_if_absent() {
+              key="$1"
+              value="$2"
+              if ! grep -q "^${key}=" "$env_file"; then
+                printf "%s=%s\n" "$key" "$value" >> "$env_file"
+              fi
+            }
+
+            set_if_legacy() {
+              key="$1"
+              old="$2"
+              new="$3"
+              if grep -qx "${key}=${old}" "$env_file"; then
+                sed -i "s|^${key}=${old}$|${key}=${new}|" "$env_file"
+              fi
+            }
+
+            # 3) Hosted multi-tenant defaults (non-secret keys only).
+            set_if_legacy SPMS_MODE local cloud
+            set_if_absent SPMS_MODE cloud
+            set_if_absent SPMS_TENANT_HOST_ROUTING 1
+            set_if_absent SPMS_TENANT_STRICT 1
+            set_if_absent SPMS_TENANT_BASE_DOMAIN spmsos.com
+            set_if_absent PM_WEB_COOKIE_SECURE 1
+            set_if_absent HOST 127.0.0.1
+            set_if_absent PORT 8000
+            set_if_absent PM_DATA_DIR /var/lib/spms
+            set_if_absent SPMS_JOB_WORKER 1
+            set_if_absent SPMS_ASSISTANT_MODEL_PULL 0
+            set_if_absent SPMS_TENANT_REGISTRATION_ENABLED 0
+            set_if_absent SPMS_TRUST_PROXY_HEADERS 1
+            set_if_absent SPMS_TRUSTED_PROXY_CIDRS "127.0.0.1/32,::1/128"
+
+            # 4) R2 only when fully configured AND boto3 is installed; keeping
+            #    local otherwise avoids failing at the first storage call.
+            r2_ready=0
+            if [ "$r2_importable" = 1 ] \
+              && grep -q "^SPMS_R2_BUCKET=." "$env_file" \
+              && grep -q "^SPMS_R2_ENDPOINT_URL=." "$env_file" \
+              && grep -q "^SPMS_R2_ACCESS_KEY_ID=." "$env_file" \
+              && grep -q "^SPMS_R2_SECRET_ACCESS_KEY=." "$env_file"; then
+              r2_ready=1
+            fi
+            if [ "$r2_ready" = 1 ]; then
+              set_if_legacy SPMS_STORAGE_BACKEND local r2
+              set_if_absent SPMS_STORAGE_BACKEND r2
+            else
+              set_if_absent SPMS_STORAGE_BACKEND local
+            fi
+
+            chmod 600 "$env_file"
+          ' spms "$r2_importable"
+
+          # Control/default tenant DB. Hosted layout: the existing
+          # /var/lib/spms data IS the control + default-tenant DB
+          # (app_core.paths.tenant_data_dir(None) == PM_DATA_DIR); tenants live
+          # under /var/lib/spms/tenants/<slug>/property_manager.db. Migrate or
+          # create it before the service restarts so no schema upgrade happens
+          # mid-request.
+          PYTHONPATH="$repo/src:$repo" PM_DATA_DIR=/var/lib/spms \
+            "$repo/.venv/bin/python" -c '
+          from app_core import db, paths
+          db.migrate()
+          db.close()
+          print("control DB ready:", paths.DB_PATH)
+          '
+
           # systemd unit.
           sudo -n tee /etc/systemd/system/spms-web.service >/dev/null <<UNIT
           [Unit]
-          Description=SPMS Web UI
+          Description=SPMS Web UI (hosted multi-tenant)
           After=network-online.target
           Wants=network-online.target
 
@@ -266,11 +385,24 @@ jobs:
           WorkingDirectory=${repo}
           EnvironmentFile=/etc/spms/spms.env
           Environment=PYTHONPATH=${repo}/src:${repo}
+          Environment=PYTHONDONTWRITEBYTECODE=1
           ExecStart=${repo}/.venv/bin/python -m uvicorn ui.web.server:app --host 127.0.0.1 --port 8000 --workers 1
-          Restart=on-failure
+          Restart=always
           RestartSec=5
+          TimeoutStopSec=30
+          UMask=0077
           NoNewPrivileges=true
           PrivateTmp=true
+          PrivateDevices=true
+          ProtectSystem=strict
+          ProtectHome=read-only
+          ReadWritePaths=/var/lib/spms
+          ProtectKernelTunables=true
+          ProtectKernelModules=true
+          ProtectControlGroups=true
+          RestrictSUIDSGID=true
+          LockPersonality=true
+          RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
           [Install]
           WantedBy=multi-user.target

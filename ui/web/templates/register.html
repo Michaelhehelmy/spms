@@ -4,21 +4,42 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
-  <meta name="description" content="Register your camp for SPMS OS Cloud — your own subdomain, managed updates and backups."/>
-  <title>Register your camp — SPMS OS Cloud</title>
+  <meta name="description" content="Register your camp for {% if existing_workspace %}{{ brand_name }}{% else %}SPMS OS{% endif %} Cloud — your own subdomain, managed updates and backups."/>
+  <title>{% if existing_workspace %}{{ title or brand_name }}{% else %}Register your camp — SPMS OS Cloud{% endif %}</title>
   <link rel="stylesheet" href="/static/app.css"/>
+  {% if brand_favicon %}<link rel="icon" href="{{ brand_favicon }}"/>{% endif %}
   <style>
     .register-wrap{max-width:720px;margin:0 auto;padding:32px 16px 64px}
+    .register-brand{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+    .register-brand img{height:36px;width:auto}
   </style>
 </head>
 <body>
 <div class="register-wrap">
   <header>
-    <h1>Register your camp</h1>
-    <p class="muted">SPMS OS Cloud: choose your subdomain, then complete first-run setup on your own app address.</p>
+    {% if existing_workspace %}
+    <div class="register-brand">
+      {% if brand_logo %}<img src="{{ brand_logo }}" alt="{{ brand_name }} logo"/>{% endif %}
+      <strong>{{ brand_name }}</strong>
+    </div>
+    {% endif %}
+    <h1>{% if existing_workspace %}Workspace already registered{% else %}Register your camp{% endif %}</h1>
+    <p class="muted">
+      {% if existing_workspace %}
+      This host already belongs to a workspace. Sign in on your own app address instead of registering a second one.
+      {% else %}
+      Choose your subdomain, then complete first-run setup on your own app address.
+      {% endif %}
+    </p>
   </header>
   {% for f in flashes %}<div class="flash {{ f.level }}">{{ f.message }}</div>{% endfor %}
   <div class="panel" style="margin-top:16px">
+    {% if existing_workspace %}
+    <h3>{% if workspace_name %}{{ workspace_name }}{% else %}{{ workspace_slug }}{% endif %}</h3>
+    <p class="muted">Your workspace URL:</p>
+    <p><a href="{{ workspace_url }}"><code>{{ workspace_url }}</code></a></p>
+    <p><a class="btn" href="/unlock">Sign in</a> <a class="btn ghost" href="/forgot-password">Forgot password?</a></p>
+    {% else %}
     <h3>Cloud registration</h3>
     <p class="muted">Your app will live at <code>https://&lt;subdomain&gt;.{{ tenant_base_domain }}</code>. An operator review may be required before it goes live.</p>
     <form method="post" action="/register">
@@ -38,8 +59,12 @@
         <button type="submit" class="primary">Request registration</button>
       </div>
     </form>
+    {% if registration_rate_limit %}<p class="muted" style="margin-top:10px">Registration is rate limited to {{ registration_rate_limit.limit }} requests per hour per client.</p>{% endif %}
+    {% endif %}
   </div>
+  {% if not existing_workspace %}
   <p class="muted">Already have an account? Sign in at your camp address, e.g. <code>https://your-camp.{{ tenant_base_domain }}</code>. Forgot your password? <a href="/forgot-password">Request an owner reset link</a>.</p>
+  {% endif %}
 </div>
 {% if turnstile_enabled and turnstile_site_key %}
 <script src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>

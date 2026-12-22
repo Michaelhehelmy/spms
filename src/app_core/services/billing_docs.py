@@ -9,7 +9,22 @@ from .. import paths
 
 
 def _invoice_dir():
-    return paths.INVOICE_DIR
+    """Tenant-scoped invoice directory.
+
+    Delegates to the services monolith's ``_invoices_dir`` so invoice files
+    written here always land next to where
+    ``_list_invoice_files_for_reservation`` reads them:
+    ``<DATA_DIR>/tenants/<slug>/invoices`` whenever a tenant context is active,
+    and the global ``paths.INVOICE_DIR`` only for the default (single-tenant)
+    context. Falling back keeps standalone imports of this module working if
+    the monolith is unavailable.
+    """
+    try:
+        from ._monolith import _invoices_dir
+
+        return _invoices_dir()
+    except Exception:
+        return paths.INVOICE_DIR
 
 
 def _default_traceability_text(**_kw):

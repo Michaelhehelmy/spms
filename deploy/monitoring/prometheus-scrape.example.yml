@@ -1,0 +1,38 @@
+# Prometheus scrape configuration for SPMS on the hosted deployment
+# (Oracle Cloud VM, loopback-only app). Copy into prometheus.yml and adjust.
+#
+# The app listens on 127.0.0.1:8000 (see deploy/property-manager-web.service.example),
+# so Prometheus must run on the same VM or reach it through an SSH/Cloudflare
+# tunnel. Never expose /metrics publicly without the bearer token.
+#
+# Token: set SPMS_METRICS_TOKEN on the app (openssl rand -hex 32) and store the
+# same value in /etc/spms/metrics-token (chmod 600, readable by the Prometheus
+# user only). Do not inline the token in this file or commit it.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - prometheus-rules.yaml
+
+scrape_configs:
+  - job_name: spms
+    metrics_path: /metrics
+    scheme: http
+    static_configs:
+      - targets: ["127.0.0.1:8000"]
+        labels:
+          instance: spms-hosted
+    authorization:
+      type: Bearer
+      credentials_file: /etc/spms/metrics-token
+    # Alternative accepted by the app (local testing only - no file-based
+    # secret support for custom headers, so keep real tokens in authorization):
+    # http_headers:
+    #   x-metrics-token:
+    #     values: ["<token>"]
+
+  # Optional: node_exporter for host CPU/memory/filesystem counters.
+  # - job_name: node
+  #   static_configs:
+  #     - targets: ["127.0.0.1:9100"]

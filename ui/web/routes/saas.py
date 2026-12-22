@@ -167,15 +167,88 @@ def _registration_available() -> bool:
     return tenant.tenant_registration_enabled() and tenant.get_current_tenant_id() == tenant.DEFAULT_TENANT_ID
 
 
+def _current_tenant_key() -> str:
+    return tenant.get_current_tenant_id() or tenant.DEFAULT_TENANT_ID
+
+
+def _workspace_url(tenant_key: str) -> str:
+    """Canonical app URL for a tenant (``https://<tenant>.spmsos.com``)."""
+    base = tenant.tenant_base_domain()
+    if not base:
+        return ""
+    key = str(tenant_key or "").strip()
+    if key and key != tenant.DEFAULT_TENANT_ID:
+        return f"https://{key}.{base}"
+    return f"https://{base}"
+
+
+def _tenant_domains(tenant_key: str, row: dict | None = None) -> list[str]:
+    """Every hostname serving a tenant: slug host, registry hosts and aliases."""
+    key = str(tenant_key or "").strip()
+    domains: list[str] = []
+    base = tenant.tenant_base_domain()
+    if key and key != tenant.DEFAULT_TENANT_ID and base:
+        domains.append(f"{key}.{base}")
+    meta = (row or {}).get("metadata") if isinstance(row, dict) else None
+    for raw in list((meta or {}).get("hostnames") or []):
+        host = str(raw or "").strip().lower()
+        if host and host not in domains:
+            domains.append(host)
+    try:
+        for host, owner in tenant.tenant_alias_map().items():
+            if owner == key and host not in domains:
+                domains.append(host)
+    except Exception:
+        pass
+    return domains
+
+
+def _registry_row(tenant_key: str) -> dict | None:
+    """Registry row read from the control DB, independent of the request host."""
+    key = str(tenant_key or "").strip()
+    if not key:
+        return None
+    try:
+        with tenant.tenant_context(tenant.DEFAULT_TENANT_ID):
+            return tenant.get_tenant(key)
+    except Exception:
+        return None
+
+
+def _saas_actor(request: Request) -> dict:
+    try:
+        from ui.web import deps
+
+        return dict(deps.current_actor(request) or {})
+    except Exception:
+        return {}
+
+
 @router.get("/register")
 def register_page(request: Request):
-    """Public cloud signup form (default/control host only, env-gated)."""
-    if not _registration_available():
+    """Public cloud signup form (env-gated).
+
+    On the control host this is the signup form. On an existing tenant host the
+    same page renders with that tenant's branding and points at its workspace
+    instead of offering a second registration.
+    """
+    if not tenant.tenant_registration_enabled():
         raise HTTPException(status_code=404, detail="Registration is not available")
+    current = _current_tenant_key()
+    on_workspace_host = current != tenant.DEFAULT_TENANT_ID
+    row = _registry_row(current) if on_workspace_host else None
     return render(
         request,
         "register.html",
-        {"title": "Register your camp — SPMS OS Cloud", "tenant_base_domain": tenant.tenant_base_domain()},
+        {
+            "title": "Register your camp — SPMS OS Cloud",
+            "tenant_base_domain": tenant.tenant_base_domain(),
+            "workspace_slug": current if on_workspace_host else "",
+            "workspace_name": str((row or {}).get("name") or ""),
+            "workspace_url": _workspace_url(current),
+            "existing_workspace": on_workspace_host,
+            "registration_rate_limit": tenant.registration_rate_limit_settings(),
+        },
     )
 
 
@@ -306,6 +379,7 @@ def verify_email_page(request: Request, tenant: str = "", token: str = ""):
         message = str(e)
     except LookupError:
         message = "Unknown registration for this link."
+    row = _registry_row(tenant) if tenant else None
     return render(
         request,
         "verify_email.html",
@@ -316,25 +390,51 @@ def verify_email_page(request: Request, tenant: str = "", token: str = ""):
             "message": message,
             "tenant_key": tenant,
             "tenant_base_domain": tenant_mod.tenant_base_domain(),
+            "workspace_name": str((row or {}).get("name") or ""),
+            "workspace_url": _workspace_url(tenant) if tenant else "",
         },
     )
 
 
 @router.get("/saas/tenants")
 def saas_tenants_page(request: Request, status: str = ""):
-    """Admin approval UI for tenant registrations (demo/cloud + unlock)."""
+    """Admin approval UI for tenant registrations (demo/cloud + unlock).
+
+    Each row also carries its plan/subscription payload and a usage snapshot
+    (limits vs current; ``None`` limits render as unlimited and unknown counts
+    as ``?``) so operators can see the whole tenant lifecycle on one page.
+    """
     _require_saas_admin(request, require_unlock=True)
     rows = tenant.list_tenants(limit=200, status=status or None)
+    tenants: list[dict] = []
+    for row in rows:
+        item = dict(row)
+        slug = str(item.get("tenant_key") or "")
+        try:
+            item["plan_info"] = tenant.get_tenant_plan(slug)
+        except Exception as e:
+            item["plan_info"] = {}
+            item["plan_error"] = str(e)
+        try:
+            item["usage_info"] = tenant.tenant_usage(slug)
+        except Exception as e:
+            item["usage_info"] = {"warning": str(e), "usage": {}, "limits": {}}
+        tenants.append(item)
     return render(
         request,
         "saas/tenants.html",
         {
             "title": "Tenant registrations",
-            "tenants": rows,
+            "tenants": tenants,
             "filter_status": status,
             "auto_approve": tenant.tenant_registration_auto_approve(),
             "require_verification": tenant.tenant_require_email_verification(),
-            "plans": sorted(entitlements.PLAN_DEFINITIONS),
+            "plans": [
+                {"name": name, "label": str(defn.get("label") or name), "unlimited": bool(defn.get("unlimited"))}
+                for name, defn in sorted(entitlements.PLAN_DEFINITIONS.items())
+            ],
+            "subscription_statuses": list(entitlements.SUBSCRIPTION_STATUSES),
+            "registration_rate_limit": tenant.registration_rate_limit_settings(),
         },
     )
 
@@ -448,10 +548,17 @@ def _send_reset_email(request: Request, info: dict) -> dict:
 
 @router.get("/forgot-password")
 def forgot_password_page(request: Request):
+    current = _current_tenant_key()
+    on_workspace = current != tenant.DEFAULT_TENANT_ID
     return render(
         request,
         "forgot_password.html",
-        {"title": "Forgot password", "tenant_base_domain": tenant.tenant_base_domain()},
+        {
+            "title": "Forgot password",
+            "tenant_base_domain": tenant.tenant_base_domain(),
+            "tenant_slug": current if on_workspace else "",
+            "workspace_url": _workspace_url(current) if on_workspace else "",
+        },
     )
 
 
@@ -468,10 +575,16 @@ async def forgot_password_submit(request: Request):
         deps.save_session(r, deps.get_session(request))
         return r
     slug = str(form.get("tenant_slug") or form.get("slug") or "").strip()
+    if not slug and _current_tenant_key() != tenant.DEFAULT_TENANT_ID:
+        # On a tenant host the workspace is implied; the form posts it hidden.
+        slug = _current_tenant_key()
     email = str(form.get("owner_email") or form.get("email") or "").strip().lower()
     sent = None
     try:
-        row = tenant.get_tenant(slug)
+        # The registry lives in the control DB: a tenant-host request must not
+        # look for its own registration row in its tenant database.
+        with tenant.tenant_context(tenant.DEFAULT_TENANT_ID):
+            row = tenant.get_tenant(slug)
         owner = str(((row or {}).get("metadata") or {}).get("owner_email") or "").strip().lower()
         if row is not None and owner and owner == email:
             info = tenant.issue_password_reset(slug)
@@ -493,10 +606,21 @@ async def forgot_password_submit(request: Request):
 
 @router.get("/reset-password")
 def reset_password_page(request: Request, tenant: str = "", token: str = ""):
+    from app_core import tenant as tenant_mod
+
+    current = _current_tenant_key()
+    slug = tenant or (current if current != tenant_mod.DEFAULT_TENANT_ID else "")
     return render(
         request,
         "reset_password.html",
-        {"title": "Reset password", "tenant_slug": tenant, "token": token, "done": False, "recovery_codes": []},
+        {
+            "title": "Reset password",
+            "tenant_slug": tenant,
+            "token": token,
+            "done": False,
+            "recovery_codes": [],
+            "workspace_url": _workspace_url(slug) if slug else "",
+        },
     )
 
 
@@ -544,14 +668,217 @@ async def saas_tenant_plan(request: Request, slug: str):
     from ui.web import deps
 
     form = await deps.require_unlocked_form(request, permission="settings.manage")
-    plan = str(form.get("plan_name") or "").strip()
+    plan = str(form.get("plan_name") or "").strip().lower()
+    reason = str(form.get("reason") or "").strip()
     try:
         if plan not in entitlements.PLAN_DEFINITIONS:
             raise ValueError(f"Unknown plan: {plan!r}")
-        tenant.provision_tenant(slug, plan_name=plan)
+        actor = _saas_actor(request)
+        tenant.set_tenant_plan(
+            slug,
+            plan,
+            actor=str(actor.get("actor") or ""),
+            reason=reason,
+        )
         deps.add_flash(request, f"Plan for {slug} set to {plan}.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
     r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/subscription")
+async def saas_tenant_subscription(request: Request, slug: str):
+    """Update subscription status/billing fields for one tenant."""
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    status = str(form.get("status") or "").strip() or None
+    billing_email = form.get("billing_email")
+    trial_ends_at = form.get("trial_ends_at")
+    reason = str(form.get("reason") or "").strip()
+    try:
+        actor = _saas_actor(request)
+        tenant.set_tenant_subscription(
+            slug,
+            status=status,
+            billing_email=None if billing_email is None else str(billing_email).strip(),
+            trial_ends_at=None if trial_ends_at is None else str(trial_ends_at).strip(),
+            actor=str(actor.get("actor") or ""),
+            reason=reason,
+        )
+        deps.add_flash(request, f"Subscription for {slug} updated.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/suspend")
+async def saas_tenant_suspend(request: Request, slug: str):
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        tenant.suspend_tenant(slug, reason=str(form.get("reason") or "").strip() or None)
+        deps.add_flash(request, f"Tenant {slug} suspended (data kept).", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/resume")
+async def saas_tenant_resume(request: Request, slug: str):
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        row = tenant.resume_tenant(slug, reason=str(form.get("reason") or "").strip() or None)
+        warning = str((row or {}).get("warning") or "")
+        deps.add_flash(
+            request,
+            f"Tenant {slug} resumed." + (f" Warning: {warning}" if warning else ""),
+            "success" if not warning else "warning",
+        )
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/offboard")
+async def saas_tenant_offboard(request: Request, slug: str):
+    """Offboard a tenant: typed confirmation + optional verified archive first."""
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    confirm = str(form.get("confirm") or "").strip()
+    export_first = str(form.get("export_first") or "").strip().lower() in {"1", "true", "yes", "on"}
+    if confirm != slug:
+        deps.add_flash(request, f"Type the tenant key ({slug}) to confirm offboarding.", "error")
+    elif slug == tenant.get_current_tenant_id():
+        deps.add_flash(request, "Refusing to offboard the tenant serving this request.", "error")
+    else:
+        try:
+            result = tenant.deprovision_tenant(slug, export_first=export_first, confirm=confirm)
+            archive = str(result.get("archive") or "")
+            deps.add_flash(
+                request,
+                f"Tenant {slug} offboarded." + (f" Archive: {archive}" if archive else " No archive was written."),
+                "success",
+            )
+        except Exception as e:
+            deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+# ── Tenant-owner subscription page ──────────────────────────────────────
+
+
+@router.get("/settings/subscription")
+def subscription_page(request: Request):
+    """Owner-facing plan, limits, usage and billing details for this workspace."""
+    from ui.web import deps
+
+    deps.require_unlock(request)
+    slug = _current_tenant_key()
+    is_default_tenant = slug == tenant.DEFAULT_TENANT_ID
+    plan_error = ""
+    plan_info: dict = {}
+    try:
+        plan_info = tenant.get_tenant_plan(slug)
+    except Exception as e:
+        plan_error = str(e)
+    usage_info: dict = {}
+    try:
+        usage_info = tenant.tenant_usage(slug)
+    except Exception as e:
+        usage_info = {"warning": str(e), "usage": {}, "limits": {}}
+    row = _registry_row(slug)
+    workspace_url = _workspace_url(slug)
+    return render(
+        request,
+        "saas/subscription.html",
+        {
+            "title": "Subscription & plan",
+            "tenant_key": slug,
+            "is_default_tenant": is_default_tenant,
+            "plan_info": plan_info,
+            "plan_error": plan_error,
+            "usage_info": usage_info,
+            "workspace_url": workspace_url,
+            "public_url": (workspace_url + "/public") if workspace_url else "",
+            "domains": _tenant_domains(slug, row),
+            "plans": [
+                {"name": name, "label": str(defn.get("label") or name), "unlimited": bool(defn.get("unlimited"))}
+                for name, defn in sorted(entitlements.PLAN_DEFINITIONS.items())
+            ],
+            "subscription_statuses": list(entitlements.SUBSCRIPTION_STATUSES),
+        },
+    )
+
+
+@router.post("/settings/subscription/billing-email")
+async def subscription_billing_email(request: Request):
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    slug = _current_tenant_key()
+    email = str(form.get("billing_email") or "").strip()
+    try:
+        actor = _saas_actor(request)
+        tenant.set_tenant_subscription(
+            slug,
+            billing_email=email,
+            actor=str(actor.get("actor") or ""),
+            reason="owner billing email update",
+        )
+        deps.add_flash(request, "Billing email updated.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings/subscription")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/settings/subscription/upgrade")
+async def subscription_upgrade_request(request: Request):
+    """Record an upgrade request (audit + flash). No payment is taken online."""
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    slug = _current_tenant_key()
+    requested = str(form.get("plan_name") or "").strip().lower()
+    note = str(form.get("note") or "").strip()
+    try:
+        if requested and requested not in entitlements.PLAN_DEFINITIONS:
+            raise ValueError(f"Unknown plan: {requested!r}")
+        from app_core import services
+
+        actor = _saas_actor(request)
+        services._m._audit(
+            "subscription_upgrade_request",
+            "tenant",
+            slug,
+            f"requested_plan={requested or '(current)'} note={note}"[:500],
+            actor=str(actor.get("actor") or "manager"),
+            actor_user_id=actor.get("actor_user_id"),
+            actor_role=str(actor.get("actor_role") or ""),
+        )
+        deps.add_flash(
+            request,
+            "Upgrade request recorded. An operator will follow up by email; no payment was taken.",
+            "success",
+        )
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings/subscription")
     deps.save_session(r, deps.get_session(request))
     return r

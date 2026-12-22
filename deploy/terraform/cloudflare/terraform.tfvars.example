@@ -3,12 +3,30 @@
 
 cloudflare_account_id = "00000000000000000000000000000000"
 cloudflare_zone_id    = "00000000000000000000000000000000"
-domain                = "app.example.com"
+base_domain           = "spmsos.com"
 
 # Optional
 # tunnel_name          = "spms"
 # origin_url           = "http://127.0.0.1:8000"
-# access_allowed_emails = ["ops@example.com"]
+# manage_dns           = true
+# manage_tenant_wildcard = true
+# manage_apex_record     = true
+# platform_hosts         = ["app", "www"]
+
+# Access (set operator emails to create the admin app on app.spmsos.com)
+# access_operator_emails = ["ops@example.com"]
+# access_admin_hosts     = ["app.spmsos.com"]
+# tenant_access = {
+#   acacia = ["owner@example.com"]
+# }
+# manage_access_service_tokens = true
+# access_service_token_names   = ["spms-mcp", "spms-metrics"]
+
+# WAF / rate limiting
+# manage_waf                = true
+# waf_managed_ruleset_ids   = ["efb7b8c949ac4650a09736fc376e9aee", "4814384a9e5d4991b9815dcfc25d2f1f"]
+# manage_rate_limiting      = true
+
+# R2
 # r2_bucket_name       = "spms-artifacts"
 # r2_location          = "EEUR"
-# manage_dns           = true

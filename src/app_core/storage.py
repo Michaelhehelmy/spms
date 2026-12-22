@@ -20,6 +20,9 @@ R2_ACCESS_KEY_ENV = "SPMS_R2_ACCESS_KEY_ID"
 R2_SECRET_KEY_ENV = "SPMS_R2_SECRET_ACCESS_KEY"
 R2_REGION_ENV = "SPMS_R2_REGION"
 
+# Key roots that already encode the owning tenant; never add tenants/<tid>/ again.
+_TENANT_SCOPED_KEY_ROOTS = ("tenants", "backups")
+
 
 @runtime_checkable
 class StorageBackend(Protocol):
@@ -440,6 +443,10 @@ def storage_key_for_local_path(path: str | Path, *, tenant_prefix: bool | None =
     """Map a local runtime path to a storage key (relative to DATA_DIR).
 
     In non-local modes, keys are tenant-prefixed by default for isolation.
+    Paths already under a tenant-scoped root (``tenants/``, ``backups/``) are
+    returned unchanged: ``backups/<slug>/...`` already carries its tenant and
+    must not become ``tenants/<tid>/backups/<slug>/...`` (metrics/lifecycle
+    globs rely on the ``backups/<slug>/backup-*.db`` layout).
     Returns None if the path is outside DATA_DIR or cannot be mapped.
     """
     try:
@@ -458,7 +465,8 @@ def storage_key_for_local_path(path: str | Path, *, tenant_prefix: bool | None =
                 use_prefix = False
         if use_prefix:
             tid = _normalize_key(tenant.get_current_tenant_id() or tenant.DEFAULT_TENANT_ID)
-            if tid and not rel.startswith(f"tenants/{tid}/"):
+            already_scoped = any(rel == root or rel.startswith(root + "/") for root in _TENANT_SCOPED_KEY_ROOTS)
+            if tid and not already_scoped:
                 return _normalize_key(f"tenants/{tid}/{rel}")
         return rel
     except Exception:

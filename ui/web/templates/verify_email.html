@@ -3,9 +3,15 @@
 {% block content %}
 {{ page_header('Verify email', 'Confirm the owner email for a tenant registration.') }}
 <div class="panel" style="max-width:640px">
+  {% if tenant_key %}
+  <p class="muted">
+    Workspace: <strong>{{ workspace_name or tenant_key }}</strong>
+    {% if workspace_url %}· <code>{{ workspace_url }}</code>{% endif %}
+  </p>
+  {% endif %}
   <p class="{{ 'ok' if ok else 'err' }}" style="font-weight:600">{{ message }}</p>
   {% if ok and activated %}
-  <p><a href="https://{{ tenant_key }}.{{ tenant_base_domain }}">Open your camp →</a></p>
+  <p><a href="{{ workspace_url or ('https://' ~ tenant_key ~ '.' ~ tenant_base_domain) }}">Open your camp →</a></p>
   {% elif ok %}
   <p class="muted">An administrator will review the registration. You will be able to sign in after approval.</p>
   {% endif %}

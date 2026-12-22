@@ -1,17 +1,32 @@
-# Example Cloudflare Tunnel config for SPMS (do not commit real credentials/tunnel IDs).
-# Replace placeholders and run via cloudflared.
+# Example Cloudflare Tunnel config for the hosted SPMS deployment.
+# Do not commit real credentials/tunnel IDs.
 #
 # tunnel: <TUNNEL_UUID>
 # credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
 #
 # ingress:
-#   - hostname: spms.example.com
-#     service: http://spms-app:8000
-#     originRequest:
-#       httpHostHeader: spms.example.com
+#   # Apex / landing and reserved platform hosts
+#   - hostname: spmsos.com
+#     service: http://127.0.0.1:8000
+#   - hostname: app.spmsos.com
+#     service: http://127.0.0.1:8000
+#   - hostname: www.spmsos.com
+#     service: http://127.0.0.1:8000
+#   # Every tenant host in one wildcard rule. Do NOT set originRequest
+#   # httpHostHeader here: SPMS resolves <tenant>.spmsos.com from the original
+#   # Host header.
+#   - hostname: "*.spmsos.com"
+#     service: http://127.0.0.1:8000
+#   # Optional extra hosts (custom tenant domains in other zones)
+#   # - hostname: spms.example.com
+#   #   service: http://127.0.0.1:8000
 #   - service: http_status:404
 #
 # SPMS notes:
 # - Keep SPMS running with --workers 1 (SQLite-safe).
 # - Set SPMS_TRUST_PROXY_HEADERS=1 and SPMS_TRUSTED_PROXY_CIDRS to trusted tunnel/proxy CIDRs.
-# - Use Cloudflare Access/WAF/rate limits at edge; SPMS in-app Access guard is trusted-edge header-presence scaffold.
+# - Set SPMS_TENANT_HOST_ROUTING=1 and SPMS_TENANT_BASE_DOMAIN=spmsos.com.
+# - Use Cloudflare Access/WAF/rate limits at edge (deploy/terraform/cloudflare
+#   manages them); the in-app Access guard is a trusted-edge header scaffold.
+# - The wildcard ingress rule matches one subdomain level only; deeper hosts
+#   need their own rule (cloudflared does not support wildcards mid-hostname).

@@ -50,6 +50,10 @@ def _print_restore_guidance() -> None:
         "Retention: keep multiple verified backups off-host and prune per policy (PM_BACKUP_RETENTION_DAYS is an operator hint)."
     )
     print("Tip: Use --verify <backup> first to confirm integrity/schema before restoring.")
+    print(
+        "Hosted multi-tenant: scripts/tenant_backup.py --all-tenants --upload --retain 14 "
+        "(per-tenant + control DB, manifest); drill with scripts/restore_drill.py."
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,5 +1,7 @@
 terraform {
-  required_version = ">= 1.5"
+  # >= 1.7: import blocks with for_each (used to adopt existing Access service
+  # tokens instead of duplicating them).
+  required_version = ">= 1.7"
   required_providers {
     cloudflare = {
       source  = "cloudflare/cloudflare"
@@ -7,20 +9,10 @@ terraform {
     }
   }
 
-  # Remote-state scaffold (recommended). Local state is unencrypted on disk and
-  # may contain values derived from variables. Uncomment, fill in, then run
-  # `terraform init -migrate-state`:
-  #
-  # backend "s3" {
-  #   bucket                      = "spms-terraform-state"
-  #   key                         = "cloudflare/terraform.tfstate"
-  #   region                      = "auto"
-  #   endpoints                   = { s3 = "https://<account-id>.r2.cloudflarestorage.com" }
-  #   skip_credentials_validation = true
-  #   skip_region_validation      = true
-  #   skip_requesting_account_id  = true
-  #   encrypt                     = true
-  # }
+  # Remote state is opt-in so local runs keep working with local state:
+  #   cp backend.tf.example backend.tf
+  #   terraform init -backend-config=backend.hcl -migrate-state
+  # `backend.tf` / `backend.hcl` are git-ignored. See README.md §State.
 }
 
 provider "cloudflare" {

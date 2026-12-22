@@ -59,6 +59,17 @@ def web_env(tmp_path, monkeypatch):
     monkeypatch.setattr(services, "ANALYTICS_EXPORT_DIR", export_dir / "analytics", raising=False)
     if hasattr(services, "DATA_DIR"):
         monkeypatch.setattr(services, "DATA_DIR", data_dir, raising=False)
+    # The facade re-exports copies; internal helpers read the monolith globals,
+    # so patch the module that actually resolves invoice/export paths.
+    try:
+        from app_core.services import _monolith as _mono
+
+        monkeypatch.setattr(_mono, "EXPORT_DIR", export_dir, raising=False)
+        monkeypatch.setattr(_mono, "INVOICE_DIR", invoice_dir, raising=False)
+        monkeypatch.setattr(_mono, "ANALYTICS_EXPORT_DIR", export_dir / "analytics", raising=False)
+        monkeypatch.setattr(_mono, "DATA_DIR", data_dir, raising=False)
+    except Exception:
+        pass
 
     export_dir.mkdir(parents=True, exist_ok=True)
     invoice_dir.mkdir(parents=True, exist_ok=True)
