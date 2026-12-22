@@ -58,7 +58,7 @@ Scope: authorization behavior of `ui/web/server.py`, `ui/web/deps.py`, `ui/web/r
 
 ### File download/upload/response handling
 - `GET /files/{kind}/{name}`: requires unlock; confined access via `deps.safe_download_path` (`kind` allowlist `export|invoice`, rejects traversal/separators/NUL, resolves within approved base dir, requires existing regular file). Responses include `X-Content-Type-Options: nosniff` and attachment disposition.
-- Seed config import (`POST /settings/seed/import`, unlock-gated): web-layer validation for uploaded filename extension (`.json`), allowed content-types, max size (5 MB), temp-file handling, and explicit confirmation+password passed to service. Service-layer first-time/operational-data restrictions remain authoritative.
+- Seed config import (`POST /settings/seed/import`, unlock-gated): web-layer validation for uploaded filename extension (`.json`), allowed content-types, max size (5 MB), temp-file handling, and explicit confirmation+password passed to service. Service-layer semantics remain authoritative: a fresh DB is fully replaced, while a DB with operational data is merged safely (settings applied, catalog upserted, nothing deleted).
 
 ## Mutating route audit
 

@@ -102,11 +102,13 @@ def test_seed_import_reports_invalid_settings(clean_db, tmp_path):
     assert services.get_setting("vat_rate") != "not-a-number"
 
 
-def test_seed_import_blocked_by_web_orders(clean_db, tmp_path):
+def test_seed_import_merges_with_web_orders(clean_db, tmp_path):
     product_id = _product_rows()[0]["id"]
     services.create_web_order({"name": "Buyer"}, [{"product_id": product_id}])
     assert services.has_operational_data() is True
     path = tmp_path / "seed.json"
     path.write_text(json.dumps({"rooms": []}), encoding="utf-8")
-    with pytest.raises(ValueError, match="operational data"):
-        services.import_seed_config(str(path), "testpass", "APPLY SEED CONFIG")
+    result = services.import_seed_config(str(path), "testpass", "APPLY SEED CONFIG")
+    assert result["summary"]["mode"] == "merge"
+    # the existing storefront order is preserved
+    assert db.connect().execute("SELECT COUNT(*) FROM orders").fetchone()[0] >= 1

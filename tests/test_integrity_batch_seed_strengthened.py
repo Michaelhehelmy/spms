@@ -314,8 +314,9 @@ def test_demo_preset_refusal_and_import_guard(temp_db):
     with pytest.raises(ValueError):
         services.apply_demo_data_preset("business_starter", "secret123", "APPLY DEMO DATA")
     path = services.export_seed_config()
-    with pytest.raises(ValueError):
-        services.import_seed_config(path, "secret123", "APPLY SEED CONFIG")
+    result = services.import_seed_config(path, "secret123", "APPLY SEED CONFIG")
+    assert result["summary"]["mode"] == "merge"
+    assert db.connect().execute("SELECT COUNT(*) FROM reservations").fetchone()[0] == 1
 
 
 def test_integrity_check_catches_controlled_drift(temp_db):

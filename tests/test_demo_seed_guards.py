@@ -48,7 +48,7 @@ def test_apply_demo_preset_refused_with_operational_data(temp_db):
         services.apply_demo_data_preset("business_starter", "secret123", "APPLY DEMO DATA")
 
 
-def test_import_seed_config_requires_no_operational_data(temp_db):
+def test_import_seed_config_merges_with_operational_data(temp_db):
     # export is fine
     path = services.export_seed_config()
     # create operational data
@@ -60,8 +60,10 @@ def test_import_seed_config_requires_no_operational_data(temp_db):
             "INSERT INTO reservations (guest_id, guest_name, room_id, agreed_nightly_rate, check_in_date, check_out_date, status) VALUES (?,?,?,?,?,?,?)",
             (gid, "G", room_id, 100.0, "2026-01-01", "2026-01-02", "Reserved"),
         )
-    with pytest.raises(ValueError):
-        services.import_seed_config(path, "secret123", "APPLY SEED CONFIG")
+    result = services.import_seed_config(path, "secret123", "APPLY SEED CONFIG")
+    assert result["summary"]["mode"] == "merge"
+    # operational rows are never deleted by a merge import
+    assert db.connect().execute("SELECT COUNT(*) FROM reservations").fetchone()[0] == 1
 
 
 def test_seed_config_roundtrip_preserves_business_fields(temp_db):

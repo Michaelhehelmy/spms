@@ -10553,26 +10553,449 @@ def _inventory_movement_item_ids(conn):
     return {int(r[0]) for r in rows}
 
 
+def _merge_seed_config_into_db(
+    *,
+    rooms,
+    rate_plans,
+    inventory,
+    expense_categories,
+    meals,
+    activities,
+    services,
+    packages,
+    settings,
+    rate_rules_skipped,
+):
+    """Merge an uploaded seed config into a DB that already has operational data.
+
+    Never deletes master rows: rooms/rate plans/inventory are upserted by their
+    natural key (inventory stock and batch/log history stay authoritative) and
+    catalog-like rows (meals, activities, service catalog, packages) are only
+    inserted when missing because POS/booking rows may reference the existing
+    ones. Returns per-section counters and the ids of newly inserted meals.
+    """
+    stats = {
+        "rooms_added": 0,
+        "rooms_updated": 0,
+        "rate_plans_added": 0,
+        "rate_plans_updated": 0,
+        "inventory_added": 0,
+        "inventory_updated": 0,
+        "expense_categories_added": 0,
+        "meals_added": 0,
+        "meals_skipped": 0,
+        "activities_added": 0,
+        "activities_skipped": 0,
+        "service_catalog_added": 0,
+        "service_catalog_skipped": 0,
+        "packages_added": 0,
+        "packages_skipped": 0,
+        "rate_rules_skipped": int(rate_rules_skipped or 0),
+    }
+    added_meal_ids = []
+    with db.transaction() as conn:
+        # ── rooms: upsert by room_number (never delete) ──────────────────
+        for r in rooms:
+            existing = conn.execute(
+                "SELECT id FROM rooms WHERE room_number=?", (r["room_number"],)
+            ).fetchone()
+            if existing is not None:
+                try:
+                    conn.execute(
+                        """UPDATE rooms SET room_type=?, base_price=?, housekeeping_status=?,
+                                 description=?, capacity_guests=?, amenities=?, size_sqm=?, image_path=?,
+                                 gallery_json=?, sort_order=?, is_public=?, included_guests=?, extra_guest_price=?
+                           WHERE id=?""",
+                        (
+                            r["room_type"],
+                            r["base_price"],
+                            r["housekeeping_status"],
+                            r["description"],
+                            r["capacity_guests"],
+                            r["amenities"],
+                            r["size_sqm"],
+                            r["image_path"],
+                            json.dumps(r["gallery_keys"], ensure_ascii=False),
+                            r["sort_order"],
+                            r["is_public"],
+                            r["included_guests"],
+                            r["extra_guest_price"],
+                            existing["id"],
+                        ),
+                    )
+                except Exception:
+                    conn.execute(
+                        "UPDATE rooms SET room_type=?, base_price=?, housekeeping_status=? WHERE id=?",
+                        (r["room_type"], r["base_price"], r["housekeeping_status"], existing["id"]),
+                    )
+                stats["rooms_updated"] += 1
+                continue
+            try:
+                conn.execute(
+                    """INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status,
+                                          description, capacity_guests, amenities, size_sqm, image_path,
+                                          gallery_json, sort_order, is_public, included_guests, extra_guest_price)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        r["room_number"],
+                        r["room_type"],
+                        r["base_price"],
+                        r["housekeeping_status"],
+                        r["description"],
+                        r["capacity_guests"],
+                        r["amenities"],
+                        r["size_sqm"],
+                        r["image_path"],
+                        json.dumps(r["gallery_keys"], ensure_ascii=False),
+                        r["sort_order"],
+                        r["is_public"],
+                        r["included_guests"],
+                        r["extra_guest_price"],
+                    ),
+                )
+            except Exception:
+                conn.execute(
+                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
+                    (r["room_number"], r["room_type"], r["base_price"], r["housekeeping_status"]),
+                )
+            stats["rooms_added"] += 1
+
+        # ── rate plans: upsert by name ───────────────────────────────────
+        for pl in rate_plans:
+            existing = conn.execute(
+                "SELECT id FROM rate_plans WHERE name=? COLLATE NOCASE", (pl["name"],)
+            ).fetchone()
+            if existing is not None:
+                conn.execute(
+                    "UPDATE rate_plans SET price_modifier=? WHERE id=?",
+                    (pl["price_modifier"], existing["id"]),
+                )
+                stats["rate_plans_updated"] += 1
+            else:
+                conn.execute(
+                    "INSERT INTO rate_plans (name, price_modifier) VALUES (?, ?)",
+                    (pl["name"], pl["price_modifier"]),
+                )
+                stats["rate_plans_added"] += 1
+
+        # ── inventory: upsert by item_name, keep stock/batches/logs ─────
+        for it in inventory:
+            existing = conn.execute(
+                "SELECT id FROM inventory WHERE item_name=? COLLATE NOCASE", (it["item_name"],)
+            ).fetchone()
+            if existing is not None:
+                # Kept: refresh master fields only. Stock is owned by the
+                # batch ledger, and a new opening batch would double-count it.
+                try:
+                    conn.execute(
+                        """UPDATE inventory SET category=?, unit=?, unit_cost=?, selling_price=?,
+                                 low_stock_threshold=?, overstock_threshold=?, active=?, sku=?, barcode=?,
+                                 barcode_type=?, track_batches=?, shelf_life_days=?, default_supplier=?,
+                                 description=?, image_path=?, is_public=?
+                           WHERE id=?""",
+                        (
+                            it["category"],
+                            it["unit"],
+                            it["unit_cost"],
+                            it["selling_price"],
+                            it["low_stock_threshold"],
+                            it["overstock_threshold"],
+                            it["active"],
+                            it.get("sku"),
+                            it.get("barcode"),
+                            it.get("barcode_type", "code128"),
+                            int(it.get("track_batches", 0) or 0),
+                            it.get("shelf_life_days"),
+                            it.get("default_supplier", ""),
+                            it.get("description", ""),
+                            it.get("image_path", ""),
+                            it.get("is_public", 0),
+                            existing["id"],
+                        ),
+                    )
+                except Exception:
+                    conn.execute(
+                        """UPDATE inventory SET category=?, unit=?, unit_cost=?, selling_price=?,
+                                 low_stock_threshold=?, overstock_threshold=?, active=?
+                           WHERE id=?""",
+                        (
+                            it["category"],
+                            it["unit"],
+                            it["unit_cost"],
+                            it["selling_price"],
+                            it["low_stock_threshold"],
+                            it["overstock_threshold"],
+                            it["active"],
+                            existing["id"],
+                        ),
+                    )
+                stats["inventory_updated"] += 1
+                continue
+            _inv_params = (
+                it["item_name"],
+                it["category"],
+                it["stock_qty"],
+                it["unit"],
+                it["unit_cost"],
+                it["selling_price"],
+                it["low_stock_threshold"],
+                it["overstock_threshold"],
+                it["active"],
+                it.get("sku"),
+                it.get("barcode"),
+                it.get("barcode_type", "code128"),
+                int(it.get("track_batches", 0) or 0),
+                it.get("shelf_life_days"),
+                it.get("default_supplier", ""),
+            )
+            try:
+                conn.execute(
+                    """INSERT INTO inventory (item_name, category, stock_qty, unit, unit_cost, selling_price, low_stock_threshold, overstock_threshold, active,
+                                             sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier,
+                                             description, image_path, is_public)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (*_inv_params, it.get("description", ""), it.get("image_path", ""), it.get("is_public", 0)),
+                )
+            except Exception:
+                conn.execute(
+                    """INSERT INTO inventory (item_name, category, stock_qty, unit, unit_cost, selling_price, low_stock_threshold, overstock_threshold, active,
+                                             sku, barcode, barcode_type, track_batches, shelf_life_days, default_supplier)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    _inv_params,
+                )
+            item_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            qty = float(it.get("stock_qty") or 0)
+            _create_opening_stock_batch(
+                conn,
+                item_id,
+                it["item_name"],
+                qty,
+                float(it.get("unit_cost") or 0),
+                barcode_type=it.get("barcode_type", "code128"),
+                shelf_life_days=it.get("shelf_life_days"),
+                supplier=it.get("default_supplier", ""),
+                reference="seed_import",
+                notes="Seed/import opening stock",
+                log_reference="seed import opening batch",
+                lot_code=f"SEED-{item_id}",
+            )
+            stats["inventory_added"] += 1
+
+        # ── expense categories: insert missing only ─────────────────────
+        for c in expense_categories:
+            if conn.execute(
+                "SELECT 1 FROM expense_categories WHERE category_name=? COLLATE NOCASE", (c,)
+            ).fetchone() is None:
+                conn.execute("INSERT INTO expense_categories (category_name) VALUES (?)", (c,))
+                stats["expense_categories_added"] += 1
+
+        # ── activities: insert missing only ─────────────────────────────
+        for a in activities:
+            if conn.execute(
+                "SELECT 1 FROM activities WHERE name=? COLLATE NOCASE", (a["name"],)
+            ).fetchone():
+                stats["activities_skipped"] += 1
+                continue
+            inserted = False
+            try:
+                conn.execute(
+                    """INSERT OR IGNORE INTO activities (name, description, category, unit_price, active, image_path, is_public, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                    (
+                        a["name"],
+                        a["description"],
+                        a["category"],
+                        float(a["unit_price"] or 0),
+                        int(a["active"] or 0),
+                        a.get("image_path", ""),
+                        a.get("is_public", 0),
+                    ),
+                )
+                inserted = True
+            except Exception:
+                try:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO activities (name, description, category, unit_price, active, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                        (
+                            a["name"],
+                            a["description"],
+                            a["category"],
+                            float(a["unit_price"] or 0),
+                            int(a["active"] or 0),
+                        ),
+                    )
+                    inserted = True
+                except Exception:
+                    pass
+            if inserted:
+                stats["activities_added"] += 1
+
+        # ── service catalog: insert missing only ────────────────────────
+        for sv in services:
+            if conn.execute(
+                "SELECT 1 FROM service_catalog WHERE name=? COLLATE NOCASE", (sv["name"],)
+            ).fetchone():
+                stats["service_catalog_skipped"] += 1
+                continue
+            try:
+                conn.execute(
+                    """INSERT INTO service_catalog (name, description, category, unit_price, taxable, active, image_path, is_public, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                    (
+                        sv["name"],
+                        sv["description"],
+                        sv["category"],
+                        sv["unit_price"],
+                        sv["taxable"],
+                        sv["active"],
+                        sv.get("image_path", ""),
+                        sv.get("is_public", 0),
+                    ),
+                )
+            except Exception:
+                conn.execute(
+                    """INSERT INTO service_catalog (name, description, category, unit_price, taxable, active, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                    (
+                        sv["name"],
+                        sv["description"],
+                        sv["category"],
+                        sv["unit_price"],
+                        sv["taxable"],
+                        sv["active"],
+                    ),
+                )
+            stats["service_catalog_added"] += 1
+
+        # Existing services are skipped above, so resolve package items against
+        # everything currently in the catalog.
+        svc_id_by_name = {
+            str(row["name"]).strip().lower(): row["id"]
+            for row in conn.execute("SELECT id, name FROM service_catalog").fetchall()
+        }
+
+        # ── packages: insert missing only (items included) ──────────────
+        for pk in packages:
+            if conn.execute(
+                "SELECT 1 FROM packages WHERE name=? COLLATE NOCASE", (pk["name"],)
+            ).fetchone():
+                stats["packages_skipped"] += 1
+                continue
+            try:
+                _pkg_cur = conn.execute(
+                    """INSERT INTO packages (name, description, active, image_path, is_public, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                    (pk["name"], pk["description"], pk["active"], pk.get("image_path", ""), pk.get("is_public", 0)),
+                )
+            except Exception:
+                _pkg_cur = conn.execute(
+                    """INSERT INTO packages (name, description, active, created_at, updated_at)
+                       VALUES (?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                    (pk["name"], pk["description"], pk["active"]),
+                )
+            _pkg_id = _pkg_cur.lastrowid
+            for _it in pk["items"]:
+                try:
+                    conn.execute(
+                        """INSERT INTO package_items (package_id, service_id, description, quantity, unit_price, taxable, sort_order)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            _pkg_id,
+                            svc_id_by_name.get(_it["service_name"].lower()) if _it["service_name"] else None,
+                            _it["description"],
+                            _it["quantity"],
+                            _it["unit_price"],
+                            _it["taxable"],
+                            _it["sort_order"],
+                        ),
+                    )
+                except Exception:
+                    pass
+            stats["packages_added"] += 1
+
+        # ── settings: applied exactly as in replace mode ────────────────
+        for _sk, _sv in settings.items():
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (_sk, _sv)
+            )
+
+        # ── meals: insert missing only (ingredients included) ───────────
+        inv_name_to_id = {
+            r["item_name"].strip().lower(): r["id"]
+            for r in conn.execute("SELECT id, item_name FROM inventory").fetchall()
+        }
+        for m in meals:
+            if conn.execute(
+                "SELECT 1 FROM meals WHERE name=? COLLATE NOCASE", (m["name"],)
+            ).fetchone():
+                stats["meals_skipped"] += 1
+                continue
+            try:
+                cur = conn.execute(
+                    """INSERT INTO meals (name, description, preparation, selling_price, category, active, image_path, is_public, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                    (
+                        m["name"],
+                        m["description"],
+                        m["preparation"],
+                        m["selling_price"],
+                        m["category"],
+                        m["active"],
+                        m.get("image_path", ""),
+                        m.get("is_public", 1),
+                    ),
+                )
+            except Exception:
+                cur = conn.execute(
+                    """INSERT INTO meals (name, description, preparation, selling_price, category, active, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))""",
+                    (m["name"], m["description"], m["preparation"], m["selling_price"], m["category"], m["active"]),
+                )
+            meal_id = cur.lastrowid
+            for ing in m["ingredients"]:
+                iid = inv_name_to_id.get(ing["inventory_item_name"].strip().lower())
+                if iid is None:
+                    raise ValueError(
+                        f"Meal '{m['name']}' ingredient not found in inventory: {ing['inventory_item_name']}"
+                    )
+                conn.execute(
+                    "INSERT OR REPLACE INTO meal_ingredients (meal_id, inventory_item_id, qty_per_sale, note) VALUES (?, ?, ?, ?)",
+                    (meal_id, iid, float(ing["qty_per_sale"] or 0), ing["note"] or ""),
+                )
+            added_meal_ids.append(meal_id)
+            stats["meals_added"] += 1
+    return stats, added_meal_ids
+
+
 def import_seed_config(filepath, password, confirm_text):
-    """Apply uploaded seed/master config (JSON) or inventory seed CSV. Intended for first-time setup/customization.
+    """Apply uploaded seed/master config (JSON) or inventory seed CSV.
 
     Guarded: requires super password + confirmation text 'APPLY SEED CONFIG'.
-    Refused when operational data exists (reservations/payments/POS/expenses), to avoid
-    breaking references. Replaces master data (rooms incl. public/pricing fields, rate plans/rules,
-    inventory/categories/meals/activities, service catalog, packages, business settings).
-    Inventory items that have real movement history are kept (master fields updated,
-    stock and batches/logs preserved) instead of being replaced.
-    Sections absent from the file are left empty/defaulted, so v2 files still import.
+    On a fresh DB (no operational data) master data is fully replaced (rooms incl.
+    public/pricing fields, rate plans/rules, inventory/categories/meals/activities,
+    service catalog, packages, business settings). Inventory items that have real
+    movement history are kept (master fields updated, stock and batches/logs
+    preserved) instead of being replaced. Sections absent from the file are left
+    empty/defaulted, so v2 files still import.
+
+    When operational data exists (reservations/payments/POS/expenses/orders) the
+    import MERGES instead of replacing and never deletes master rows: rooms, rate
+    plans and inventory are upserted by their natural key (inventory stock and
+    batch/log history stay authoritative), catalog-like rows (meals, activities,
+    service catalog, packages) are only inserted when missing, and rate rules are
+    skipped (reported in the summary). Settings are applied in both modes; invalid
+    ones are reported in ``settings_rejected`` and do not abort the import.
+    The summary's ``mode`` is ``"replace"`` or ``"merge"``.
+
     For inventory CSV uploads, current non-inventory master data
-    is preserved and only inventory is replaced from the CSV (pre-operational DBs only).
+    is preserved and only inventory is replaced from the CSV (pre-operational DBs only;
+    on an operational DB the CSV rows are merged into inventory instead).
     """
     _require_super_password(password)
     if str(confirm_text).strip().upper() != "APPLY SEED CONFIG":
         raise ValueError("Confirmation text must be exactly: APPLY SEED CONFIG")
-    if has_operational_data():
-        raise ValueError(
-            "Database has operational data. Seed config import is only allowed before operational data exists (use backups/room management instead)."
-        )
+    _merge_mode = has_operational_data()
     p = Path(filepath)
     if not p.exists():
         raise ValueError(f"File not found: {filepath}")
@@ -10596,11 +11019,16 @@ def import_seed_config(filepath, password, confirm_text):
             pass
     if csv_inventory_mode:
         inv_rows = _parse_inventory_seed_csv(p)
-        data = _collect_seed_config_data()
-        data["inventory"] = inv_rows
-        # replacing inventory invalidates meal/recipe ingredient links; clear dependent master sections safely
-        data["meals"] = []
-        data["activities"] = data.get("activities") or []
+        if _merge_mode:
+            # Merge never deletes: an inventory CSV only upserts inventory and
+            # leaves every other master section (and its references) alone.
+            data = {"inventory": inv_rows}
+        else:
+            data = _collect_seed_config_data()
+            data["inventory"] = inv_rows
+            # replacing inventory invalidates meal/recipe ingredient links; clear dependent master sections safely
+            data["meals"] = []
+            data["activities"] = data.get("activities") or []
     else:
         try:
             data = json.loads(p.read_text(encoding="utf-8-sig"))
@@ -10852,6 +11280,11 @@ def import_seed_config(filepath, password, confirm_text):
             }
         )
 
+    _rate_rules_declared = len(rate_rules)
+    if _merge_mode:
+        # Rate rules reference plans and are cheap to recreate by hand; merging
+        # them could silently overwrite live pricing, so they are skipped.
+        rate_rules = []
     _plan_names = {p["name"] for p in norm_plans}
     norm_rules = []
     for rr in rate_rules:
@@ -10921,7 +11354,9 @@ def import_seed_config(filepath, password, confirm_text):
         for _it in _pk.get("items") or []:
             _itd = _it or {}
             _svc_name = str(_itd.get("service_name", "") or "").strip()
-            if _svc_name and _svc_name.lower() not in seen_svc:
+            # In merge mode the referenced service may already live in the DB
+            # without being part of the uploaded file.
+            if _svc_name and _svc_name.lower() not in seen_svc and not _merge_mode:
                 raise ValueError(f"Package '{nm}' references unknown service: {_svc_name}")
             _up = _itd.get("unit_price")
             _items.append(
@@ -10962,6 +11397,96 @@ def import_seed_config(filepath, password, confirm_text):
             rejected_settings.append({"key": str(_k), "error": _err})
             continue
         norm_settings[str(_k)] = _val
+
+    if _merge_mode:
+        _merge_stats, _added_meal_ids = _merge_seed_config_into_db(
+            rooms=norm_rooms,
+            rate_plans=norm_plans,
+            inventory=norm_inv,
+            expense_categories=norm_cats,
+            meals=norm_meals,
+            activities=norm_activities,
+            services=norm_services,
+            packages=norm_packages,
+            settings=norm_settings,
+            rate_rules_skipped=_rate_rules_declared,
+        )
+        # Only newly inserted meals need the sellable-item/recipe projection:
+        # existing meals may be referenced by POS/booking rows and stay untouched.
+        try:
+            if _added_meal_ids:
+                conn2 = db.connect()
+                for _meal_id in _added_meal_ids:
+                    row = conn2.execute(
+                        "SELECT id, name, category, selling_price FROM meals WHERE id=?", (_meal_id,)
+                    ).fetchone()
+                    if row is None:
+                        continue
+                    ings = [
+                        dict(r)
+                        for r in conn2.execute(
+                            "SELECT inventory_item_id, qty_per_sale, note FROM meal_ingredients WHERE meal_id=?",
+                            (_meal_id,),
+                        ).fetchall()
+                    ]
+                    with db.transaction() as c2:
+                        _sync_meal_to_inventory(
+                            c2,
+                            row["id"],
+                            row["name"],
+                            row["category"] or "Meals",
+                            float(row["selling_price"] or 0),
+                            ings,
+                        )
+        except Exception:
+            pass
+
+        # Project merged legacy master data into the unified catalog (idempotent:
+        # existing product rows are kept, only missing ones are added).
+        try:
+            from app_core.services.products import sync_catalog_from_legacy
+
+            with db.transaction() as conn:
+                sync_catalog_from_legacy(conn)
+        except Exception:
+            pass  # best-effort projection; legacy tables stay authoritative
+
+        summary = {
+            "mode": "merge",
+            "rooms": len(norm_rooms),
+            "rooms_added": _merge_stats["rooms_added"],
+            "rooms_updated": _merge_stats["rooms_updated"],
+            "rate_plans": len(norm_plans),
+            "rate_plans_added": _merge_stats["rate_plans_added"],
+            "rate_plans_updated": _merge_stats["rate_plans_updated"],
+            "inventory": len(norm_inv),
+            "inventory_added": _merge_stats["inventory_added"],
+            "inventory_updated": _merge_stats["inventory_updated"],
+            "inventory_preserved": _merge_stats["inventory_updated"],
+            "expense_categories": len(norm_cats),
+            "expense_categories_added": _merge_stats["expense_categories_added"],
+            "meals": len(norm_meals),
+            "meals_added": _merge_stats["meals_added"],
+            "meals_skipped": _merge_stats["meals_skipped"],
+            "activities": len(norm_activities),
+            "activities_added": _merge_stats["activities_added"],
+            "activities_skipped": _merge_stats["activities_skipped"],
+            "rate_rules": 0,
+            "rate_rules_skipped": _merge_stats["rate_rules_skipped"],
+            "service_catalog": len(norm_services),
+            "service_catalog_added": _merge_stats["service_catalog_added"],
+            "service_catalog_skipped": _merge_stats["service_catalog_skipped"],
+            "packages": len(norm_packages),
+            "packages_added": _merge_stats["packages_added"],
+            "packages_skipped": _merge_stats["packages_skipped"],
+            "settings": len(norm_settings),
+            "settings_rejected": len(rejected_settings),
+        }
+        _audit("seed_config_import", "db", "", json.dumps(summary, ensure_ascii=False))
+        result = {"ok": True, "summary": summary}
+        if rejected_settings:
+            result["settings_rejected"] = rejected_settings
+        return result
 
     _preserved_inventory = 0
     try:
@@ -11336,6 +11861,7 @@ def import_seed_config(filepath, password, confirm_text):
         pass  # best-effort projection; legacy tables stay authoritative
 
     summary = {
+        "mode": "replace",
         "rooms": len(norm_rooms),
         "rate_plans": len(norm_plans),
         "inventory": len(norm_inv),

@@ -1065,11 +1065,12 @@ async def seed_import(request: Request):
         try:
             res = services.import_seed_config(tmp_path, deps.service_password(request, form), form_str(form, "confirm"))
             msg_kind = "Inventory CSV seed" if lower.endswith(".csv") else "Seed config"
-            deps.add_flash(
-                request,
-                f"{msg_kind} applied (first-time setup, pre-operational DB): {res.get('summary', {})}",
-                "success",
-            )
+            _summary = res.get("summary") or {}
+            if _summary.get("mode") == "merge":
+                _msg = f"{msg_kind} merged into existing data (nothing deleted): {_summary}"
+            else:
+                _msg = f"{msg_kind} applied (first-time setup, full replace): {_summary}"
+            deps.add_flash(request, _msg, "success")
         finally:
             try:
                 Path(tmp_path).unlink()

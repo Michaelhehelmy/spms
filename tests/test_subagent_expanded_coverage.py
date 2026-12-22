@@ -582,10 +582,10 @@ def test_demo_preset_behavior_and_guards(fresh_db):
     assert services.has_operational_data() is True
     with pytest.raises(ValueError):
         services.apply_demo_data_preset("business_starter", "secret123", "APPLY DEMO DATA")
-    # export/import seed also refused with operational data
+    # export/import seed merges safely with operational data (never deletes)
     path = services.export_seed_config()
-    with pytest.raises(ValueError):
-        services.import_seed_config(path, "secret123", "APPLY SEED CONFIG")
+    merged = services.import_seed_config(path, "secret123", "APPLY SEED CONFIG")
+    assert merged["summary"]["mode"] == "merge"
 
 
 # -------------------- integrity checks detecting (and reconciling where applicable) --------------------

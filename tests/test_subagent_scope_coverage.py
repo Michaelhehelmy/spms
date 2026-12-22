@@ -392,8 +392,8 @@ def test_seed_and_demo_guards(fresh):
         services.apply_demo_data_preset("business_starter", "secret123", "APPLY DEMO DATA")
     exported = services.export_seed_config()
     assert exported
-    with pytest.raises(ValueError):
-        services.import_seed_config(exported, "secret123", "APPLY SEED CONFIG")
+    merged = services.import_seed_config(exported, "secret123", "APPLY SEED CONFIG")
+    assert merged["summary"]["mode"] == "merge"
 
 
 def test_seed_import_requires_correct_confirmation_on_fresh_db(tmp_path, monkeypatch):
