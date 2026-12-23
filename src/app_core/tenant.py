@@ -375,6 +375,16 @@ def host_is_operator_or_alias(host: Any) -> bool:
     return False
 
 
+def tenant_strict_enabled() -> bool:
+    """Strict tenant mode, honoring both historical env spellings.
+
+    ``SPMS_STRICT_TENANT`` (tenant resolution) and ``SPMS_TENANT_STRICT``
+    (DB fallback) both exist in the wild; either one enables strict mode so a
+    single deployment setting behaves consistently across all code paths.
+    """
+    return any(_truthy_env(name) for name in ("SPMS_STRICT_TENANT", "SPMS_TENANT_STRICT"))
+
+
 def resolve_tenant_from_request(request: Any = None) -> str:
     """Resolve tenant from a request-like object (expects `.headers`).
 
@@ -388,12 +398,16 @@ def resolve_tenant_from_request(request: Any = None) -> str:
     disagrees with the slug the same host would yield is logged as a warning;
     the alias still wins so a host never silently flips between tenants.
 
-    In strict mode (SPMS_STRICT_TENANT=1), raises TenantResolutionError
-    instead of falling back to the default tenant when resolution fails.
+    Platform/operator hosts (e.g. the admin console at admin.<base>) are
+    served by the control-plane default tenant and never raise in strict mode.
+
+    In strict mode (SPMS_STRICT_TENANT / SPMS_TENANT_STRICT), raises
+    TenantResolutionError instead of falling back to the default tenant when
+    resolution fails.
     """
     from .db import TenantResolutionError  # lazy to avoid import cycles
 
-    strict = _truthy_env("SPMS_STRICT_TENANT")
+    strict = tenant_strict_enabled()
     headers = None
     try:
         headers = getattr(request, "headers", None) if request is not None else None
@@ -423,6 +437,18 @@ def resolve_tenant_from_request(request: Any = None) -> str:
         else:
             resolved = None
     if strict and resolved is None:
+        try:
+            host_value = headers.get("host") if headers is not None else None
+        except Exception:
+            host_value = None
+        try:
+            if host_value and host_is_operator_or_alias(host_value):
+                # Platform/operator hosts (admin console, app host, operator
+                # aliases) run on the control-plane default tenant: never fail
+                # strict resolution for them.
+                return DEFAULT_TENANT_ID
+        except Exception:
+            pass
         raise TenantResolutionError(
             "Tenant resolution failed: no alias/slug/header resolved and SPMS_STRICT_TENANT=1"
         )

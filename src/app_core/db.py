@@ -148,6 +148,9 @@ def effective_db_path() -> Any:
 def _tenant_fallback_strict() -> bool:
     """True when an unprovisioned tenant must not silently use the default DB."""
     raw = os.environ.get("SPMS_TENANT_STRICT")
+    if raw is None or not str(raw).strip():
+        # Historical second spelling used by tenant resolution.
+        raw = os.environ.get("SPMS_STRICT_TENANT")
     if raw is not None and str(raw).strip():
         return str(raw).strip().lower() in ("1", "true", "yes", "on")
     try:

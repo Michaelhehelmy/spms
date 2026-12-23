@@ -588,12 +588,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         # are strict-tenant, non-local mode, or host-routed; plain local mode
         # keeps the legacy fallback so a resolution bug cannot brick a
         # self-hosted single-tenant install.
-        _tenant_fail_closed = str(os.environ.get("SPMS_STRICT_TENANT", "")).strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
+        try:
+            _tenant_fail_closed = tenant.tenant_strict_enabled()
+        except Exception:
+            _tenant_fail_closed = False
         try:
             from app_core import mode as _tenant_mode
 
