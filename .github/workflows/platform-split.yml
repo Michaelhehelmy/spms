@@ -1,0 +1,114 @@
+name: Platform tenant split
+
+# One-off operator workflow: split the root install's business data into a
+# normal tenant and leave the root DB as the platform database.
+# Dry-run by default; --confirm requires the PLATFORM_ADMIN_PASSWORD secret.
+# See docs/runbooks/PLATFORM_TENANT_SPLIT.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run (no changes) or confirm (migrate)"
+        required: true
+        type: choice
+        options:
+          - dry-run
+          - confirm
+        default: dry-run
+      tenant_key:
+        description: Tenant key that receives the existing business data
+        required: true
+        default: acacia-camp
+      tenant_name:
+        description: Optional tenant display name
+        required: false
+        default: ""
+      plan:
+        description: Optional plan name (e.g. pro)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# Never run concurrently with a deploy (same group as oracle-provision).
+concurrency:
+  group: oracle-provision-deploy
+  cancel-in-progress: false
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    environment: oracle
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate SSH secrets
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          for v in DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_KEY DEPLOY_PATH; do
+            if [ -z "${!v:-}" ]; then echo "Missing required secret: $v" >&2; exit 1; fi
+          done
+          if [ "${MODE}" = "confirm" ] && [ -z "${PLATFORM_ADMIN_PASSWORD:-}" ]; then
+            echo "confirm mode requires the PLATFORM_ADMIN_PASSWORD secret (environment: oracle)" >&2
+            exit 1
+          fi
+
+      - name: Prepare SSH key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          key_file="$RUNNER_TEMP/id_deploy"
+          printf '%s\n' "$DEPLOY_SSH_KEY" >"$key_file"
+          chmod 600 "$key_file"
+          echo "$key_file" >"$RUNNER_TEMP/spms_key_path"
+
+      - name: Run platform tenant split
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          MODE: ${{ inputs.mode }}
+          TENANT_KEY: ${{ inputs.tenant_key }}
+          TENANT_NAME: ${{ inputs.tenant_name }}
+          TENANT_PLAN: ${{ inputs.plan }}
+          PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          key_file="$(cat "$RUNNER_TEMP/spms_key_path")"
+          port="${DEPLOY_SSH_PORT:-22}"
+          ssh_opts=(-i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes)
+          ssh "${ssh_opts[@]}" "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" bash -s <<REMOTE
+          set -euo pipefail
+          cd "${DEPLOY_PATH}"
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            echo "Remote tracked working tree is dirty; clean it safely first." >&2
+            exit 1
+          fi
+          git checkout main
+          git pull --ff-only origin main
+          args=(--tenant-key "${TENANT_KEY}")
+          if [ -n "${TENANT_NAME}" ]; then args+=(--name "${TENANT_NAME}"); fi
+          if [ -n "${TENANT_PLAN}" ]; then args+=(--plan "${TENANT_PLAN}"); fi
+          if [ "${MODE}" = "confirm" ]; then
+            args+=(--confirm --platform-password "${PLATFORM_ADMIN_PASSWORD}")
+            sudo -n systemctl stop spms-web
+            trap 'sudo -n systemctl start spms-web || sudo -n /usr/bin/systemctl restart spms-web || true' EXIT
+          else
+            args+=(--dry-run)
+          fi
+          PM_DATA_DIR=/var/lib/spms .venv/bin/python scripts/split_platform_tenant.py "\${args[@]}"
+          REMOTE
