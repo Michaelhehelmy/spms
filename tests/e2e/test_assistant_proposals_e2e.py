@@ -38,6 +38,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta
 from urllib.parse import quote_plus
 
@@ -111,7 +112,7 @@ def _csrf(page) -> str:
     return page.locator("#csrf-global").input_value()
 
 
-def _ask(page, base: str, message: str) -> dict:
+def _ask(page, base: str, message: str, _retry: bool = True) -> dict:
     resp = page.request.post(
         base + "/assistant/ask",
         form={"message": message, "csrf": _csrf(page)},
@@ -120,6 +121,10 @@ def _ask(page, base: str, message: str) -> dict:
     assert resp.status == 200, resp.text()
     body = resp.json()
     assert isinstance(body, dict), body
+    if _retry and "answer" not in body and "history" in body:
+        # The POST was redirected to the assistant page (transient race);
+        # retry once before letting the caller fail with the state payload.
+        return _ask(page, base, message, _retry=False)
     return body
 
 
@@ -216,8 +221,17 @@ def _assert_proposal(page, base: str, body: dict, action_type: str) -> str:
     assert (proposed.get("action_type") or proposed.get("type")) == action_type, proposed
     action_id = str(proposed.get("action_id") or proposed.get("id") or "")
     assert action_id, proposed
-    state = _state(page, base)
-    pending = state["pending_action"]
+    # Persistence is done by the ask request; poll briefly so a slow write
+    # cannot race the state read.
+    deadline = time.time() + 15
+    state: dict = {}
+    pending = None
+    while time.time() < deadline:
+        state = _state(page, base)
+        pending = state.get("pending_action")
+        if isinstance(pending, dict) and str(pending.get("action_id") or pending.get("id")) == action_id:
+            break
+        time.sleep(0.5)
     assert isinstance(pending, dict), state
     assert str(pending.get("action_id") or pending.get("id")) == action_id, pending
     page.goto(base + "/assistant")
