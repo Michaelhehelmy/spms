@@ -169,14 +169,16 @@ def _table_exists(conn: sqlite3.Connection, table: str, schema: str = "main") ->
 
 
 def _table_columns(conn: sqlite3.Connection, table: str, schema: str = "main") -> list[str]:
-    rows = conn.execute(f"PRAGMA {schema}.table_info({_quote_ident(table)})").fetchall()
+    # Identifier quoted/escaped, schema is an internal constant.
+    pragma_sql = f"PRAGMA {schema}.table_info({_quote_ident(table)})"
+    rows = conn.execute(pragma_sql).fetchall()  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - internal schema constant, identifier quoted/escaped
     return [str(r[1]) for r in rows]
 
 
 def _table_names(conn: sqlite3.Connection, schema: str = "main") -> list[str]:
-    rows = conn.execute(
-        f"SELECT name FROM {schema}.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    ).fetchall()
+    # Schema is an internal constant; no user input is interpolated.
+    names_sql = f"SELECT name FROM {schema}.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    rows = conn.execute(names_sql).fetchall()  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - internal schema constant, identifier quoted/escaped
     return [str(r[0]) for r in rows]
 
 
@@ -185,7 +187,7 @@ def _table_counts(conn: sqlite3.Connection, schema: str = "main") -> dict[str, i
     for table in _table_names(conn, schema):
         ident = _quote_ident(table)
         try:
-            counts[table] = int(conn.execute(f"SELECT COUNT(*) FROM {schema}.{ident}").fetchone()[0])
+            counts[table] = int(conn.execute(f"SELECT COUNT(*) FROM {schema}.{ident}").fetchone()[0])  # nosec B608 - identifiers quoted/escaped, schema is a constant; values bound; nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
         except sqlite3.Error:
             continue
     return counts
@@ -376,7 +378,7 @@ def _copy_platform_tables(new_db: Path, archive: Path, *, keep_audit: bool) -> d
                     continue
                 col_sql = ", ".join(_quote_ident(c) for c in cols)
                 cur = conn.execute(
-                    f"INSERT INTO main.{_quote_ident(table)} ({col_sql}) "
+                    f"INSERT INTO main.{_quote_ident(table)} ({col_sql}) "  # nosec B608 - identifiers quoted/escaped, schema is a constant; values bound; nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query
                     f"SELECT {col_sql} FROM old.{_quote_ident(table)}"
                 )
                 report["tables"][table] = int(cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0)

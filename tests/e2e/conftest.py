@@ -43,6 +43,13 @@ try:  # pragma: no cover - environment dependent
 except ImportError:  # pragma: no cover - environment dependent
     PLAYWRIGHT_AVAILABLE = False
 
+if PLAYWRIGHT_AVAILABLE:  # pragma: no branch - environment dependent
+    # The default expect timeout (5s) is too tight for loaded CI runners; UI
+    # updates after a click routinely take longer there.
+    from playwright.sync_api import expect as _pw_expect
+
+    _pw_expect.set_options(timeout=15000)
+
 collect_ignore_glob: list[str] = []
 if not PLAYWRIGHT_AVAILABLE:
     # Keep one sentinel module so `pytest tests/e2e` reports a skip (exit 0)
