@@ -1,0 +1,90 @@
+{% extends "admin/base_admin.html" %}
+{% block content %}
+<div class="admin-cards">
+  <div class="panel">
+    <div class="muted">Tenants</div>
+    <div class="stat">{{ tenant_total }}</div>
+    <div class="muted small">registered tenants (including the control plane)</div>
+    <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap">
+      {% for status, count in by_status.items() %}
+      <span class="badge {% if status == 'active' %}ok{% elif status in ('suspended', 'pending', 'pending_verification') %}warn{% elif status == 'rejected' %}err{% else %}muted{% endif %}">{{ status }}: {{ count }}</span>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="muted">By plan</div>
+    <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap">
+      {% for plan, count in by_plan.items() %}<span class="badge">{{ plan }}: {{ count }}</span>{% endfor %}
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="muted">Pending registrations</div>
+    <div class="stat">{{ pending_registrations | length }}</div>
+    {% for t in pending_registrations %}
+      <div class="small"><a href="/admin/tenants/{{ t.tenant_key }}">{{ t.tenant_key }}</a> <span class="badge warn">{{ t.status }}</span></div>
+    {% else %}
+      <div class="muted small">Nothing waiting for approval.</div>
+    {% endfor %}
+    <div style="margin-top:6px"><a class="btn ghost btn-sm" href="/saas/tenants">Review registrations</a></div>
+  </div>
+
+  <div class="panel">
+    <div class="muted">Tenant databases missing</div>
+    <div class="stat">{{ missing_db | length }}</div>
+    {% for key in missing_db %}
+      <div class="small"><span class="badge err">missing</span> <a href="/admin/tenants/{{ key }}">{{ key }}</a></div>
+    {% else %}
+      <div class="muted small">Every registered tenant has a database file.</div>
+    {% endfor %}
+  </div>
+
+  <div class="panel">
+    <div class="muted">Disk</div>
+    {% if disk %}
+      <div class="stat">{{ disk.free }} free</div>
+      <div class="muted small">{{ disk.used }} used of {{ disk.total }}</div>
+    {% else %}
+      <div class="muted small">unavailable</div>
+    {% endif %}
+  </div>
+
+  <div class="panel">
+    <div class="muted">App</div>
+    <div class="stat">v{{ version.version or '?' }}</div>
+    <div class="muted small">
+      {% if version.commit %}commit {{ version.commit }}{% endif %}
+      {% if version.branch %} · {{ version.branch }}{% endif %}
+      {% if version.dirty %} · uncommitted changes{% endif %}
+      {% if version.error %} · {{ version.error }}{% endif %}
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="muted">Backups (top-level scan)</div>
+    <div class="stat">{{ backups.count }}</div>
+    {% if backups.newest %}
+      <div class="muted small">newest: {{ backups.newest.name }} · {{ backups.newest.age_hours }}h old</div>
+    {% else %}
+      <div class="muted small">no backup files found</div>
+    {% endif %}
+  </div>
+</div>
+
+<h3 class="admin-section">Platform tools</h3>
+<div class="admin-cards">
+  <a class="admin-card" href="/assistant"><h3>Assistant models &amp; training</h3><div class="muted small">Model catalog, selection, evaluation, datasets and training runs.</div></a>
+  <a class="admin-card" href="/settings?tab=updates"><h3>App updates</h3><div class="muted small">Check for updates and apply them during a maintenance window.</div></a>
+  <a class="admin-card" href="/settings?tab=general"><h3>Backups &amp; restore</h3><div class="muted small">Create, verify and restore runtime data backups.</div></a>
+  <a class="admin-card" href="/metrics"><h3>Metrics</h3><div class="muted small">Prometheus metrics for this deployment.</div></a>
+  <a class="admin-card" href="/saas/tenants"><h3>Tenant registrations</h3><div class="muted small">Approve, reject and offboard signups.</div></a>
+  <a class="admin-card" href="/settings"><h3>Platform settings</h3><div class="muted small">Workspace settings, branding and diagnostics.</div></a>
+</div>
+<p class="muted small" style="margin-top:8px">
+  Model/training APIs stay reachable on this host:
+  <a href="/assistant/models/catalog">model catalog</a> ·
+  <a href="/assistant/models/jobs">model jobs</a> ·
+  <a href="/assistant/training/datasets">training datasets</a>.
+</p>
+{% endblock %}

@@ -137,6 +137,10 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # SaaS admin scaffold: unlock-gated, and mode-gated (403 outside demo/cloud).
     ("GET", "/saas/tenants"): "unlock",
     ("GET", "/api/saas/tenants"): "unlock",
+    # Platform operator console (admin host): every route requires unlock.
+    ("GET", "/admin"): "unlock",
+    ("GET", "/admin/tenants"): "unlock",
+    ("GET", "/admin/tenants/{slug}"): "unlock",
     # ── Unlock-gated mutations (no RBAC permission attached) ───────────
     ("POST", "/api/saas/tenants"): "unlock",
     ("POST", "/api/demo/reset"): "unlock",
@@ -279,6 +283,13 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/saas/tenants/{slug}/suspend"): "unlock+permission:settings.manage",
     ("POST", "/saas/tenants/{slug}/resume"): "unlock+permission:settings.manage",
     ("POST", "/saas/tenants/{slug}/offboard"): "unlock+permission:settings.manage",
+    ("POST", "/admin/tenants/{slug}/plan"): "unlock",
+    ("POST", "/admin/tenants/{slug}/subscription"): "unlock",
+    ("POST", "/admin/tenants/{slug}/suspend"): "unlock",
+    ("POST", "/admin/tenants/{slug}/resume"): "unlock",
+    ("POST", "/admin/tenants/{slug}/backup"): "unlock",
+    ("POST", "/admin/tenants/{slug}/approve"): "unlock",
+    ("POST", "/admin/tenants/{slug}/reject"): "unlock",
     ("GET", "/settings/subscription"): "unlock",
     ("POST", "/settings/subscription/billing-email"): "unlock+permission:settings.manage",
     ("POST", "/settings/subscription/upgrade"): "unlock+permission:settings.manage",

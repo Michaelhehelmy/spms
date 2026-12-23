@@ -176,6 +176,91 @@ def _plan_gated_export_path(path: str) -> bool:
     return p.startswith("/files/export/") or p.endswith("/export.csv")
 
 
+# ── Platform operator console host (admin.spmsos.com) ────────────────────
+# The admin host is not a tenant workspace: it serves the operator console and
+# the platform-level tools, and nothing else. SPMS_ADMIN_HOST overrides the
+# hostname; the default is admin.<tenant base domain>.
+ADMIN_HOST_ENV = "SPMS_ADMIN_HOST"
+
+
+def _normalize_host(value: object) -> str:
+    return str(value or "").strip().lower().split(":", 1)[0].rstrip(".")
+
+
+def admin_console_host() -> str:
+    """Hostname of the platform operator console."""
+    configured = _normalize_host(os.environ.get(ADMIN_HOST_ENV))
+    if configured:
+        return configured
+    try:
+        base = tenant.tenant_base_domain()
+    except Exception:
+        base = tenant.DEFAULT_TENANT_BASE_DOMAIN
+    return f"admin.{base}"
+
+
+def is_admin_console_host(host: object) -> bool:
+    value = _normalize_host(host)
+    return bool(value) and value == admin_console_host()
+
+
+# Exact paths the admin host serves besides the console itself.
+_ADMIN_HOST_EXACT_PATHS = frozenset(
+    {
+        "/unlock",
+        "/unlock/recovery",
+        "/lock",
+        "/favicon.ico",
+        "/metrics",
+        "/saas/tenants",
+        "/settings",
+        # Assistant page: the platform UI for model/training tools.
+        "/assistant",
+        "/assistant/state",
+    }
+)
+# Prefixes the admin host serves: console, assets, probes, and the legacy
+# operator pages the console links to (registration approvals, subscription).
+_ADMIN_HOST_PREFIXES = (
+    "/static/",
+    "/media/",
+    "/health",
+    "/readyz",
+    "/saas/tenants/",
+    "/settings/subscription",
+)
+
+
+def admin_host_path_allowed(path: str) -> bool:
+    """True when the admin host may serve ``path``.
+
+    Platform-level surfaces (assistant models/training, app updates, backups,
+    demo/seed tools, training share) are allowed too: the capability gate is
+    exempted for the admin host, while each route keeps its own unlock gate.
+    """
+    p = str(path or "/")
+    if _admin_console_path(p) or p in _ADMIN_HOST_EXACT_PATHS:
+        return True
+    if p.startswith(_ADMIN_HOST_PREFIXES):
+        return True
+    return _capability_for_path(p) is not None
+
+
+def _admin_console_path(path: str) -> bool:
+    p = str(path or "")
+    return p == "/admin" or p.startswith("/admin/")
+
+
+def _hosted_platform() -> bool:
+    """True when the deployment is a hosted/cloud platform (admin console surface)."""
+    try:
+        from app_core import mode as _mode
+
+        return _mode.get_edition() == "hosted" or _mode.get_mode() in ("demo", "cloud")
+    except Exception:
+        return False
+
+
 # Hosted-edition capability gates: path prefix -> capability name. Only
 # enforced when get_edition() == "hosted"; a local install keeps every route.
 # Platform-level surfaces are managed centrally by the operator
@@ -221,6 +306,10 @@ def _capability_gated_action_for_request(request: Request) -> str | None:
     try:
         from app_core import mode as _mode
 
+        # The admin host is the operator's control surface: platform tools stay
+        # usable there (each handler still enforces its own unlock/permission).
+        if is_admin_console_host(request.headers.get("host")):
+            return None
         if _mode.get_edition() != "hosted":
             return None
         capability = _capability_for_path(str(getattr(request.url, "path", "") or ""))
@@ -674,12 +763,42 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         # Operator/alias/reserved hosts (custom domains, app.spmsos.com) must
         # never serve the full app UI — only public paths (public pages,
         # media, registration, health/static). Tenant slug hosts and the
-        # operator's app subdomain are unaffected.
+        # operator's app subdomain are unaffected. The platform admin host
+        # (admin.spmsos.com) is stricter: only the operator console, the
+        # unlock/lock flow, assets, probes, and platform tools are served.
         try:
-            if tenant.tenant_host_routing_enabled() and tenant.host_is_operator_or_alias(
-                request.headers.get("host")
+            _host = request.headers.get("host")
+            _path = str(request.url.path or "/")
+            if is_admin_console_host(_host):
+                # The platform operator console manages every tenant, so the
+                # hosted capability gate does not apply on this host (each
+                # surface keeps its own unlock/permission checks).
+                request.state.admin_console = True
+                if _path == "/":
+                    if _tenant_token is not None:
+                        try:
+                            tenant.reset_current_tenant_id(_tenant_token)
+                        except Exception:
+                            pass
+                    return RedirectResponse(url="/admin", status_code=303)
+                if not admin_host_path_allowed(_path):
+                    if _tenant_token is not None:
+                        try:
+                            tenant.reset_current_tenant_id(_tenant_token)
+                        except Exception:
+                            pass
+                    return JSONResponse({"detail": "Not available on this host"}, status_code=404)
+            elif _admin_console_path(_path) and (
+                tenant.tenant_host_routing_enabled() or _hosted_platform()
             ):
-                _path = str(request.url.path or "/")
+                # The operator console only exists on the admin host.
+                if _tenant_token is not None:
+                    try:
+                        tenant.reset_current_tenant_id(_tenant_token)
+                    except Exception:
+                        pass
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            elif tenant.tenant_host_routing_enabled() and tenant.host_is_operator_or_alias(_host):
                 _public_on = (
                     str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
                 )
@@ -1133,6 +1252,12 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         app.include_router(saas_routes.router)
     except Exception:
         pass
+    try:
+        from ui.web.routes import admin as admin_routes
+
+        app.include_router(admin_routes.router)
+    except Exception:
+        logger.warning("Admin console routes unavailable; /admin disabled", exc_info=True)
     app.include_router(support.router)
 
     # P4-2: mount the MCP HTTP surface only when a token is configured. The

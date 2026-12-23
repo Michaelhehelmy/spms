@@ -1,0 +1,655 @@
+"""Platform operator console served at admin.spmsos.com.
+
+The console is the central place to manage every tenant and the platform-level
+surfaces that hosted tenants no longer see (assistant models/training, app
+updates, backups, platform settings).
+
+Access rules:
+- every route requires an unlocked browser session (``deps.require_unlock``);
+  there is no anonymous access;
+- the console only exists on the hosted platform: outside demo/cloud the
+  routes answer 404 (local installs have no multi-tenant control plane);
+- in production the admin host is additionally protected by Cloudflare Access
+  at the edge (external to this app).
+
+Host routing itself (which paths admin.spmsos.com serves) lives in
+``ui/web/server.py``.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from app_core import entitlements, mode, paths, services, tenant, updater
+from ui.web import deps
+from ui.web.rendering import render
+from ui.web.route_utils import flash_redirect
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["admin"])
+
+# Every operator action is audited under this actor in the control DB.
+ADMIN_ACTOR = "platform-admin"
+ADMIN_ACTOR_ROLE = "platform_admin"
+
+_PENDING_STATUSES = ("pending", "pending_verification")
+_MAX_TENANTS = 1000
+_MAX_LISTED_TENANTS = 200
+_MAX_DIR_ENTRIES = 800
+
+
+# ── Guards and shared helpers ────────────────────────────────────────────
+
+
+def _require_platform_admin(request: Request) -> None:
+    """Unlock is mandatory on every admin route; the console is hosted-only.
+
+    ``require_unlock`` runs first so an anonymous request is always redirected
+    to /unlock (never told whether a tenant/path exists). The edition check
+    afterwards hides the console entirely on a local install.
+    """
+    deps.require_unlock(request)
+    if not (mode.is_hosted() or mode.is_demo() or mode.is_cloud()):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def _wants_json(request: Request) -> bool:
+    accept = (request.headers.get("accept") or "").lower()
+    return "application/json" in accept and "text/html" not in accept.split(",")[0]
+
+
+def _action_key(slug: str) -> str:
+    key = tenant.normalize_tenant_key(slug, default="")
+    if not key:
+        raise HTTPException(status_code=404, detail="Unknown tenant")
+    return key
+
+
+def _detail_url(key: str) -> str:
+    return f"/admin/tenants/{key}"
+
+
+def _admin_host_label() -> str:
+    configured = str(os.environ.get("SPMS_ADMIN_HOST", "") or "").strip().lower()
+    if configured:
+        return configured.split(":", 1)[0]
+    try:
+        return f"admin.{tenant.tenant_base_domain()}"
+    except Exception:
+        return "admin.spmsos.com"
+
+
+def _audit(action: str, tenant_key: str, details: str = "") -> None:
+    """Record one operator action in the control DB's audit log.
+
+    The admin host resolves to the control (default) tenant, and the context is
+    pinned explicitly here so the row lands in the control DB even if the
+    request carried an ambient tenant header.
+    """
+    try:
+        with tenant.tenant_context(tenant.DEFAULT_TENANT_ID):
+            services._m._audit(
+                action,
+                "tenant",
+                tenant_key,
+                str(details or "")[:500],
+                actor=ADMIN_ACTOR,
+                actor_role=ADMIN_ACTOR_ROLE,
+            )
+    except Exception:  # an audit failure must not hide the action result
+        logger.exception("admin_audit_failed action=%s tenant=%s", action, tenant_key)
+
+
+def _action_response(
+    request: Request,
+    url: str,
+    *,
+    ok: bool,
+    message: str,
+    level: str,
+    extra: dict[str, Any] | None = None,
+):
+    """JSON for API-style clients, flash + redirect for the HTML console."""
+    if _wants_json(request):
+        payload: dict[str, Any] = {"ok": bool(ok), "message": message}
+        if extra:
+            payload.update(extra)
+        return JSONResponse(payload, status_code=200 if ok else 400)
+    deps.add_flash(request, message, level)
+    return flash_redirect(request, url)
+
+
+def _page(request: Request, template: str, context: dict[str, Any]):
+    data: dict[str, Any] = {
+        "admin_host": _admin_host_label(),
+        "plans": [
+            {"name": name, "label": str(defn.get("label") or name), "unlimited": bool(defn.get("unlimited"))}
+            for name, defn in sorted(entitlements.PLAN_DEFINITIONS.items())
+        ],
+        "subscription_statuses": list(entitlements.SUBSCRIPTION_STATUSES),
+    }
+    data.update(context)
+    return render(request, template, data)
+
+
+# ── Cheap filesystem/registry summaries ─────────────────────────────────
+
+
+def _registry_rows() -> list[dict[str, Any]]:
+    """Tenant registry rows; the control-plane tenant is always represented."""
+    rows = tenant.list_tenants(limit=_MAX_TENANTS)
+    if not any(str(r.get("tenant_key") or "") == tenant.DEFAULT_TENANT_ID for r in rows):
+        rows.insert(
+            0,
+            {
+                "tenant_key": tenant.DEFAULT_TENANT_ID,
+                "name": "Local Default (control plane)",
+                "plan_name": "local_free",
+                "status": "active",
+                "metadata": {},
+            },
+        )
+    return rows
+
+
+def _count_by(rows: list[dict[str, Any]], field: str) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for row in rows:
+        value = str(row.get(field) or "unknown").strip().lower() or "unknown"
+        out[value] = out.get(value, 0) + 1
+    return dict(sorted(out.items()))
+
+
+def _tenant_db_path(key: str) -> Path:
+    try:
+        return Path(paths.tenant_db_path(key))
+    except Exception:
+        return Path(paths.DATA_DIR) / "tenants" / key / "property_manager.db"
+
+
+def _tenant_data_root(key: str) -> Path | None:
+    """Per-tenant data root, or None (the control plane shares DATA_DIR)."""
+    if key == tenant.DEFAULT_TENANT_ID:
+        return None
+    try:
+        return Path(paths.tenant_data_dir(key))
+    except Exception:
+        return None
+
+
+def _human_bytes(value: Any) -> str:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return "?"
+    if num < 0:
+        return "?"
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024:
+            return f"{num:.0f} {unit}" if unit == "B" else f"{num:.1f} {unit}"
+        num /= 1024
+    return f"{num:.1f} TB"
+
+
+def _dir_size_human(root: Path | None) -> str:
+    """Bounded directory size ('' when it would not be cheap)."""
+    if root is None:
+        return ""
+    try:
+        if not root.is_dir():
+            return ""
+        total = 0
+        seen = 0
+        for entry in root.rglob("*"):
+            seen += 1
+            if seen > _MAX_DIR_ENTRIES:
+                return ""
+            try:
+                if entry.is_file() and not entry.is_symlink():
+                    total += entry.stat().st_size
+            except OSError:
+                continue
+        return _human_bytes(total)
+    except OSError:
+        return ""
+
+
+def _disk_info() -> dict[str, Any]:
+    try:
+        usage = shutil.disk_usage(str(paths.DATA_DIR))
+    except OSError:
+        return {}
+    return {
+        "total": _human_bytes(usage.total),
+        "used": _human_bytes(usage.used),
+        "free": _human_bytes(usage.free),
+        "free_bytes": usage.free,
+    }
+
+
+def _version_info() -> dict[str, Any]:
+    info: dict[str, Any] = {
+        "version": str(getattr(updater, "APP_VERSION", "") or ""),
+        "commit": "",
+        "branch": "",
+        "dirty": None,
+        "error": "",
+    }
+    try:
+        state = updater.get_local_state()
+        info.update(
+            {
+                "version": str(state.get("app_version") or info["version"]),
+                "commit": str(state.get("commit_short") or ""),
+                "branch": str(state.get("branch") or ""),
+                "dirty": state.get("dirty"),
+            }
+        )
+    except Exception as exc:
+        info["error"] = str(exc)[:200]
+    return info
+
+
+def _backup_files_for(key: str) -> list[dict[str, Any]]:
+    data_dir = Path(paths.DATA_DIR)
+    files: list[Path] = []
+    tenant_backups = data_dir / "backups" / key
+    if tenant_backups.is_dir():
+        files.extend(tenant_backups.glob("backup-*.db"))
+    if key == tenant.DEFAULT_TENANT_ID:
+        files.extend(data_dir.glob("property_manager.backup.*.db"))
+    out: list[dict[str, Any]] = []
+    for p in files:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        out.append(
+            {
+                "name": p.name,
+                "path": str(p),
+                "size_human": _human_bytes(st.st_size),
+                "modified": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+                "mtime": st.st_mtime,
+            }
+        )
+    out.sort(key=lambda item: item["mtime"], reverse=True)
+    return out
+
+
+def _backup_summary() -> dict[str, Any]:
+    """Cheap top-level backup scan (never opens tenant databases)."""
+    data_dir = Path(paths.DATA_DIR)
+    files: list[Path] = []
+    try:
+        files.extend(data_dir.glob("property_manager.backup.*.db"))
+        backups_root = data_dir / "backups"
+        if backups_root.is_dir():
+            files.extend(backups_root.rglob("backup-*.db"))
+        pre_migration = data_dir / "pre-migration"
+        if pre_migration.is_dir():
+            files.extend(pre_migration.glob("*.db"))
+    except OSError:
+        files = []
+    newest: dict[str, Any] | None = None
+    if files:
+        try:
+            latest = max(files, key=lambda p: p.stat().st_mtime)
+            st = latest.stat()
+            newest = {
+                "name": latest.name,
+                "path": str(latest),
+                "age_hours": round(max(0.0, (time.time() - st.st_mtime) / 3600.0), 1),
+            }
+        except OSError:
+            newest = None
+    return {"count": len(files), "newest": newest}
+
+
+def _tenant_domains(key: str, row: dict[str, Any] | None) -> list[str]:
+    """Every hostname serving a tenant: slug host, registry hosts and aliases."""
+    domains: list[str] = []
+    base = tenant.tenant_base_domain()
+    if key and key != tenant.DEFAULT_TENANT_ID and base:
+        domains.append(f"{key}.{base}")
+    meta = (row or {}).get("metadata") if isinstance(row, dict) else None
+    for raw in list((meta or {}).get("hostnames") or []):
+        host = str(raw or "").strip().lower()
+        if host and host not in domains:
+            domains.append(host)
+    try:
+        for host, owner in tenant.tenant_alias_map().items():
+            if owner == key and host not in domains:
+                domains.append(host)
+    except Exception:
+        pass
+    return domains
+
+
+# ── Overview ─────────────────────────────────────────────────────────────
+
+
+@router.get("/admin")
+def admin_overview(request: Request):
+    _require_platform_admin(request)
+    rows = _registry_rows()
+    missing_db: list[str] = []
+    for row in rows:
+        key = str(row.get("tenant_key") or "")
+        if key and not _tenant_db_path(key).is_file():
+            missing_db.append(key)
+    pending = [row for row in rows if str(row.get("status") or "").strip().lower() in _PENDING_STATUSES]
+    return _page(
+        request,
+        "admin/index.html",
+        {
+            "title": "Overview",
+            "tenant_total": len(rows),
+            "by_status": _count_by(rows, "status"),
+            "by_plan": _count_by(rows, "plan_name"),
+            "pending_registrations": pending,
+            "missing_db": missing_db,
+            "disk": _disk_info(),
+            "version": _version_info(),
+            "backups": _backup_summary(),
+            "base_domain": tenant.tenant_base_domain(),
+        },
+    )
+
+
+# ── Tenant list ─────────────────────────────────────────────────────────
+
+
+@router.get("/admin/tenants")
+def admin_tenants(request: Request, q: str = ""):
+    _require_platform_admin(request)
+    query = str(q or "").strip().lower()
+    base = tenant.tenant_base_domain()
+    items: list[dict[str, Any]] = []
+    for row in _registry_rows():
+        key = str(row.get("tenant_key") or "")
+        if not key:
+            continue
+        if query and query not in key.lower() and query not in str(row.get("name") or "").lower():
+            continue
+        try:
+            plan_info = tenant.get_tenant_plan(key)
+            plan_error = ""
+        except Exception as exc:
+            plan_info = {}
+            plan_error = str(exc)
+        db_path = _tenant_db_path(key)
+        try:
+            db_exists = db_path.is_file()
+            db_size = db_path.stat().st_size if db_exists else 0
+        except OSError:
+            db_exists, db_size = False, 0
+        plan = plan_info.get("plan") or {}
+        subscription = plan_info.get("subscription") or {}
+        items.append(
+            {
+                "tenant_key": key,
+                "name": str(row.get("name") or ""),
+                "status": str(row.get("status") or ""),
+                "plan_name": str(plan_info.get("plan_name") or row.get("plan_name") or ""),
+                "plan_label": str(plan.get("label") or row.get("plan_name") or ""),
+                "subscription_status": str(subscription.get("status") or "active"),
+                "domain": "" if key == tenant.DEFAULT_TENANT_ID else f"{key}.{base}",
+                "db_path": str(db_path),
+                "db_exists": db_exists,
+                "db_size_human": _human_bytes(db_size),
+                "data_size_human": _dir_size_human(_tenant_data_root(key)),
+                "plan_error": plan_error,
+            }
+        )
+        if len(items) >= _MAX_LISTED_TENANTS:
+            break
+    return _page(
+        request,
+        "admin/tenants.html",
+        {"title": "Tenants", "tenants": items, "q": str(q or ""), "base_domain": base},
+    )
+
+
+# ── Tenant detail ───────────────────────────────────────────────────────
+
+
+@router.get("/admin/tenants/{slug}")
+def admin_tenant_detail(request: Request, slug: str):
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    try:
+        plan_info = tenant.get_tenant_plan(key)
+    except (LookupError, ValueError):
+        raise HTTPException(status_code=404, detail="Unknown tenant")
+    row = tenant.get_tenant(key) or {}
+    try:
+        usage_info = tenant.tenant_usage(key)
+    except Exception as exc:
+        usage_info = {"warning": str(exc), "usage": {}, "limits": {}, "over_limit": []}
+    try:
+        registration = tenant.tenant_registration_state(key)
+    except Exception as exc:
+        registration = {"error": str(exc)}
+    db_path = _tenant_db_path(key)
+    try:
+        db_exists = db_path.is_file()
+        db_size = db_path.stat().st_size if db_exists else 0
+    except OSError:
+        db_exists, db_size = False, 0
+    data_root = _tenant_data_root(key)
+    return _page(
+        request,
+        "admin/tenant_detail.html",
+        {
+            "title": f"Tenant {key}",
+            "tenant_key": key,
+            "tenant_row": row,
+            "plan_info": plan_info,
+            "usage_info": usage_info,
+            "registration": registration,
+            "domains": _tenant_domains(key, row),
+            "db_info": {"path": str(db_path), "exists": db_exists, "size_human": _human_bytes(db_size)},
+            "data_root": str(data_root) if data_root is not None else "",
+            "data_size_human": _dir_size_human(data_root),
+            "backup_files": _backup_files_for(key),
+            "is_default": key == tenant.DEFAULT_TENANT_ID,
+            "base_domain": tenant.tenant_base_domain(),
+        },
+    )
+
+
+# ── Tenant actions ──────────────────────────────────────────────────────
+
+
+@router.post("/admin/tenants/{slug}/plan")
+async def admin_tenant_plan(request: Request, slug: str):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    plan = str(form.get("plan_name") or "").strip().lower()
+    reason = str(form.get("reason") or "").strip()
+    try:
+        if plan not in entitlements.PLAN_DEFINITIONS:
+            raise ValueError(f"Unknown plan: {plan!r}")
+        info = tenant.set_tenant_plan(key, plan, actor=ADMIN_ACTOR, reason=reason)
+        _audit("tenant_plan_change", key, f"plan={plan} reason={reason}".strip())
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=f"Plan for {key} set to {plan}.",
+            level="success",
+            extra={"tenant_key": key, "plan_name": info.get("plan_name")},
+        )
+    except Exception as exc:
+        _audit("tenant_plan_change_failed", key, str(exc))
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/tenants/{slug}/subscription")
+async def admin_tenant_subscription(request: Request, slug: str):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    status = str(form.get("status") or "").strip() or None
+    billing_email = form.get("billing_email")
+    trial_ends_at = form.get("trial_ends_at")
+    reason = str(form.get("reason") or "").strip()
+    try:
+        info = tenant.set_tenant_subscription(
+            key,
+            status=status,
+            billing_email=None if billing_email is None else str(billing_email).strip(),
+            trial_ends_at=None if trial_ends_at is None else str(trial_ends_at).strip(),
+            actor=ADMIN_ACTOR,
+            reason=reason,
+        )
+        new_status = str((info.get("subscription") or {}).get("status") or "")
+        _audit("tenant_subscription_change", key, f"status={new_status} reason={reason}".strip())
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=f"Subscription for {key} updated.",
+            level="success",
+            extra={"tenant_key": key, "subscription_status": new_status},
+        )
+    except Exception as exc:
+        _audit("tenant_subscription_change_failed", key, str(exc))
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/tenants/{slug}/suspend")
+async def admin_tenant_suspend(request: Request, slug: str):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    reason = str(form.get("reason") or "").strip() or None
+    try:
+        tenant.suspend_tenant(key, reason=reason)
+        _audit("tenant_suspend", key, f"reason={reason or ''}".strip())
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=f"Tenant {key} suspended (data kept).",
+            level="success",
+            extra={"tenant_key": key},
+        )
+    except Exception as exc:
+        _audit("tenant_suspend_failed", key, str(exc))
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/tenants/{slug}/resume")
+async def admin_tenant_resume(request: Request, slug: str):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    reason = str(form.get("reason") or "").strip() or None
+    try:
+        row = tenant.resume_tenant(key, reason=reason)
+        warning = str((row or {}).get("warning") or "")
+        _audit("tenant_resume", key, f"reason={reason or ''} warning={warning}".strip())
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=f"Tenant {key} resumed." + (f" Warning: {warning}" if warning else ""),
+            level="warning" if warning else "success",
+            extra={"tenant_key": key, "warning": warning},
+        )
+    except Exception as exc:
+        _audit("tenant_resume_failed", key, str(exc))
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/tenants/{slug}/approve")
+async def admin_tenant_approve(request: Request, slug: str):
+    await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    try:
+        tenant.approve_tenant_registration(key)
+        _audit("tenant_registration_approve", key)
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=f"Tenant {key} approved and provisioned.",
+            level="success",
+            extra={"tenant_key": key},
+        )
+    except Exception as exc:
+        _audit("tenant_registration_approve_failed", key, str(exc))
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/tenants/{slug}/reject")
+async def admin_tenant_reject(request: Request, slug: str):
+    await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    try:
+        tenant.reject_tenant_registration(key)
+        _audit("tenant_registration_reject", key)
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=f"Tenant {key} rejected.",
+            level="success",
+            extra={"tenant_key": key},
+        )
+    except Exception as exc:
+        _audit("tenant_registration_reject_failed", key, str(exc))
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/tenants/{slug}/backup")
+async def admin_tenant_backup(request: Request, slug: str):
+    await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    try:
+        if key != tenant.DEFAULT_TENANT_ID:
+            with tenant.tenant_context(tenant.DEFAULT_TENANT_ID):
+                known = tenant.get_tenant(key)
+            if known is None:
+                raise LookupError(f"Unknown tenant: {key!r}")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        target = Path(paths.DATA_DIR) / "backups" / key / f"backup-{stamp}.db"
+        counter = 2
+        while target.exists():
+            target = Path(paths.DATA_DIR) / "backups" / key / f"backup-{stamp}-{counter}.db"
+            counter += 1
+        from app_core import doctor
+
+        with tenant.tenant_context(key):
+            result = doctor.create_backup(target)
+        if not result.get("ok"):
+            raise ValueError(str(result.get("error") or "Backup failed."))
+        backup_path = str(result.get("backup_path") or target)
+        _audit("tenant_backup", key, f"path={backup_path}")
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=f"Backup created: {Path(backup_path).name}",
+            level="success",
+            extra={"tenant_key": key, "backup_path": backup_path},
+        )
+    except Exception as exc:
+        _audit("tenant_backup_failed", key, str(exc))
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")

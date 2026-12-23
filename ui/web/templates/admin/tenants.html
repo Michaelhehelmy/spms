@@ -1,0 +1,50 @@
+{% extends "admin/base_admin.html" %}
+{% block content %}
+<form method="get" action="/admin/tenants" class="panel" style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end">
+  <label style="flex:1; min-width:220px">Search tenants
+    <input name="q" value="{{ q }}" placeholder="tenant key or name"/>
+  </label>
+  <button>Search</button>
+  {% if q %}<a class="btn ghost" href="/admin/tenants">Clear</a>{% endif %}
+</form>
+
+<div class="panel">
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Tenant</th>
+          <th>Status</th>
+          <th>Plan</th>
+          <th>Subscription</th>
+          <th>Domain</th>
+          <th>DB</th>
+          <th>Data dir</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in tenants %}
+        <tr>
+          <td>
+            <a href="/admin/tenants/{{ t.tenant_key }}"><code>{{ t.tenant_key }}</code></a>
+            {% if t.name %}<div class="muted small">{{ t.name }}</div>{% endif %}
+          </td>
+          <td><span class="badge {% if t.status == 'active' %}ok{% elif t.status == 'suspended' %}warn{% elif t.status == 'rejected' %}err{% else %}muted{% endif %}">{{ t.status or 'active' }}</span></td>
+          <td>
+            {{ t.plan_label or t.plan_name }}
+            <div class="muted small"><code>{{ t.plan_name }}</code></div>
+            {% if t.plan_error %}<div class="err small">{{ t.plan_error }}</div>{% endif %}
+          </td>
+          <td><span class="badge {% if t.subscription_status in ('past_due', 'canceled') %}warn{% else %}muted{% endif %}">{{ t.subscription_status }}</span></td>
+          <td>{% if t.domain %}<span class="small">{{ t.domain }}</span>{% else %}<span class="muted small">control plane</span>{% endif %}</td>
+          <td>{% if t.db_exists %}<span class="badge ok">{{ t.db_size_human }}</span>{% else %}<span class="badge err">missing</span>{% endif %}</td>
+          <td>{% if t.data_size_human %}{{ t.data_size_human }}{% else %}<span class="muted">—</span>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="muted">No tenants match.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -127,7 +127,10 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     # platform-level surfaces). Templates use it to hide gated sections.
     try:
         edition = mode.get_edition()
-        capabilities = sorted(mode.capabilities())
+        # The platform operator console at admin.<base> manages all tenants, so
+        # it sees the full (local-equivalent) capability set.
+        admin_console = bool(getattr(getattr(request, "state", None), "admin_console", False))
+        capabilities = sorted(mode.KNOWN_CAPABILITIES if admin_console else mode.capabilities())
     except Exception:
         edition = "local"
         capabilities = sorted(mode.KNOWN_CAPABILITIES)
