@@ -254,12 +254,16 @@ def _env_alias_map() -> dict[str, str]:
     return out
 
 
-_alias_cache: tuple[float, dict[str, str]] = (0.0, {})
+# (timestamp, map); None means "never populated". The timestamp must not be
+# 0.0: freshness uses time.monotonic() (seconds since boot), so on a machine
+# that has just booted an empty 0.0-stamped cache would look fresh for the
+# first 60 seconds and silently disable registry aliases.
+_alias_cache: tuple[float | None, dict[str, str]] = (None, {})
 
 
 def _invalidate_alias_cache() -> None:
     global _alias_cache
-    _alias_cache = (0.0, {})
+    _alias_cache = (None, {})
 
 
 def _registry_alias_map() -> dict[str, str]:
@@ -277,7 +281,7 @@ def _registry_alias_map() -> dict[str, str]:
 
     now = _time.monotonic()
     ts, cached = _alias_cache
-    if (now - ts) < 60:
+    if ts is not None and (now - ts) < 60:
         return dict(cached)
     result: dict[str, str] = {}
     conn = None
