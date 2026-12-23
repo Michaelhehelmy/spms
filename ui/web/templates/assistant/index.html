@@ -104,7 +104,7 @@
   </aside>
 </div>
 
-{% if not assistant_locked %}
+{% if not assistant_locked and 'assistant_training' in capabilities %}
 <div class="panel" style="margin-top:14px" id="assistant-training">
   <div class="panel-header"><h3 style="margin:0">Training / Datasets</h3><span class="muted" style="font-size:12px">Choose data, estimate time, avoid duplicate training</span></div>
   <p class="muted" style="font-size:13px">Select data sources to train/improve the assistant. Same model+backend+data selection is fingerprinted to prevent training twice on identical data.</p>

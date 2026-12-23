@@ -123,8 +123,18 @@ def _brand_media_url(setting_key: str) -> str:
 
 def render(request: Request, name: str, ctx: dict | None = None, status: int = 200) -> HTMLResponse:
     templates = request.app.state.templates
+    # Edition-aware capability set (local keeps everything; hosted hides
+    # platform-level surfaces). Templates use it to hide gated sections.
+    try:
+        edition = mode.get_edition()
+        capabilities = sorted(mode.capabilities())
+    except Exception:
+        edition = "local"
+        capabilities = sorted(mode.KNOWN_CAPABILITIES)
+    app_updates_enabled = "app_updates" in capabilities
+    training_data_share_enabled = "training_data_share" in capabilities
     # Cached update notice only: never run update checks inside a render.
-    update_notice = _cached_update_notice()
+    update_notice = _cached_update_notice() if app_updates_enabled else None
     update_notice_key = _update_notice_key(update_notice)
     show_update_modal = False
     data_contribution_enabled = False
@@ -138,12 +148,14 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
             and update_notice_key
             and dismissed_key != update_notice_key
         )
-        data_contribution_enabled = (
+        data_contribution_enabled = training_data_share_enabled and (
             str(services.get_setting("app_data_contribution_enabled", "false")).lower() == "true"
             or str(services.get_setting("assistant_training_share_enabled", "false")).lower() == "true"
         )
         dismissed_contrib = sess.get("dismissed_data_contribution_notice") if isinstance(sess, dict) else None
-        show_data_contribution_notice = (not data_contribution_enabled) and (not bool(dismissed_contrib))
+        show_data_contribution_notice = (
+            training_data_share_enabled and (not data_contribution_enabled) and (not bool(dismissed_contrib))
+        )
     except Exception:
         show_update_modal = bool(update_notice and update_notice.get("update_available"))
     try:
@@ -189,6 +201,8 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
         "current_actor": deps.current_actor(request) if hasattr(deps, "current_actor") else None,
         "spms_mode": spms_mode,
         "demo_mode": demo_mode,
+        "edition": edition,
+        "capabilities": capabilities,
         "turnstile_enabled": turnstile_enabled,
         "turnstile_site_key": turnstile_site_key,
         "cash_shifts_enabled": cash_shifts_enabled,

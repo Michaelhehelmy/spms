@@ -13,6 +13,7 @@
 <div class="subtab-help">Check/apply app updates (data preserved), run backups, and access health/rate plans/users tools.</div>
 <p><a href="/settings/rate-plans">Manage Rate Plans &amp; Pricing Rules</a> · <a href="/settings/service-catalog">Service Catalog</a> · <a href="/settings/vouchers">Discount Vouchers</a> · <a href="/settings/packages">Packages &amp; Bundles</a> · <a href="/settings/users">Users &amp; Roles</a> (RBAC groundwork) · <a href="/settings/approvals">Approvals</a> (workflow foundation) · <a href="/settings/health">Ledger/Data Health Check</a> (read-only, unlock required)</p>
 
+{% if 'app_updates' in capabilities %}
 <div class="panel" style="margin:14px 0">
   <h3>App updates (preserves your data)</h3>
   <p class="muted">Checks GitHub for newer versions and can fast-forward update installed source code. Runtime data is preserved (database, exports, invoices, configured data directory).</p>
@@ -85,6 +86,7 @@
     </div>
   {% endif %}
 </div>
+{% endif %}
 
 {% elif active_tab == 'data' %}
 <div class="subtab-help">First-time seed/master data, guarded demo presets, and settings reset (protected operations).</div>
@@ -110,6 +112,7 @@
         <button type="submit">Export seed config JSON (download)</button>
       </form>
     </div>
+    {% if 'seed_import' in capabilities %}
     <form method="post" action="/settings/seed/import" enctype="multipart/form-data" id="seed-import-form"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
       <p class="muted" style="margin:4px 0">1) Choose file &nbsp; 2) Type <code>APPLY SEED CONFIG</code> &nbsp; 3) Super password &nbsp; 4) Upload &amp; apply. Nothing is uploaded until step 4.</p>
       <label>Seed file (.csv inventory or .json full config)<input type="file" name="seed_file" id="seed-file-input" accept=".json,.csv,application/json,text/csv" required/></label>
@@ -118,6 +121,7 @@
       <input type="password" name="password" placeholder="Super password" required/>
       <button class="warn" type="submit">Upload &amp; apply seed (CSV/JSON)</button>
     </form>
+    {% endif %}
     <script>
     (function(){
       var inp = document.getElementById('seed-file-input');
@@ -133,6 +137,7 @@
     </script>
   </div>
   <div class="panel"><h3>Guarded demo data preset</h3>
+    {% if 'demo_data' in capabilities %}
     <p class="muted">Loads synthetic but realistic operational data to explore workflows/reports quickly. Refused when operational data already exists.</p>
     <form method="post" action="/settings/demo-preset"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
       <label>Preset<select name="preset">
@@ -158,6 +163,7 @@
       <input type="password" name="password" placeholder="Super password"/>
       <button class="danger">Reset to defaults</button>
     </form>
+    {% endif %}
     <hr style="margin:14px 0;border:none;border-top:1px solid #e2e8f0"/>
     <h3>Two-factor authentication (2FA)</h3>
     <p class="muted">Optional TOTP second factor required at unlock. <a href="/settings/mfa">Manage 2FA</a></p>
@@ -230,7 +236,9 @@
   </div>
   <div class="panel"><h3>Maintenance &amp; devices</h3>
     <p class="muted">Create backups and test label printing (configured label/default printer or saved export).</p>
+    {% if 'backups' in capabilities %}
     <form method="post" action="/settings/backup" style="margin-bottom:10px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button>Backup now</button></form>
+    {% endif %}
     <form method="post" action="/settings/test-label"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit">Test label print</button></form>
     <div style="margin-top:10px">
       <button type="button" id="detect-printers">Detect printers</button>
@@ -299,6 +307,7 @@
 </div>
 {% endif %}
 
+{% if 'assistant_bundles' in capabilities %}
 <div class="panel" style="margin-top:14px"><h3>Assistant Brain Bundle</h3>
   <p class="muted">Select which assistant brain/package SPMS OS uses. Bundles can provide persona, brain config, and optional local model artifacts.</p>
   <table>
@@ -325,10 +334,12 @@
   {% endif %}
   <p class="muted" style="margin-top:8px">You can also set <code>assistant_active_bundle</code> in the settings catalog. Model path overrides still take precedence when set.</p>
 </div>
+{% endif %}
 
 <div class="panel" style="margin-top:14px"><h3>Assistant Smart Agent (V1/V2/V3)</h3>
   <p class="muted">Deterministic engine is source of truth. Smart mode is opt-in; when OFF, assistant uses deterministic/template behavior. Sensitive actions always require explicit confirmation.</p>
   {% set sm = assistant_smart or {} %}
+  {% if 'model_ops' in capabilities %}
   <table>
     <tr><th>Smart enabled</th><td>{% if sm.enabled %}<span class="ok"><strong>ON</strong></span>{% else %}<span class="muted"><strong>OFF (default)</strong></span>{% endif %} <span class="muted">(set <code>assistant_smart_enabled</code> in catalog)</span></td></tr>
     <tr><th>Active model</th><td><code>{{ sm.active_model or 'deterministic-core' }}</code></td></tr>
@@ -517,6 +528,7 @@
     </table></div>
   </details>
   {% endif %}
+  {% endif %}
   <details style="margin-top:10px"><summary>Policy rules editor / preview</summary>
     <p class="muted small">Deterministic last-match-wins rules. Sensitive actions always require explicit confirmation. Policy cannot override safety/permissions/data integrity.</p>
 
@@ -548,7 +560,9 @@
     </div>
     <pre id="sm-policy-preview" class="muted" style="white-space:pre-wrap;margin-top:8px;max-height:220px;overflow:auto"></pre>
   </details>
+  {% if 'model_ops' in capabilities %}
   <p class="muted" style="margin-top:8px">Advanced settings: <code>assistant_smart_enabled</code>, <code>assistant_model_catalog_json</code>, <code>assistant_action_policy_json</code>, <code>assistant_property_rules</code>, <code>assistant_eval_gate_enabled</code>.</p>
+  {% endif %}
 </div>
 <script>
 (function(){
@@ -641,6 +655,7 @@
 })();
 </script>
 
+{% if 'training_data_share' in capabilities %}
 <div class="panel" style="margin-top:14px"><h3>Assistant training data sharing (opt-in)</h3>
   <p class="muted">Improve Co-Camp with <strong>sanitized training data only</strong>. Default is <strong>OFF</strong>. No raw guest PII/secrets intended. No silent upload: data is sent only after your explicit consent and only when the package is above the size gate.</p>
   <table>
@@ -668,6 +683,7 @@
 
   <form method="post" action="/settings/training-share/upload-now" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit" {% if not training_share.enabled or not training_share.ready %}disabled{% endif %}>Send training data now</button> <span class="muted">(requires opt-in enabled + package &gt; 1MB)</span></form>
 </div>
+{% endif %}
 
 <div class="panel" style="margin-top:14px"><h3>Settings catalog (unlock + password to save)</h3>
   <p class="muted">Everyday settings are grouped below. Less-used technical values live under <strong>Advanced settings</strong> at the bottom (collapsed) — nothing was removed, just tidied.</p>

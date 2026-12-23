@@ -176,6 +176,72 @@ def _plan_gated_export_path(path: str) -> bool:
     return p.startswith("/files/export/") or p.endswith("/export.csv")
 
 
+# Hosted-edition capability gates: path prefix -> capability name. Only
+# enforced when get_edition() == "hosted"; a local install keeps every route.
+# Platform-level surfaces are managed centrally by the operator
+# (admin.spmsos.com) on hosted multi-tenant deployments.
+_CAPABILITY_GATED_PATHS: tuple[tuple[str, str], ...] = (
+    # Assistant model/training/bundle/eval/pull surfaces.
+    ("/assistant/models", "model_ops"),
+    ("/assistant/training", "assistant_training"),
+    ("/assistant/smart", "model_ops"),
+    ("/assistant/eval", "model_ops"),
+    ("/assistant/bundles", "assistant_bundles"),
+    ("/settings/assistant-bundle", "assistant_bundles"),
+    # Updates (check/apply and the apply-now link target).
+    ("/settings/updates", "app_updates"),
+    ("/updates/apply-now", "app_updates"),
+    # Demo data preset and settings reset.
+    ("/settings/demo-preset", "demo_data"),
+    ("/settings/reset", "demo_data"),
+    # Seed import is platform-level; seed export stays (read-only portability).
+    ("/settings/seed/import", "seed_import"),
+    # Backups are an operator concern on hosted deployments.
+    ("/settings/backup", "backups"),
+    # Training-data sharing opt-in.
+    ("/settings/training-share", "training_data_share"),
+)
+
+
+def _capability_for_path(path: str) -> str | None:
+    """Return the capability gating ``path`` (prefix map), if any."""
+    p = str(path or "").lower()
+    for prefix, capability in _CAPABILITY_GATED_PATHS:
+        if p == prefix or p.startswith(prefix + "/"):
+            return capability
+    return None
+
+
+def _capability_gated_action_for_request(request: Request) -> str | None:
+    """Hosted-edition capability that blocks this request, if any.
+
+    Local edition is never gated. Returns the capability name so the caller can
+    log/respond without repeating the path map.
+    """
+    try:
+        from app_core import mode as _mode
+
+        if _mode.get_edition() != "hosted":
+            return None
+        capability = _capability_for_path(str(getattr(request.url, "path", "") or ""))
+        if capability and not _mode.capability_enabled(capability):
+            return capability
+    except Exception:
+        return None
+    return None
+
+
+def _capability_gate_response(request: Request, capability: str):
+    """404 for a hosted-disabled capability surface (never advertise it)."""
+    logger.warning(
+        "web_capability_block capability=%s method=%s path=%s",
+        capability,
+        request.method,
+        request.url.path,
+    )
+    return JSONResponse({"detail": "Not found"}, status_code=404)
+
+
 def _plan_blocked_feature_for_request(request: Request) -> str | None:
     """P3-7: plan-gated feature for this request path, if the plan denies it.
 
@@ -800,6 +866,27 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 request.url.path,
             )
             resp = _plan_feature_response(request, _plan_feature)
+            try:
+                resp.headers["x-request-id"] = request_id
+            except Exception:
+                pass
+            try:
+                if _actor_token is not None and hasattr(services, "reset_current_actor"):
+                    services.reset_current_actor(_actor_token)
+            except Exception:
+                pass
+            if _tenant_token is not None:
+                try:
+                    tenant.reset_current_tenant_id(_tenant_token)
+                except Exception:
+                    pass
+            return resp
+        # Edition-aware capability gate: on hosted deployments, platform-level
+        # surfaces (models/training/updates/demo/seed import/backups/...) are
+        # managed centrally and answer 404. Local edition is never gated.
+        _capability = _capability_gated_action_for_request(request)
+        if _capability:
+            resp = _capability_gate_response(request, _capability)
             try:
                 resp.headers["x-request-id"] = request_id
             except Exception:

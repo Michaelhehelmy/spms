@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from app_core import demo, services, updater
 from app_core.commands import read_service
+from app_core.services._seed_data import is_platform_setting
 from ui.web import deps
 from ui.web.form_utils import (
     form_float,
@@ -306,8 +307,10 @@ def settings(request: Request, tab: str = "general"):
         from app_core import mode as _mode
 
         is_local_mode = bool(_mode.is_local())
+        platform_settings_enabled = bool(_mode.capability_enabled("platform_settings"))
     except Exception:
         is_local_mode = True
+        platform_settings_enabled = True
     try:
         req_host = request.url.hostname or ""
         req_port = request.url.port or (443 if request.url.scheme == "https" else 80)
@@ -407,15 +410,24 @@ def settings(request: Request, tab: str = "general"):
         }
     except Exception:
         logger.debug("web.settings: failed to load assistant smart status", exc_info=True)
+    # Hosted tenants only see tenant-scope settings: platform-scope entries
+    # (assistant model plumbing, storage/email credentials, update/session
+    # knobs, ...) are managed centrally by the operator and must not render --
+    # including their secret values. A local install keeps the full catalog.
+    catalog = services.SETTINGS_CATALOG
+    values = _redact_secret_settings(services.get_all_settings())
+    if not platform_settings_enabled:
+        catalog = {k: v for k, v in catalog.items() if not is_platform_setting(k)}
+        values = {k: v for k, v in values.items() if not is_platform_setting(k)}
     return render(
         request,
         "settings/index.html",
         {
             "title": "Settings / Branding",
-            "catalog": services.SETTINGS_CATALOG,
+            "catalog": catalog,
             # P0-5: redact secret values before rendering — never expose
             # assistant_llm_api_key or other secrets in the HTML source.
-            "values": _redact_secret_settings(services.get_all_settings()),
+            "values": values,
             "rooms": rooms,
             "demo_presets": demo_presets,
             "update_local": update_local,
@@ -558,9 +570,19 @@ async def branding(request: Request):
 @router.post("/settings/save")
 async def save_settings(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        from app_core import mode as _mode
+
+        platform_settings_enabled = bool(_mode.capability_enabled("platform_settings"))
+    except Exception:
+        platform_settings_enabled = True
     changes = {}
     for k in services.SETTINGS_CATALOG.keys():
         if k in form and k != "schema_version":
+            # Hosted tenants cannot write platform-scope settings even if they
+            # post them directly (the page never renders those fields).
+            if not platform_settings_enabled and is_platform_setting(k):
+                continue
             value = form.get(k)
             # P0-5: the GET page renders secrets as a redaction placeholder; never
             # write the placeholder back over the real stored secret.

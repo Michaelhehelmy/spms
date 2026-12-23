@@ -453,6 +453,84 @@ SETTINGS_CATALOG = {
     "schema_version": ("Schema Version", "internal", "4", "system", ""),
 }
 
+# ── Platform vs tenant setting scope ───────────────────────────────────────
+# Hosted multi-tenant deployments (tenants at <tenant>.spmsos.com) are managed
+# centrally by the SPMS operator, so platform-scope settings must never render
+# on a tenant's /settings page (nor their secret values). A local install shows
+# and edits everything. This is a parallel set so SETTINGS_CATALOG's tuple
+# format -- and every existing consumer of it -- stays unchanged.
+_PLATFORM_SETTING_PREFIXES = (
+    "assistant_llm_",
+    "assistant_models_",
+    "assistant_smart_model",
+    "assistant_training_share_",
+    "cloudflare_",
+    "mcp_",
+    "metrics_",
+    "r2_",
+    "smtp_",
+    "storage_",
+)
+
+_PLATFORM_SETTING_EXACT = frozenset(
+    {
+        # Assistant model/bundle plumbing.
+        "assistant_active_bundle",
+        "assistant_eval_gate_enabled",
+        "assistant_eval_pass_threshold",
+        "assistant_finetune_enabled",
+        "assistant_local_model_path",
+        "assistant_local_n_ctx",
+        "assistant_model_catalog_json",
+        "assistant_model_download_allow_hosts",
+        "assistant_provider",
+        "assistant_setfit_model_dir",
+        "assistant_sklearn_model_path",
+        "assistant_smart_enabled",
+        # Data contribution / training-data sharing.
+        "app_data_contribution_enabled",
+        "support_report_upload_url",
+        # Updates, session and lockout platform knobs.
+        "auto_check_updates",
+        "auto_update_check_interval_hours",
+        "session_timeout_minutes",
+        "lockout_attempts",
+        "lockout_max_minutes",
+        "lockout_minutes",
+        # Analytics.
+        "ga_measurement_id",
+        # Credentials for storage / email / metrics / MCP / Cloudflare
+        # (environment or database backed depending on the surface).
+        "cloudflare_account_id",
+        "cloudflare_api_key",
+        "cloudflare_api_token",
+        "mcp_http_token",
+        "metrics_token",
+        "smtp_from",
+        "smtp_host",
+        "smtp_password",
+        "smtp_port",
+        "smtp_ssl",
+        "smtp_tls",
+        "smtp_user",
+        "storage_backend",
+    }
+)
+
+PLATFORM_SETTING_KEYS: frozenset[str] = (
+    frozenset(
+        key
+        for key in SETTINGS_CATALOG
+        if key in _PLATFORM_SETTING_EXACT or key.startswith(_PLATFORM_SETTING_PREFIXES)
+    )
+    | _PLATFORM_SETTING_EXACT
+)
+
+
+def is_platform_setting(key: str) -> bool:
+    """True when ``key`` is platform-scope (operator-managed in hosted)."""
+    return str(key or "").strip() in PLATFORM_SETTING_KEYS
+
 _SEED = {
     "rooms": [
         {"room_number": "101", "room_type": "Standard Room", "base_price": 50.0, "housekeeping_status": "Clean"},

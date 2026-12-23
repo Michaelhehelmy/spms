@@ -9,9 +9,55 @@ import os
 from typing import Any
 
 SPMS_MODE_ENV = "SPMS_MODE"
+SPMS_EDITION_ENV = "SPMS_EDITION"
 FEATURE_ENV_PREFIX = "SPMS_FEATURE_"
 SUPPORTED_MODES = ("local", "demo", "cloud")
 DEFAULT_MODE = "local"
+SUPPORTED_EDITIONS = ("local", "hosted")
+DEFAULT_EDITION = "local"
+
+# Capabilities describe product surfaces rather than runtime modes:
+# - a "local" install keeps every surface;
+# - a "hosted" multi-tenant deployment (tenants at <tenant>.spmsos.com) hides
+#   platform-level surfaces because the SPMS operator manages them centrally
+#   (admin.spmsos.com), not per tenant.
+KNOWN_CAPABILITIES: frozenset[str] = frozenset(
+    {
+        # Tenant-facing surfaces, available in every edition.
+        "assistant_chat",
+        "tenant_admin",
+        "property_settings",
+        "support_reports",
+        "seed_export",
+        # Platform/operator surfaces, only kept on a local install.
+        "assistant_training",
+        "assistant_bundles",
+        "model_ops",
+        "training_data_share",
+        "app_updates",
+        "demo_data",
+        "seed_import",
+        "backups",
+        "platform_settings",
+        "saas_admin_local",
+    }
+)
+
+# Surfaces a hosted multi-tenant deployment does not expose to tenants.
+HOSTED_DISABLED_CAPABILITIES: frozenset[str] = frozenset(
+    {
+        "assistant_training",
+        "assistant_bundles",
+        "model_ops",
+        "training_data_share",
+        "app_updates",
+        "demo_data",
+        "seed_import",
+        "backups",
+        "platform_settings",
+        "saas_admin_local",
+    }
+)
 
 
 def _normalize_mode(raw: str | None) -> str:
@@ -47,6 +93,49 @@ def is_demo() -> bool:
 
 def is_cloud() -> bool:
     return get_mode() == "cloud"
+
+
+def _edition_override() -> str | None:
+    raw = (os.environ.get(SPMS_EDITION_ENV) or "").strip().lower()
+    return raw if raw in SUPPORTED_EDITIONS else None
+
+
+def get_edition() -> str:
+    """Return the active edition: ``local`` (full install) or ``hosted``.
+
+    ``SPMS_EDITION`` overrides; otherwise any non-local ``SPMS_MODE`` implies
+    a hosted multi-tenant deployment.
+    """
+    override = _edition_override()
+    if override:
+        return override
+    return "hosted" if get_mode() != "local" else "local"
+
+
+def is_hosted() -> bool:
+    return get_edition() == "hosted"
+
+
+def capabilities() -> frozenset[str]:
+    """Return the capability names enabled for the active edition."""
+    if get_edition() == "local":
+        return KNOWN_CAPABILITIES
+    return KNOWN_CAPABILITIES - HOSTED_DISABLED_CAPABILITIES
+
+
+def capability_enabled(name: str) -> bool:
+    """Return True when capability ``name`` is enabled for the active edition.
+
+    Local installs keep every capability (including names added later), so an
+    unknown name is enabled there; hosted deployments only enable what
+    :func:`capabilities` lists.
+    """
+    cap = str(name or "").strip().lower()
+    if not cap:
+        return False
+    if get_edition() == "local":
+        return True
+    return cap in capabilities()
 
 
 def mode_diagnostics() -> dict[str, Any]:

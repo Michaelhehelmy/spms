@@ -79,14 +79,14 @@
         Demo environment — data may reset periodically.
       </div>
     {% endif %}
-    {% if update_notice and update_notice.update_available %}
+    {% if 'app_updates' in capabilities|default([]) and update_notice and update_notice.update_available %}
       <div class="flash info">
         <strong>Update available:</strong> {{ update_notice.message or 'A new update is available.' }}
         {% if update_notice.kind == 'git' %}<a href="/settings?tab=updates" style="margin-left:8px">Open App updates</a>{% endif %}
         {% if update_notice.url %}<a href="{{ update_notice.url }}" target="_blank" rel="noopener" style="margin-left:8px">View details</a>{% endif %}
       </div>
     {% endif %}
-    {% if show_update_modal and update_notice and update_notice.update_available %}
+    {% if 'app_updates' in capabilities|default([]) and show_update_modal and update_notice and update_notice.update_available %}
       <div class="modal-backdrop" id="update-modal-backdrop">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Update available">
           <div class="modal-header">
@@ -136,7 +136,7 @@
       </script>
     {% endif %}
     {% for f in flashes %}<div class="flash {{ f.level }}">{{ f.message }}</div>{% endfor %}
-    {% if show_data_contribution_notice %}
+    {% if 'training_data_share' in capabilities|default([]) and show_data_contribution_notice %}
     <div class="panel" style="margin:10px 0; padding:10px 12px; border-left:4px solid #3b82f6;">
       <div style="display:flex; gap:10px; align-items:flex-start; justify-content:space-between; flex-wrap:wrap;">
         <div style="flex:1; min-width:220px;">

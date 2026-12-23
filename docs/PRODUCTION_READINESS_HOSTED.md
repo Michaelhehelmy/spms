@@ -84,11 +84,12 @@ but an operational step is outstanding; **OPEN** = not done / no evidence;
 | W6 | Observability & alerting | **PARTIAL** | `/metrics`, Prometheus rules, Grafana dashboard, SLOs, structured logs with request/trace ids, OCI Logging guidance. | `SPMS_METRICS_TOKEN` set; Prometheus scraping the VM; Alertmanager route that **pages** on-call; a fired test alert acknowledged. |
 | W7 | SaaS plane | **PARTIAL** | Signup (`/register`), email verification, approval UI/CLI/workflows, password reset, 2FA, support reports, subscription page, tenant backups. | Production SMTP/ESP configured; abuse/takedown process; support SLA and channels; registration feature flag decision (`SPMS_TENANT_REGISTRATION_ENABLED`). |
 | W8 | Edge & security | **PARTIAL / EXTERNAL** | Terraform for tunnel ingress, wildcard DNS, Access apps/policies, WAF managed ruleset, rate limits, optional R2 bucket; Turnstile and Access guards in app (`src/app_core/cloudflare.py`, `ui/web/server.py`). | Confirm applied state in the Cloudflare account; AUDs in `SPMS_CF_ACCESS_AUD`; Turnstile keys; Access exempt-host list; independent security review/pentest. |
+| W10 | Edition awareness (local vs hosted surfaces) | **DONE (code)** | `mode.get_edition()/capabilities()` derives hosted from `SPMS_MODE` (override `SPMS_EDITION`); hosted hides/gates model training, bundles, updates, demo/reset, seed import, backups and platform-scope settings (`_seed_data.PLATFORM_SETTING_KEYS`) while local keeps everything (`tests/test_edition_awareness.py`). | Admin console at `admin.spmsos.com` to manage the platform-gated surfaces for all tenants (see the admin-console design); set `SPMS_EDITION=hosted` explicitly in the hosted env if desired (already derived from `SPMS_MODE=cloud`). |
 | W9 | Legal, compliance & launch ops | **OPEN** | Drafts only: `docs/legal/*.template.md`, outlines in [SAAS_BETA.md](SAAS_BETA.md). | Counsel review and publication, retention/deletion policy, DPA, status page, incident process, pilot tenants. |
 
 ### DONE vs OPEN in one line
 
-- **DONE:** hosted runtime shape, multi-tenant routing and file isolation, tenant lifecycle APIs, plan/subscription model, backup/restore tooling, metrics/alerts, R2 storage abstraction, Cloudflare edge IaC.
+- **DONE:** hosted runtime shape, edition-aware surfaces, multi-tenant routing and file isolation, tenant lifecycle APIs, plan/subscription model, backup/restore tooling, metrics/alerts, R2 storage abstraction, Cloudflare edge IaC.
 - **OPEN:** operational restore drill with measured RTO, 15-minute RPO mechanism, paging destination, production email, legal documents, pentest, load/capacity validation, pilot tenants.
 
 ---
