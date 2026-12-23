@@ -36,7 +36,17 @@
         <h1>{{ brand_name }}</h1>
       </div>
     </div>
-    <div class="gift">★ {{ gift }}</div>
+    {% if not admin_console %}<div class="gift">★ {{ gift }}</div>{% endif %}
+    {% if admin_console %}
+    <div class="nav-section">Platform</div>
+    <a class="nav-link" href="/admin" title="Platform overview: tenants, plans, backups, health"><span class="nav-dot"></span>Overview</a>
+    <a class="nav-link" href="/admin/tenants" title="All tenants: plans, subscriptions, usage, lifecycle"><span class="nav-dot"></span>Tenants</a>
+    <div class="nav-section">Platform tools</div>
+    <a class="nav-link" href="/assistant" title="Assistant models, training and bundles (platform-level)"><span class="nav-dot"></span>Assistant / Models</a>
+    <a class="nav-link" href="/settings" title="Platform settings, updates, backups, branding"><span class="nav-dot"></span>Settings</a>
+    <a class="nav-link" href="/saas/tenants" title="Tenant registrations: approve/reject, email verification"><span class="nav-dot"></span>SaaS tenants</a>
+    <a class="nav-link" href="/metrics" title="Prometheus metrics"><span class="nav-dot"></span>Metrics</a>
+    {% else %}
     <div class="nav-section">Workspace</div>
     <a class="nav-link" href="/" title="Overview: occupancy, arrivals, departures, in-house and key ledger stats"><span class="nav-dot"></span>Dashboard</a>
     <a class="nav-link" href="/reservations" title="Create and manage reservations: check-in/out, modify, cancel/no-show, folio, payments, invoices, book activities"><span class="nav-dot"></span>Reservations</a>
@@ -51,6 +61,7 @@
     <a class="nav-link" href="/settings/subscription" title="Subscription: plan, usage, billing email and upgrade requests"><span class="nav-dot"></span>Subscription</a>
     {% if spms_mode in ('demo', 'cloud') %}<a class="nav-link" href="/saas/tenants" title="Tenant registrations: approve/reject, email verification"><span class="nav-dot"></span>Tenants</a>{% endif %}
     <a class="nav-link" href="/support/report" title="Report an issue with sanitized diagnostics (opens GitHub issue form)"><span class="nav-dot"></span>Report issue</a>
+    {% endif %}
     <div class="nav-divider"></div>
     <div class="nav-footer">
       <button type="button" class="ghost" id="theme-toggle" title="Theme: Auto (system) — click to cycle system / light / dark"><span aria-hidden="true">🎨</span> Theme: <span id="theme-toggle-label">Auto (system)</span></button>

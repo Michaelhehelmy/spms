@@ -125,11 +125,11 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     templates = request.app.state.templates
     # Edition-aware capability set (local keeps everything; hosted hides
     # platform-level surfaces). Templates use it to hide gated sections.
+    admin_console = bool(getattr(getattr(request, "state", None), "admin_console", False))
     try:
         edition = mode.get_edition()
         # The platform operator console at admin.<base> manages all tenants, so
         # it sees the full (local-equivalent) capability set.
-        admin_console = bool(getattr(getattr(request, "state", None), "admin_console", False))
         capabilities = sorted(mode.KNOWN_CAPABILITIES if admin_console else mode.capabilities())
     except Exception:
         edition = "local"
@@ -191,10 +191,12 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
         "csrf_token": deps.csrf_token(request),
         "flashes": deps.pop_flashes(request),
         "unlocked": deps.is_unlocked(request),
-        "brand_name": services.get_app_display_name(),
-        "brand_logo": _brand_media_url("property_logo"),
-        "brand_favicon": _brand_media_url("property_favicon"),
-        "gift": services.get_gift_attribution(),
+        # The operator console is platform-branded: never a tenant's name/logo.
+        "brand_name": "SPMS Admin" if admin_console else services.get_app_display_name(),
+        "brand_logo": "" if admin_console else _brand_media_url("property_logo"),
+        "brand_favicon": "" if admin_console else _brand_media_url("property_favicon"),
+        "gift": "" if admin_console else services.get_gift_attribution(),
+        "admin_console": admin_console,
         "update_notice": update_notice,
         "update_notice_key": update_notice_key,
         "show_update_modal": show_update_modal,
