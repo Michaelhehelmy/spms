@@ -7,6 +7,8 @@ jobs:
   diagnose:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Set up SSH
         run: |
           mkdir -p ~/.ssh
@@ -20,30 +22,7 @@ jobs:
           SSH_USER: ${{ secrets.PROD_DEPLOY_SSH_USER }}
           SSH_PORT: ${{ secrets.PROD_DEPLOY_SSH_PORT || 22 }}
         run: |
-          ssh -p "$SSH_PORT" -i ~/.ssh/id_rsa "$SSH_USER@$SSH_HOST" 'bash -s' > diagnostics.txt 2>&1 <<'REMOTE'
-            set +e
-            echo "=== ENV ALIASES ==="
-            grep -E 'SPMS_TENANT_HOST_ALIASES|SPMS_TENANT_BASE_DOMAIN|SPMS_TENANT_STRICT|SPMS_MODE|PAYMOB_' /etc/spms/spms.env 2>/dev/null || echo "(no env file or no matches)"
-            echo
-            echo "=== TENANT REGISTRY ==="
-            DB_PATH="${PM_DATA_DIR:-/var/lib/spms}/property_manager.db"
-            if [ -f "$DB_PATH" ]; then
-              sqlite3 "$DB_PATH" "SELECT tenant_key, status, metadata_json FROM saas_tenants ORDER BY id;" 2>&1
-            else
-              echo "DB not found at $DB_PATH"
-            fi
-            echo
-            echo "=== SERVICE STATUS ==="
-            systemctl status spms-web.service --no-pager 2>&1 | head -20
-            echo
-            echo "=== RECENT LOGS ==="
-            journalctl -u spms-web.service -n 80 --no-pager 2>&1
-            echo
-            echo "=== HEALTH ==="
-            curl -sS -m 10 http://127.0.0.1:8000/healthz 2>&1 || true
-            curl -sS -m 10 -o /dev/null -w "acacia.spmsos.com -> %{http_code}\n" -H 'Host: acacia.spmsos.com' http://127.0.0.1:8000/ 2>&1 || true
-            curl -sS -m 10 -o /dev/null -w "acaciacamp.com -> %{http_code}\n" -H 'Host: acaciacamp.com' http://127.0.0.1:8000/ 2>&1 || true
-REMOTE
+          ssh -p "$SSH_PORT" -i ~/.ssh/id_rsa "$SSH_USER@$SSH_HOST" 'bash -s' < scripts/oracle_diagnostics.sh > diagnostics.txt 2>&1
           echo "Diagnostics captured:"
           wc -l diagnostics.txt
 
@@ -64,7 +43,7 @@ REMOTE
           curl -sS "https://api.cloudflare.com/client/v4/zones?name=acaciacamp.com" \
             -H "Authorization: Bearer $CF_TOKEN" | python3 -m json.tool || true
           echo
-          echo "=== If zone found, list DNS records ==="
+          echo "=== DNS records (if zone found) ==="
           ZONE_ID=$(curl -sS "https://api.cloudflare.com/client/v4/zones?name=acaciacamp.com" \
             -H "Authorization: Bearer $CF_TOKEN" | python3 -c "import sys,json; d=json.load(sys.stdin); print((d.get('result') or [{}])[0].get('id',''))" 2>/dev/null || true)
           if [ -n "$ZONE_ID" ]; then
