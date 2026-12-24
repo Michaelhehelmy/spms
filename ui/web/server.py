@@ -780,54 +780,6 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         try:
             _host = request.headers.get("host")
             _path = str(request.url.path or "/")
-            # Canonical host migration: tenants with a custom domain redirect
-            # their legacy <tenant>.spmsos.com URLs to the custom domain so all
-            # tenants share one scheme (app: spms.<domain>, public: <domain>).
-            try:
-                if tenant.tenant_host_routing_enabled():
-                    _h = str(_host or "").strip().lower().split(":", 1)[0].rstrip(".")
-                    _base = str(tenant.tenant_base_domain() or "").strip().lower()
-                    if _h.endswith("." + _base) and not _h.startswith("spms."):
-                        _slug = _h[: -(len(_base) + 1)]
-                        if _slug and "." not in _slug:
-                            _tenant_key = tenant.resolve_tenant_alias(_h) or _slug
-                            _custom = None
-                            try:
-                                _candidates = [
-                                    _ah for _ah, _owner in (tenant.tenant_alias_map() or {}).items()
-                                    if _owner == _tenant_key
-                                    and not _ah.endswith("." + _base)
-                                    and not _ah.startswith("spms.")
-                                    and not _ah.startswith("spmsos.")
-                                ]
-                                if _candidates:
-                                    _custom = min(_candidates, key=lambda h: (h.count("."), len(h)))
-                            except Exception:
-                                _custom = None
-                            if _custom:
-                                if _path == "/" or _path == "":
-                                    if _tenant_token is not None:
-                                        try:
-                                            tenant.reset_current_tenant_id(_tenant_token)
-                                        except Exception:
-                                            pass
-                                    return RedirectResponse(url="https://spms." + _custom + "/", status_code=301)
-                                if _path == "/public":
-                                    if _tenant_token is not None:
-                                        try:
-                                            tenant.reset_current_tenant_id(_tenant_token)
-                                        except Exception:
-                                            pass
-                                    return RedirectResponse(url="https://" + _custom + "/", status_code=301)
-                                if _path.startswith("/public/"):
-                                    if _tenant_token is not None:
-                                        try:
-                                            tenant.reset_current_tenant_id(_tenant_token)
-                                        except Exception:
-                                            pass
-                                    return RedirectResponse(url="https://" + _custom + _path[len("/public"):], status_code=301)
-            except Exception:
-                pass
             if is_admin_console_host(_host):
                 # The platform operator console manages every tenant, so the
                 # hosted capability gate does not apply on this host (each
