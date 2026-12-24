@@ -7,7 +7,7 @@ jobs:
   diagnose:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Set up SSH
         run: |
@@ -27,7 +27,7 @@ jobs:
           wc -l diagnostics.txt
 
       - name: Upload diagnostics
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: oracle-diagnostics
           path: diagnostics.txt
@@ -41,14 +41,15 @@ jobs:
         run: |
           echo "=== Cloudflare zones ==="
           curl -sS "https://api.cloudflare.com/client/v4/zones?name=acaciacamp.com" \
-            -H "Authorization: Bearer $CF_TOKEN" | python3 -m json.tool || true
+            -H "Authorization: Bearer $CF_TOKEN" -o /tmp/zones.json || true
+          python3 -m json.tool /tmp/zones.json || true
           echo
           echo "=== DNS records (if zone found) ==="
-          ZONE_ID=$(curl -sS "https://api.cloudflare.com/client/v4/zones?name=acaciacamp.com" \
-            -H "Authorization: Bearer $CF_TOKEN" | python3 -c "import sys,json; d=json.load(sys.stdin); print((d.get('result') or [{}])[0].get('id',''))" 2>/dev/null || true)
+          ZONE_ID=$(python3 -c "import json; d=json.load(open('/tmp/zones.json')); print((d.get('result') or [{}])[0].get('id',''))" 2>/dev/null || true)
           if [ -n "$ZONE_ID" ]; then
             curl -sS "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/dns_records" \
-              -H "Authorization: Bearer $CF_TOKEN" | python3 -m json.tool || true
+              -H "Authorization: Bearer $CF_TOKEN" -o /tmp/records.json || true
+            python3 -m json.tool /tmp/records.json || true
           else
             echo "No zone found or token invalid."
           fi
