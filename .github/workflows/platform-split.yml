@@ -91,7 +91,7 @@ jobs:
           key_file="$(cat "$RUNNER_TEMP/spms_key_path")"
           port="${DEPLOY_SSH_PORT:-22}"
           ssh_opts=(-i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes)
-          ssh "${ssh_opts[@]}" "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" bash -s <<REMOTE
+          ssh "${ssh_opts[@]}" "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" bash -s <<REMOTE  # shellcheck disable=SC2087
           set -euo pipefail
           cd "${DEPLOY_PATH}"
           if ! git diff --quiet || ! git diff --cached --quiet; then
