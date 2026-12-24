@@ -1343,12 +1343,96 @@ def default_job_handlers() -> dict[str, Callable[[Job], Any]]:
                 sent.append(order["id"])
         return {"notified": sent, "checked_hours": hours}
 
-    return {
+    def _paymob_configured() -> bool:
+        try:
+            import os
+
+            from . import paymob as _paymob
+
+            key = ""
+            try:
+                key = str(_paymob._api_key() or "").strip()
+            except Exception:
+                key = ""
+            if not key:
+                key = str(os.environ.get(getattr(_paymob, "PAYMOB_API_KEY_ENV", "PAYMOB_API_KEY"), "") or "").strip()
+            return bool(key)
+        except Exception:
+            import os
+
+            return bool(str(os.environ.get("PAYMOB_API_KEY", "") or "").strip())
+
+    # Plans that carry the Paymob commission bundle. Tenants without an explicit
+    # plan (local installs / tests) are treated as eligible so the job is useful
+    # out of the box; explicitly higher-tier plans are skipped.
+    _BASIC_TENANT_PLANS = {"", "basic", "local_free", "starter", "demo", "free", "trial", "basic (commission)"}
+
+    def _commission_monthly_billing(job: Job) -> list[Any]:
+        import os
+        from datetime import datetime, timezone
+
+        from . import tenant as _tenant
+        from .services import commission as _commission
+
+        if not _paymob_configured():
+            return []
+
+        payload = dict(getattr(job, "payload", None) or {})
+        period = payload.get("period")
+        if not period:
+            period = datetime.now(timezone.utc).strftime("%Y-%m")
+
+        tenants: list[dict[str, Any]] = []
+        try:
+            tenants = list(_tenant.list_tenants(status="active") or [])
+        except Exception:
+            tenants = []
+        if not tenants:
+            try:
+                tenants = [{"tenant_key": _tenant.get_current_tenant_id(), "plan_name": ""}]
+            except Exception:
+                tenants = [{"tenant_key": "local-default", "plan_name": ""}]
+
+        generated: list[Any] = []
+        for row in tenants:
+            key = row.get("tenant_key") or row.get("tenant_id") or row.get("key")
+            if not key:
+                continue
+            key = str(key)
+            plan = str(row.get("plan_name") or "").strip().lower()
+            if plan and plan not in _BASIC_TENANT_PLANS:
+                continue
+            try:
+                with _tenant.tenant_context(key):
+                    inv = _commission.generate_commission_invoice(key, period)
+                generated.append(inv)
+            except Exception:
+                continue
+        return generated
+
+    def _process_pending_payouts(job: Job) -> list[Any]:
+        from .services import payouts as _payouts
+
+        if not _paymob_configured():
+            return []
+        return list(_payouts.process_pending_payouts())
+
+    handlers = {
         "usage.reconcile": _usage_reconcile,
         "backup.create": _backup_create,
         "email.send": _email_send,
         "orders.abandoned_reminder": _abandoned_orders,
+        "commission.monthly_billing": _commission_monthly_billing,
+        "commission.generate_commission_invoice": _commission_monthly_billing,
+        "commission.billing": _commission_monthly_billing,
+        "paymob.commission_billing": _commission_monthly_billing,
+        "paymob.monthly_commission": _commission_monthly_billing,
+        "payouts.process_pending": _process_pending_payouts,
+        "payouts.process_pending_payouts": _process_pending_payouts,
+        "paymob.process_payouts": _process_pending_payouts,
+        "paymob.process_pending_payouts": _process_pending_payouts,
     }
+    return handlers
 
 
 def enqueue_nightly_maintenance(
@@ -1372,6 +1456,32 @@ def enqueue_nightly_maintenance(
     ]
 
 
+def enqueue_paymob_maintenance(
+    queue: JobQueue, *, day: str | None = None, period: str | None = None
+) -> list[Job]:
+    """Idempotently enqueue the Paymob commission + payout jobs for one day.
+
+    Safe to repeat: per-day idempotency keys prevent duplicate work. The
+    handlers themselves are no-ops when ``PAYMOB_API_KEY`` is unset.
+    """
+    day_key = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    payload: dict[str, Any] = {}
+    if period:
+        payload["period"] = period
+    return [
+        queue.enqueue(
+            "commission.monthly_billing",
+            dict(payload),
+            idempotency_key=f"commission.monthly_billing:{day_key}",
+        ),
+        queue.enqueue(
+            "payouts.process_pending",
+            {},
+            idempotency_key=f"payouts.process_pending:{day_key}",
+        ),
+    ]
+
+
 __all__ = [
     "Job",
     "JobStatus",
@@ -1390,4 +1500,5 @@ __all__ = [
     "reconcile_usage_counters",
     "default_job_handlers",
     "enqueue_nightly_maintenance",
+    "enqueue_paymob_maintenance",
 ]

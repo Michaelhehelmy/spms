@@ -882,3 +882,114 @@ async def subscription_upgrade_request(request: Request):
     r = deps.redirect("/settings/subscription")
     deps.save_session(r, deps.get_session(request))
     return r
+
+
+# ── Tenant-owner payout settings page ───────────────────────────────
+
+
+@router.get("/settings/payouts")
+def payouts_page(request: Request):
+    """Owner-facing payout destination settings for this workspace."""
+    from ui.web import deps
+
+    deps.require_unlock(request)
+    from app_core.services import payouts as payouts_service
+
+    slug = _current_tenant_key()
+    settings = payouts_service.get_tenant_payout_settings(slug)
+    details = (settings or {}).get("details") or {}
+    try:
+        import json as _json
+
+        details_json = _json.dumps(details, sort_keys=True)
+    except Exception:
+        details_json = "{}"
+    return render(
+        request,
+        "saas/payouts.html",
+        {
+            "title": "Payout settings",
+            "tenant_key": slug,
+            "payout_settings": settings or {},
+            "payout": settings or {},
+            "details_json": details_json,
+        },
+    )
+
+
+@router.post("/settings/payouts")
+async def payouts_update(request: Request):
+    """Update the payout destination (type + details) for this workspace."""
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    slug = _current_tenant_key()
+    from app_core.services import payouts as payouts_service
+    import json as _json
+
+    destination_type = str(
+        form.get("destination_type")
+        or form.get("type")
+        or form.get("payout_type")
+        or ""
+    ).strip()
+    details: dict = {}
+    for key in ("details_json", "details", "destination_details", "payout_details"):
+        raw = form.get(key)
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = _json.loads(raw)
+                if isinstance(parsed, dict):
+                    details.update(parsed)
+                else:
+                    details.setdefault("value", raw)
+            except Exception:
+                details.setdefault("value", raw)
+    standard = {
+        "csrf",
+        "destination_type",
+        "type",
+        "payout_type",
+        "details",
+        "details_json",
+        "destination_details",
+        "payout_details",
+        "currency",
+        "active",
+        "password",
+    }
+    try:
+        keys = list(form.keys()) if hasattr(form, "keys") else []
+    except Exception:
+        keys = []
+    for k in keys:
+        ks = str(k)
+        if ks in standard or ks.startswith("_"):
+            continue
+        v = form.get(k)
+        if v is None:
+            continue
+        if hasattr(v, "filename"):
+            continue
+        details[ks] = v
+
+    currency_raw = form.get("currency")
+    currency = str(currency_raw).strip() if currency_raw not in (None, "") else None
+    active = None
+    if "active" in form:
+        active = str(form.get("active")).strip().lower() in {"1", "true", "yes", "on"}
+
+    try:
+        payouts_service.set_tenant_payout_settings(
+            slug,
+            destination_type,
+            details,
+            currency=currency,
+            active=active,
+        )
+        deps.add_flash(request, "Payout settings updated.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings/payouts")
+    deps.save_session(r, deps.get_session(request))
+    return r

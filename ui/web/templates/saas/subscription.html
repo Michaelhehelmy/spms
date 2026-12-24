@@ -77,8 +77,38 @@
 </div>
 
 <div class="panel">
+  <h3>Paymob checkout &amp; upgrade status</h3>
+  <p class="muted">Secure checkout and plan upgrades are powered by Paymob. Status updates appear here after a Paymob confirmation is received.</p>
+  <div class="table-wrap">
+    <table>
+      <tr><th>Paymob checkout</th><td><span class="badge {% if sub.get('status') in ('past_due', 'canceled') %}warn{% else %}ok{% endif %}">{{ sub.get('payment_status') or sub.get('status') or 'ready' }}</span></td></tr>
+      <tr><th>Upgrade status</th><td>{{ sub.get('upgrade_status') or 'none recorded' }}</td></tr>
+    </table>
+  </div>
+  <p style="margin-top:8px"><button type="button" class="ok" disabled>Open Paymob checkout (placeholder)</button></p>
+  <p class="muted" style="margin:6px 0 0">No card is charged until an operator confirms the upgrade.</p>
+</div>
+
+<div class="panel">
+  <h3>Plan bundles</h3>
+  <p class="muted">Compare available Paymob-powered bundles. Basic includes a per-transaction commission.</p>
+  <div class="table-wrap">
+    <table>
+      <tr><th>Feature</th><th>Free</th><th>Starter</th><th>Basic</th><th>Pro</th><th>Enterprise</th></tr>
+      <tr><td>Rooms</td><td>Limited</td><td>20</td><td>50</td><td>100</td><td>Unlimited</td></tr>
+      <tr><td>Users</td><td>Limited</td><td>5</td><td>15</td><td>25</td><td>Unlimited</td></tr>
+      <tr><td>Reservations</td><td>Limited</td><td>1,000</td><td>5,000</td><td>10,000</td><td>Unlimited</td></tr>
+      <tr><td>Storage</td><td>Limited</td><td>2 GB</td><td>5 GB</td><td>10 GB</td><td>Unlimited</td></tr>
+      <tr><td>API / MCP</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+      <tr><td>Commission</td><td>None</td><td>None</td><td>Paymob transaction commission applies</td><td>None</td><td>None</td></tr>
+    </table>
+  </div>
+  <p class="muted" style="margin:6px 0 0"><strong>Commission note:</strong> the Basic bundle charges a commission on transactions processed via Paymob.</p>
+</div>
+
+<div class="panel">
   <h3>Request an upgrade</h3>
-  <p class="muted">This records your request for the operator. No payment is taken online and nothing changes until the operator confirms.</p>
+  <p class="muted">This records your request for the operator. Payments are processed via Paymob; no payment is taken online and nothing changes until the operator confirms.</p>
   <form method="post" action="/settings/subscription/upgrade">
     <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
     <label>Requested plan
@@ -92,6 +122,12 @@
     <button style="margin-top:8px">Request upgrade</button>
   </form>
 </div>
+<div class="panel">
+  <h3>Payout settings</h3>
+  <p class="muted">Configure the destination for payouts for this workspace.</p>
+  <p><a href="/settings/payouts">Manage payout settings</a></p>
+</div>
+
 {% else %}
 <div class="panel">
   <p class="muted">This is the platform/control workspace. Subscription billing applies to hosted tenant workspaces; no billing actions are available here.</p>

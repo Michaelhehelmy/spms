@@ -85,6 +85,15 @@ from .web_orders import (  # noqa: F401,E402
 # Canonical order facade (reservation/POS/service/activity/package composition).
 # Exported so application code can `from app_core.services import orders`.
 from . import orders  # noqa: F401,E402
+# Commission billing service.
+from . import commission  # noqa: F401,E402
+try:
+    from .commission import *  # noqa: F401,F403
+except Exception:
+    pass
+
+# Payout service module
+from . import payouts  # noqa: F401,E402
 
 # Common aliases (best-effort compatibility)
 try:

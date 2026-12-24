@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 40
 
 
 class TenantResolutionError(RuntimeError):
@@ -1139,6 +1139,10 @@ CREATE TABLE payments (
     shift_id INTEGER,
     voided_at TEXT,
     refund_of_payment_id INTEGER,
+    provider TEXT NOT NULL DEFAULT '',
+    provider_order_id TEXT NOT NULL DEFAULT '',
+    provider_transaction_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '',
     at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     FOREIGN KEY (reservation_id) REFERENCES reservations(id),
     FOREIGN KEY (shift_id) REFERENCES cash_shifts(id),
@@ -1413,6 +1417,102 @@ CREATE INDEX idx_saas_jobs_tenant_status ON saas_jobs(tenant_id, status, created
 CREATE UNIQUE INDEX idx_saas_jobs_idempotency_uq
     ON saas_jobs(tenant_id, idempotency_key)
     WHERE idempotency_key <> '';
+
+CREATE TABLE revenue_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL DEFAULT 'local-default',
+    source_type TEXT NOT NULL DEFAULT '',
+    source_id INTEGER,
+    reservation_id INTEGER,
+    payment_id INTEGER,
+    amount REAL NOT NULL DEFAULT 0,
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'EGP',
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'posted',
+    at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    FOREIGN KEY (reservation_id) REFERENCES reservations(id),
+    FOREIGN KEY (payment_id) REFERENCES payments(id)
+);
+CREATE INDEX idx_revenue_entries_tenant ON revenue_entries(tenant_id, created_at);
+CREATE INDEX idx_revenue_entries_payment ON revenue_entries(payment_id);
+
+CREATE TABLE commission_invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL DEFAULT 'local-default',
+    invoice_number TEXT NOT NULL DEFAULT '',
+    subscription_id INTEGER,
+    period_start TEXT NOT NULL DEFAULT '',
+    period_end TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'EGP',
+    status TEXT NOT NULL DEFAULT 'draft',
+    issued_at TEXT,
+    due_at TEXT,
+    paid_at TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    provider_invoice_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    FOREIGN KEY (subscription_id) REFERENCES tenant_subscriptions(id)
+);
+CREATE INDEX idx_commission_invoices_tenant ON commission_invoices(tenant_id, status);
+CREATE INDEX idx_commission_invoices_subscription ON commission_invoices(subscription_id);
+
+CREATE TABLE payouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL DEFAULT 'local-default',
+    payout_type TEXT NOT NULL DEFAULT 'commission',
+    amount REAL NOT NULL DEFAULT 0,
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'EGP',
+    status TEXT NOT NULL DEFAULT 'pending',
+    method TEXT NOT NULL DEFAULT '',
+    reference TEXT NOT NULL DEFAULT '',
+    provider_payout_id TEXT NOT NULL DEFAULT '',
+    requested_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    processed_at TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX idx_payouts_tenant ON payouts(tenant_id, status);
+CREATE INDEX idx_payouts_status ON payouts(status, requested_at);
+
+CREATE TABLE tenant_payment_settings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL UNIQUE,
+    provider TEXT NOT NULL DEFAULT 'paymob',
+    merchant_id TEXT NOT NULL DEFAULT '',
+    integration_id TEXT NOT NULL DEFAULT '',
+    iframe_id TEXT NOT NULL DEFAULT '',
+    api_key TEXT NOT NULL DEFAULT '',
+    hmac_secret TEXT NOT NULL DEFAULT '',
+    currency TEXT NOT NULL DEFAULT 'EGP',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX idx_tenant_payment_settings_provider ON tenant_payment_settings(provider, active);
+
+CREATE TABLE tenant_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL,
+    plan_name TEXT NOT NULL DEFAULT 'local_free',
+    status TEXT NOT NULL DEFAULT 'active',
+    billing_email TEXT NOT NULL DEFAULT '',
+    trial_ends_at TEXT,
+    current_period_start TEXT,
+    current_period_end TEXT,
+    cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX idx_tenant_subscriptions_tenant ON tenant_subscriptions(tenant_id, status);
 
 """
 
@@ -2524,6 +2624,123 @@ def _migrate_to_38(conn):
     _ensure_column(conn, "payments", "refund_of_payment_id", "INTEGER REFERENCES payments(id)", cols)
 
 
+def _migrate_to_39(conn):
+    """v39: Paymob integration scaffold (revenue, commissions, payouts, settings, subscriptions)."""
+    _exec_script_atomic(conn, """
+    CREATE TABLE IF NOT EXISTS tenant_subscriptions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id TEXT NOT NULL,
+        plan_name TEXT NOT NULL DEFAULT 'local_free',
+        status TEXT NOT NULL DEFAULT 'active',
+        billing_email TEXT NOT NULL DEFAULT '',
+        trial_ends_at TEXT,
+        current_period_start TEXT,
+        current_period_end TEXT,
+        cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_tenant_subscriptions_tenant ON tenant_subscriptions(tenant_id, status);
+
+    CREATE TABLE IF NOT EXISTS tenant_payment_settings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id TEXT NOT NULL UNIQUE,
+        provider TEXT NOT NULL DEFAULT 'paymob',
+        merchant_id TEXT NOT NULL DEFAULT '',
+        integration_id TEXT NOT NULL DEFAULT '',
+        iframe_id TEXT NOT NULL DEFAULT '',
+        api_key TEXT NOT NULL DEFAULT '',
+        hmac_secret TEXT NOT NULL DEFAULT '',
+        currency TEXT NOT NULL DEFAULT 'EGP',
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_tenant_payment_settings_provider ON tenant_payment_settings(provider, active);
+
+    CREATE TABLE IF NOT EXISTS revenue_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id TEXT NOT NULL DEFAULT 'local-default',
+        source_type TEXT NOT NULL DEFAULT '',
+        source_id INTEGER,
+        reservation_id INTEGER,
+        payment_id INTEGER,
+        amount REAL NOT NULL DEFAULT 0,
+        amount_cents INTEGER NOT NULL DEFAULT 0,
+        currency TEXT NOT NULL DEFAULT 'EGP',
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'posted',
+        at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        FOREIGN KEY (reservation_id) REFERENCES reservations(id),
+        FOREIGN KEY (payment_id) REFERENCES payments(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_revenue_entries_tenant ON revenue_entries(tenant_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_revenue_entries_payment ON revenue_entries(payment_id);
+
+    CREATE TABLE IF NOT EXISTS payouts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id TEXT NOT NULL DEFAULT 'local-default',
+        payout_type TEXT NOT NULL DEFAULT 'commission',
+        amount REAL NOT NULL DEFAULT 0,
+        amount_cents INTEGER NOT NULL DEFAULT 0,
+        currency TEXT NOT NULL DEFAULT 'EGP',
+        status TEXT NOT NULL DEFAULT 'pending',
+        method TEXT NOT NULL DEFAULT '',
+        reference TEXT NOT NULL DEFAULT '',
+        provider_payout_id TEXT NOT NULL DEFAULT '',
+        requested_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        processed_at TEXT,
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_payouts_tenant ON payouts(tenant_id, status);
+    CREATE INDEX IF NOT EXISTS idx_payouts_status ON payouts(status, requested_at);
+
+    CREATE TABLE IF NOT EXISTS commission_invoices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id TEXT NOT NULL DEFAULT 'local-default',
+        invoice_number TEXT NOT NULL DEFAULT '',
+        subscription_id INTEGER,
+        period_start TEXT NOT NULL DEFAULT '',
+        period_end TEXT NOT NULL DEFAULT '',
+        amount REAL NOT NULL DEFAULT 0,
+        amount_cents INTEGER NOT NULL DEFAULT 0,
+        currency TEXT NOT NULL DEFAULT 'EGP',
+        status TEXT NOT NULL DEFAULT 'draft',
+        issued_at TEXT,
+        due_at TEXT,
+        paid_at TEXT,
+        notes TEXT NOT NULL DEFAULT '',
+        provider_invoice_id TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        FOREIGN KEY (subscription_id) REFERENCES tenant_subscriptions(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_commission_invoices_tenant ON commission_invoices(tenant_id, status);
+    CREATE INDEX IF NOT EXISTS idx_commission_invoices_subscription ON commission_invoices(subscription_id);
+    """)
+    if _table_exists(conn, "payments"):
+        cols = _table_columns(conn, "payments")
+        for col, decl in (
+            ("provider", "TEXT NOT NULL DEFAULT ''"),
+            ("provider_order_id", "TEXT NOT NULL DEFAULT ''"),
+            ("provider_transaction_id", "TEXT NOT NULL DEFAULT ''"),
+            ("status", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            _ensure_column(conn, "payments", col, decl, cols)
+
+
+def _migrate_to_40(conn):
+    """v40: tenant payout settings table (additive)."""
+    from app_core.services.payouts import apply_payouts_schema
+
+    apply_payouts_schema(conn)
+
+
 def _snapshot_is_restorable(result: dict) -> bool:
     """True when a failed snapshot result still produced a usable backup copy.
 
@@ -2622,6 +2839,8 @@ def migrate():
                     _migrate_to_36(conn)
                     _migrate_to_37(conn)
                     _migrate_to_38(conn)
+                    _migrate_to_39(conn)
+                    _migrate_to_40(conn)
                     conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                     ensure_runtime_indexes(conn)
                     _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)

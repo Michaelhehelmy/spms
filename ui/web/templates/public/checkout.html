@@ -26,8 +26,16 @@
         <label class="field">Shipping address<input name="shipping_address" placeholder="Required for delivery"/></label>
         <label class="field">Billing address<input name="billing_address" placeholder="Same as shipping if empty"/></label>
         <label class="field">Notes<textarea name="notes" rows="3"></textarea></label>
+        <h3>Payment</h3>
+        <label class="field">Method
+          <select name="payment_method">
+            <option value="pay_on_delivery">Pay on delivery / at property</option>
+            <option value="paymob">Pay with Paymob (card)</option>
+          </select>
+        </label>
+        <p class="muted" style="margin-top:4px">Paymob payments are processed securely; status updates after confirmation.</p>
         <button class="ok" style="margin-top:12px">Place order</button>
-        <p class="muted" style="margin-top:8px">Payment is arranged with the property after the order is received.</p>
+        <p class="muted" style="margin-top:8px">Payment is arranged with the property after the order is received. Paymob checkout available once the order is placed.</p>
       </form>
       <div class="panel">
         <h3>Review</h3>
@@ -39,6 +47,11 @@
           <div><dt>Tax</dt><dd>{{ "%.2f"|format(totals.tax_total) }} {{ property.currency }}</dd></div>
           <div class="receipt-total"><dt>Total</dt><dd>{{ "%.2f"|format(totals.total) }} {{ property.currency }}</dd></div>
         </dl>
+        <div style="margin-top:12px">
+          <p class="muted">Pay with Paymob</p>
+          <button type="button" class="ok" disabled>Pay with Paymob (placeholder)</button>
+          <p class="muted small" style="margin-top:6px">Payment status: pending — updates after Paymob confirmation.</p>
+        </div>
       </div>
     </div>
   </section>

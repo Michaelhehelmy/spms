@@ -24,6 +24,13 @@
         <div><dt>Tax</dt><dd>{{ "%.2f"|format(order.tax_total or 0) }} {{ order.currency }}</dd></div>
         <div class="receipt-total"><dt>Total</dt><dd>{{ "%.2f"|format(order.total or 0) }} {{ order.currency }}</dd></div>
       </dl>
+      <div class="panel" style="margin:12px 0">
+        <h3>Payment (Paymob)</h3>
+        <p class="muted">Secure card payment powered by Paymob (placeholder integration).</p>
+        <p>Payment method: {{ order.payment_method | default('paymob') }}</p>
+        <p>Payment status: <span class="status status-{{ 'pending' if (order.payment_status or 'pending') == 'pending' else 'confirmed' }}">{{ order.payment_status or 'pending' }}</span></p>
+        <button type="button" class="ok" disabled>Pay with Paymob (placeholder)</button>
+      </div>
       <p class="muted">Fulfillment: {{ order.fulfillment_type.replace('_',' ') }}{% if order.scheduled_at %} · scheduled {{ order.scheduled_at }}{% endif %}</p>
       {% if order.shipping_address %}<p class="muted">Ship to: {{ order.shipping_address }}</p>{% endif %}
       <p class="muted">We will contact you about payment and fulfillment. Keep this page link (with your contact) to check the status later.</p>

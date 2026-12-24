@@ -118,6 +118,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/public/cart/update"): "public",
     ("POST", "/public/cart/remove"): "public",
     ("POST", "/public/checkout"): "public",
+    ("POST", "/paymob/checkout"): "unlock",
+    ("POST", "/api/paymob/webhook"): "public",
     ("POST", "/register"): "public",
     ("POST", "/forgot-password"): "public",
     ("POST", "/reset-password"): "public",
@@ -141,6 +143,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/admin"): "unlock",
     ("GET", "/admin/tenants"): "unlock",
     ("GET", "/admin/tenants/{slug}"): "unlock",
+    ("GET", "/admin/payments"): "unlock",
+    ("GET", "/admin/commission"): "unlock",
     # ── Unlock-gated mutations (no RBAC permission attached) ───────────
     ("POST", "/api/saas/tenants"): "unlock",
     ("POST", "/api/demo/reset"): "unlock",
@@ -293,6 +297,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/settings/subscription"): "unlock",
     ("POST", "/settings/subscription/billing-email"): "unlock+permission:settings.manage",
     ("POST", "/settings/subscription/upgrade"): "unlock+permission:settings.manage",
+    ("GET", "/settings/payouts"): "unlock",
+    ("POST", "/settings/payouts"): "unlock+permission:settings.manage",
 }
 
 

@@ -7243,6 +7243,22 @@ def record_payment(
         )
     if created:
         _audit("payment_record", "payment", pid, f"{amount} via {method}")
+        try:
+            from .. import tenant as _tenant_mod
+
+            _tid = _tenant_mod.get_current_tenant_id()
+        except Exception:
+            _tid = "local-default"
+        try:
+            cents = int(round(float(amount or 0) * 100))
+        except Exception:
+            cents = 0
+        try:
+            from . import commission as _commission
+
+            _commission.record_revenue_entry(_tid, "payment", pid, cents, method)
+        except Exception:
+            pass
     return pid
 
 

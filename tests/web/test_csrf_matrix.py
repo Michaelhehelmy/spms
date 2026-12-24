@@ -19,7 +19,9 @@ from tests.web.conftest import set_session
 
 # (method, path) -> reason it is not exercised by the tokenless matrix.
 # Empty today: every mutating route goes through the CSRF middleware.
-CSRF_EXEMPT: dict[tuple[str, str], str] = {}
+CSRF_EXEMPT: dict[tuple[str, str], str] = {
+    ("POST", "/api/paymob/webhook"): "Paymob unauthenticated webhook callback (HMAC-verified).",
+}
 
 # Routes allowed to answer something other than 400 for a tokenless request.
 # Empty today: the CSRF middleware runs before auth/routing for every mutation.

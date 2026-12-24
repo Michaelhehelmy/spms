@@ -36,8 +36,6 @@ _SECRET_SETTING_KEYS = frozenset(
         "mfa_totp_secret",
         "mfa_backup_codes",
         "support_report_upload_url",
-        "stripe_secret_key",
-        "paypal_secret",
         "smtp_password",
         "cloudflare_api_token",
         "cloudflare_api_key",

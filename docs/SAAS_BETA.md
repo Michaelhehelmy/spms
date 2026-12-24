@@ -32,10 +32,11 @@ current hosted launch state, SLOs and go/no-go gates see
       (`TERMS_OF_SERVICE.template.md`, `PRIVACY_POLICY.template.md`,
       `DATA_PROCESSING_AGREEMENT.template.md`); every `[BRACKET]` needs the
       operator's facts and a lawyer's review before publishing.
-- [ ] **Billing records**: no payment gateway by design; define manual
-      invoicing/collection and who can change `plan_name` (admins can now
-      update a tenant's plan from `/saas/tenants`; changes are reflected in
-      entitlement checks).
+- [ ] **Billing records**: Paymob is an optional, env-gated integration
+      (`PAYMOB_*`); when disabled, manual payments remain fallback. Define
+      manual invoicing/collection and who can change `plan_name` (admins can
+      now update a tenant's plan from `/saas/tenants`; changes are reflected
+      in entitlement checks).
 - [ ] **Abuse controls**: monitored registration limits, email-domain
       allow/deny if needed, takedown process.
 - [ ] **Support SLA and channels**: published hours, escalation, status page.

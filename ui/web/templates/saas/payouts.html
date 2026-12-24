@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "partials/ui.html" import page_header %}
+{% block content %}
+{{ page_header('Payout settings', 'Configure where payouts for this workspace are sent.') }}
+
+{% set ps = payout_settings or payout or {} %}
+
+<div class="panel">
+  <h3>Current payout destination</h3>
+  <div class="table-wrap">
+    <table>
+      <tr><th>Workspace</th><td><code>{{ tenant_key }}</code></td></tr>
+      <tr><th>Destination type</th><td>{{ ps.get('destination_type') or '—' }}</td></tr>
+      <tr><th>Currency</th><td>{{ ps.get('currency') or '—' }}</td></tr>
+      <tr><th>Active</th><td>{{ 'yes' if ps.get('active') else 'no' }}</td></tr>
+      <tr><th>Details</th><td><pre style="white-space:pre-wrap;margin:0">{{ details_json }}</pre></td></tr>
+    </table>
+  </div>
+</div>
+
+<div class="panel">
+  <h3>Update payout destination</h3>
+  <p class="muted">Provide a destination type (e.g. bank, wallet) and the details as JSON.</p>
+  <form method="post" action="/settings/payouts">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+    <label>Destination type
+      <input type="text" name="destination_type" value="{{ ps.get('destination_type') or '' }}" placeholder="bank"/>
+    </label>
+    <label>Currency
+      <input type="text" name="currency" value="{{ ps.get('currency') or 'EGP' }}" placeholder="EGP"/>
+    </label>
+    <label>Details (JSON)
+      <textarea name="details" rows="6" style="width:100%">{{ details_json }}</textarea>
+    </label>
+    <label style="display:block;margin-top:8px">
+      <input type="checkbox" name="active" value="1" {% if ps.get('active', 1) %}checked{% endif %}/> Active
+    </label>
+    <button style="margin-top:8px">Save payout settings</button>
+  </form>
+</div>
+{% endblock %}

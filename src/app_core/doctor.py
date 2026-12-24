@@ -40,6 +40,12 @@ _EXPECTED_TABLES = [
     "audit_log",
     "app_metadata",
     "assistant_feedback",
+    "revenue_entries",
+    "commission_invoices",
+    "payouts",
+    "tenant_payment_settings",
+    "tenant_payout_settings",
+    "tenant_subscriptions",
 ]
 
 

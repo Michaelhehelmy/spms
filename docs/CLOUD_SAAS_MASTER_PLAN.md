@@ -183,13 +183,13 @@ Users/Browsers
 4. **Validate with integrity/doctor checks** before cutover.
 5. **Run dual-write/read verification** only where safe; prefer staged migration with checksums/counts.
 
-## 10) Subscription and entitlement enforcement (no payment gateway)
+## 10) Subscription and entitlement enforcement (Paymob optional, env-gated)
 
 ### 10.1 Billing components
 
-- **No external payment gateway / no Stripe:** backend management is not a payment processor; guests pay the manager; payment entries are manual; no payment webhook. Cloudflare is not the billing system of record.
-- **Plans/prices:** backend subscription plan/entitlement definitions only; no external payment provider price IDs.
-- **No payment webhook:** no Stripe or similar payment gateway; entitlement changes are administered/backend-authoritative.
+- **Payment gateway (optional, env-gated):** Paymob may be enabled via `PAYMOB_*` environment variables for hosted payments/payouts. When disabled, manual payments remain fallback. Backend management is not a payment processor; guests pay the manager; payment entries are manual; no payment webhook is required. Cloudflare is not the billing system of record.
+- **Plans/prices:** backend subscription plan/entitlement definitions only; optional Paymob integration/price IDs are env-gated and not required.
+- **No required payment webhook:** entitlement changes are administered/backend-authoritative; optional Paymob webhooks are verified via `PAYMOB_HMAC_SECRET` when enabled.
 - **Customer portal:** upgrade/downgrade/cancel/payment method.
 
 ### 10.2 Entitlement enforcement points

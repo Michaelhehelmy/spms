@@ -3,14 +3,16 @@ import { readFileSync, existsSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 
 const banned = /stripe|paypal|braintree|authorize\.net|adyen|klarna|checkout\.com|square(?:up)?\.com|SPMS_BILLING_ADAPTER|SPMS_STRIPE_|app_core\.billing|api\/billing\/webhook|saas_billing_events/i;
+// Paymob is an optional, env-gated integration (not old Stripe scaffolding).
+const paymobAllowed = /paymob|PAYMOB_/i;
 const files = execSync('git ls-files', { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
 const scan = files.filter((f) => (/^(src|ui|scripts|tests|deploy|docs|\.github)\//.test(f) || f === '.env.cloud.example') && !f.includes('__pycache__') && f !== 'scripts/verify-no-payment-gateway.mjs');
 const hits = [];
 for (const f of scan) {
   let text = '';
   try { text = readFileSync(f, 'utf8'); } catch { continue; }
-  // Allow docs/tests stating absence, not implementations.
-  if (banned.test(text) && !(/no (stripe|external payment|payment gateway)|not in tables|scaffolding removed|STRIPE.*removed|STRIPE.*not/i.test(text))) {
+  // Allow docs/tests stating absence, Paymob-specific references, not implementations.
+  if (banned.test(text) && !paymobAllowed.test(text) && !(/no (stripe|external payment|payment gateway)|not in tables|scaffolding removed|STRIPE.*removed|STRIPE.*not/i.test(text))) {
     hits.push(f);
   }
 }

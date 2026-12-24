@@ -653,3 +653,96 @@ async def admin_tenant_backup(request: Request, slug: str):
     except Exception as exc:
         _audit("tenant_backup_failed", key, str(exc))
         return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+# ── Commission & payouts dashboard ───────────────────────────────────────
+
+
+def _admin_payments_context(request: Request) -> dict[str, Any]:
+    invoice_status = str(request.query_params.get("invoice_status") or "").strip() or None
+    payout_status = str(request.query_params.get("payout_status") or "").strip() or None
+    tenant_filter = str(request.query_params.get("tenant") or "").strip() or None
+
+    # Platform-wide aggregation: commission invoices and payouts live in each
+    # tenant's own database, so walk every provisioned tenant (and the control
+    # plane) under its tenant context.
+    keys: list[str] = []
+    if tenant_filter:
+        keys.append(tenant_filter)
+    else:
+        keys.append(tenant.DEFAULT_TENANT_ID)
+        try:
+            for row in tenant.list_tenants(limit=1000) or []:
+                k = str(row.get("tenant_key") or "").strip()
+                if k and k not in keys:
+                    keys.append(k)
+        except Exception:
+            pass
+
+    invoices: list[dict[str, Any]] = []
+    payouts_list: list[dict[str, Any]] = []
+    for key in keys:
+        try:
+            with tenant.tenant_context(key):
+                try:
+                    invoices.extend(
+                        services.commission.list_commission_invoices(status=invoice_status)
+                    )
+                except Exception:
+                    pass
+                try:
+                    payouts_list.extend(
+                        services.payouts.list_payouts(status=payout_status)
+                    )
+                except Exception:
+                    pass
+        except Exception:
+            continue
+
+    invoices.sort(key=lambda r: int((r or {}).get("id") or 0), reverse=True)
+    payouts_list.sort(key=lambda r: int((r or {}).get("id") or 0), reverse=True)
+
+    # Optional status filter for payouts when a single combined status was given.
+    combined_status = str(request.query_params.get("status") or "").strip()
+    if combined_status:
+        invoices = [inv for inv in invoices if str((inv or {}).get("status") or "").lower() == combined_status.lower()]
+        payouts_list = [p for p in payouts_list if str((p or {}).get("status") or "").lower() == combined_status.lower()]
+
+    invoice_total_cents = sum(int((inv or {}).get("amount_cents") or 0) for inv in invoices)
+    payout_total_cents = sum(int((p or {}).get("amount_cents") or 0) for p in payouts_list)
+
+    def _count(rows):
+        out: dict[str, int] = {}
+        for row in rows:
+            value = str((row or {}).get("status") or "unknown").strip().lower() or "unknown"
+            out[value] = out.get(value, 0) + 1
+        return dict(sorted(out.items()))
+
+    return {
+        "title": "Payments — Commission & Payouts",
+        "commission_invoices": invoices,
+        "invoices": invoices,
+        "payouts": payouts_list,
+        "invoice_count": len(invoices),
+        "payout_count": len(payouts_list),
+        "invoice_total": invoice_total_cents / 100.0,
+        "invoice_total_cents": invoice_total_cents,
+        "payout_total": payout_total_cents / 100.0,
+        "payout_total_cents": payout_total_cents,
+        "invoices_by_status": _count(invoices),
+        "payouts_by_status": _count(payouts_list),
+        "tenant_filter": tenant_filter or "",
+        "status_filter": invoice_status or combined_status or "",
+    }
+
+
+@router.get("/admin/payments")
+def admin_payments(request: Request):
+    _require_platform_admin(request)
+    return _page(request, "admin/payments.html", _admin_payments_context(request))
+
+
+@router.get("/admin/commission")
+def admin_commission(request: Request):
+    _require_platform_admin(request)
+    return _page(request, "admin/commission.html", _admin_payments_context(request))

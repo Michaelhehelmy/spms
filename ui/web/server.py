@@ -217,6 +217,13 @@ _ADMIN_HOST_EXACT_PATHS = frozenset(
         # Assistant page: the platform UI for model/training tools.
         "/assistant",
         "/assistant/state",
+        # Assistant chat endpoints used by the assistant page's htmx forms.
+        "/assistant/ask",
+        "/assistant/clear",
+        "/assistant/writes-toggle",
+        "/assistant/feedback",
+        "/assistant/action/confirm",
+        "/assistant/action/cancel",
     }
 )
 # Prefixes the admin host serves: console, assets, probes, and the legacy
@@ -401,6 +408,9 @@ def _cloudflare_access_exempt(path: str) -> bool:
     # still enforced by the host-routing guard.
     if p == "/public" or p.startswith("/public/") or p.startswith("/api/public/"):
         return True
+    # Paymob webhooks are unauthenticated callbacks.
+    if p == "/api/paymob/webhook" or p.startswith("/api/paymob/"):
+        return True
     return False
 
 
@@ -438,6 +448,8 @@ def _app_unlock_exempt(path: str) -> bool:
     # the single-password app gate does not apply. Nothing is mounted here
     # unless SPMS_MCP_HTTP_TOKEN is configured.
     if p == "/mcp" or p.startswith("/mcp/"):
+        return True
+    if p == "/api/paymob/webhook" or p.startswith("/api/paymob/"):
         return True
     return p.startswith(("/static/", "/public", "/api/public/", "/media/"))
 
@@ -900,7 +912,8 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             # (enforced by the router on every route), not a browser session,
             # so they carry no CSRF token and must not be blocked here.
             _is_mcp_path = path == "/mcp" or path.startswith("/mcp/")
-            if path not in ("/health", "/healthz") and not _is_mcp_path:
+            _is_paymob_webhook_path = path == "/api/paymob/webhook" or path.startswith("/api/paymob/webhook")
+            if path not in ("/health", "/healthz") and not _is_mcp_path and not _is_paymob_webhook_path:
                 try:
                     ct = (request.headers.get("content-type") or "").lower()
                     token = request.headers.get("x-csrf-token")
@@ -1174,11 +1187,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         # most for this app (frame-ancestors, object-src, base-uri, form-action) stay strict.
         "Content-Security-Policy": (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://static.cloudflareinsights.com; "
             "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: https:; "
             "font-src 'self' data:; "
-            "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com; "
+            "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://static.cloudflareinsights.com https://cloudflareinsights.com; "
             "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
         ),
     }
@@ -1219,6 +1232,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         guests,
         housekeeping,
         orders,
+        paymob,
         pos_inventory,
         public_pages,
         reports_analytics,
@@ -1232,6 +1246,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
     app.include_router(guests.router)
     app.include_router(pos_inventory.router)
     app.include_router(orders.router)
+    app.include_router(paymob.router)
     app.include_router(housekeeping.router)
     app.include_router(accounting.router)
     app.include_router(reports_analytics.router)

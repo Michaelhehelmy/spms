@@ -1,0 +1,97 @@
+{% extends "admin/base_admin.html" %}
+{% block title %}{{ title or 'Payments — Commission & Payouts' }}{% endblock %}
+{% block heading %}Payments — Commission & Payouts{% endblock %}
+{% block content %}
+<p class="muted small">Platform-wide commission invoices and payout activity.</p>
+
+<div class="admin-cards">
+  <div class="panel">
+    <div class="muted">Commission invoices</div>
+    <div class="stat">{{ invoice_count }}</div>
+    <div class="muted small">Total {{ "%.2f"|format(invoice_total or 0) }}</div>
+    <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap">
+      {% for status, count in invoices_by_status.items() %}
+      <span class="badge">{{ status }}: {{ count }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="panel">
+    <div class="muted">Payouts</div>
+    <div class="stat">{{ payout_count }}</div>
+    <div class="muted small">Total {{ "%.2f"|format(payout_total or 0) }}</div>
+    <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap">
+      {% for status, count in payouts_by_status.items() %}
+      <span class="badge">{{ status }}: {{ count }}</span>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<h3 class="admin-section">Commission invoices</h3>
+{% if commission_invoices %}
+<table class="table" style="width:100%">
+  <thead>
+    <tr>
+      <th>ID</th>
+      <th>Tenant</th>
+      <th>Invoice #</th>
+      <th>Period</th>
+      <th>Amount</th>
+      <th>Status</th>
+      <th>Due</th>
+      <th>Provider</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for inv in commission_invoices %}
+    <tr>
+      <td>{{ inv.id }}</td>
+      <td>{{ inv.tenant_id }}</td>
+      <td>{{ inv.invoice_number }}</td>
+      <td>{{ inv.period_start }} → {{ inv.period_end }}</td>
+      <td class="num">{{ "%.2f"|format(inv.amount or 0) }}</td>
+      <td><span class="badge {% if inv.status == 'paid' %}ok{% elif inv.status in ('overdue','failed') %}err{% elif inv.status in ('billed','processing') %}warn{% else %}muted{% endif %}">{{ inv.status }}</span></td>
+      <td>{{ inv.due_at or '' }}</td>
+      <td>{{ inv.provider_invoice_id or '' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="muted small">No commission invoices recorded.</div>
+{% endif %}
+
+<h3 class="admin-section">Payouts</h3>
+{% if payouts %}
+<table class="table" style="width:100%">
+  <thead>
+    <tr>
+      <th>ID</th>
+      <th>Tenant</th>
+      <th>Type</th>
+      <th>Amount</th>
+      <th>Status</th>
+      <th>Method</th>
+      <th>Provider</th>
+      <th>Requested</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for p in payouts %}
+    <tr>
+      <td>{{ p.id }}</td>
+      <td>{{ p.tenant_id }}</td>
+      <td>{{ p.payout_type }}</td>
+      <td class="num">{{ "%.2f"|format(p.amount or 0) }}</td>
+      <td><span class="badge {% if p.status == 'paid' %}ok{% elif p.status in ('failed','overdue') %}err{% elif p.status in ('processing','pending') %}warn{% else %}muted{% endif %}">{{ p.status }}</span></td>
+      <td>{{ p.method }}</td>
+      <td>{{ p.provider_payout_id or p.reference or '' }}</td>
+      <td>{{ p.requested_at or p.created_at or '' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="muted small">No payouts recorded.</div>
+{% endif %}
+{% endblock %}

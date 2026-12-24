@@ -111,6 +111,14 @@ jobs:
           SPMS_R2_SECRET_ACCESS_KEY: ${{ secrets.SPMS_R2_SECRET_ACCESS_KEY }}
           SPMS_METRICS_TOKEN: ${{ secrets.SPMS_METRICS_TOKEN }}
           SPMS_MCP_HTTP_TOKEN: ${{ secrets.SPMS_MCP_HTTP_TOKEN }}
+          PAYMOB_API_KEY: ${{ secrets.PAYMOB_API_KEY }}
+          PAYMOB_SECRET_KEY: ${{ secrets.PAYMOB_SECRET_KEY }}
+          PAYMOB_PUBLIC_KEY: ${{ secrets.PAYMOB_PUBLIC_KEY }}
+          PAYMOB_HMAC_SECRET: ${{ secrets.PAYMOB_HMAC_SECRET }}
+          PAYMOB_BASE_URL: ${{ secrets.PAYMOB_BASE_URL }}
+          PAYMOB_REGION: ${{ secrets.PAYMOB_REGION }}
+          PAYMOB_PAYOUT_ENABLED: ${{ secrets.PAYMOB_PAYOUT_ENABLED }}
+          PAYMOB_MOTO_INTEGRATION_ID: ${{ secrets.PAYMOB_MOTO_INTEGRATION_ID }}
         run: |
           set -euo pipefail
           key_file="$(cat "$RUNNER_TEMP/spms_key_path")"
@@ -121,7 +129,10 @@ jobs:
             for name in \
               SPMS_R2_ENDPOINT_URL SPMS_R2_BUCKET SPMS_R2_REGION \
               SPMS_R2_ACCESS_KEY_ID SPMS_R2_SECRET_ACCESS_KEY \
-              SPMS_METRICS_TOKEN SPMS_MCP_HTTP_TOKEN; do
+              SPMS_METRICS_TOKEN SPMS_MCP_HTTP_TOKEN \
+              PAYMOB_API_KEY PAYMOB_SECRET_KEY PAYMOB_PUBLIC_KEY \
+              PAYMOB_HMAC_SECRET PAYMOB_BASE_URL PAYMOB_REGION \
+              PAYMOB_PAYOUT_ENABLED PAYMOB_MOTO_INTEGRATION_ID; do
               value="${!name:-}"
               [ -n "$value" ] || continue
               case "$value" in

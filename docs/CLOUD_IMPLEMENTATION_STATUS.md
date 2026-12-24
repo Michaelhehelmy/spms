@@ -28,7 +28,7 @@ implementation in this repository.
   job worker runtime, per-tenant R2 backup upload/restore, verified Postgres
   migration execute path, signup/email-verification/approval/password-reset
   flows, 2FA and encrypted session cookies. Remaining: legal/compliance,
-  production email, scale-out (no external payment gateway by design).
+  production email, scale-out (Paymob optional/env-gated; manual payments remain fallback).
 - **Local/self-hosted mode:** ✅ Preserved as default (`SPMS_MODE=local`,
   SQLite, `--workers 1`).
 
@@ -90,7 +90,7 @@ Runbook: [runbooks/HOSTED_DEPLOYMENT.md](runbooks/HOSTED_DEPLOYMENT.md).
 
 | Criterion | Status | Notes |
 |---|---:|---|
-| New tenant can sign up, subscribe, access only their tenant data | ✅/🟡 | Signup + verification + approval + provisioning + file-per-tenant isolation implemented; subscription is manual (no payment gateway); hosted rehearsal pending. |
+| New tenant can sign up, subscribe, access only their tenant data | ✅/🟡 | Signup + verification + approval + provisioning + file-per-tenant isolation implemented; subscription is manual by default (Paymob optional/env-gated; manual payments remain fallback); hosted rehearsal pending. |
 | Rooms/POS/users/storage/assistant limits enforced in backend and tested | ✅ | Service-layer checks across resources; plan-aware features; tests in `tests/test_saas_entitlements_wiring.py`, `tests/test_entitlements_coverage.py`. |
 | Files/exports/backups in R2/object storage with tenant scoping | ✅ | Tenant-prefixed keys on write mirrors, presigned URLs, per-tenant backup upload/restore (bucket provisioning external). |
 | Backup and restore drill passes for a test tenant | 🟡 | Automated drill (`tests/test_restore_drill.py`) + tenant backup roundtrip tests pass in CI; **operational drill on a real host with measured RTO is pending**. |

@@ -33,6 +33,8 @@
       <span class="badge {% if t.status == 'active' %}ok{% elif t.status == 'suspended' %}warn{% elif t.status == 'rejected' %}err{% endif %}">{{ t.status }}</span>
       <span class="badge">{{ plan.get('label') or t.plan_name }}</span>
       <span class="badge {% if sub.get('status') in ('past_due', 'canceled') %}warn{% else %}muted{% endif %}">subscription: {{ sub.get('status') or 'active' }}</span>
+      <span class="badge muted">payment: {{ sub.get('payment_status') or 'n/a' }}</span>
+      <span class="badge muted">commission: {{ sub.get('commission_status') or 'n/a' }}</span>
       {% if u.get('over_limit') %}<span class="badge err">over limit: {{ u.get('over_limit') | join(', ') }}</span>{% endif %}
     </summary>
 
@@ -86,6 +88,15 @@
           <button>Update subscription</button>
           <p class="muted" style="margin:6px 0 0">past_due/canceled remove quota and gated features in hosted modes. Empty billing email/trial clears the field.</p>
         </form>
+      </div>
+
+      <div>
+        <h3>Payment &amp; commission (Paymob)</h3>
+        <p>
+          Payment status: <span class="badge {% if sub.get('payment_status') in ('failed', 'past_due', 'canceled') %}warn{% else %}muted{% endif %}">{{ sub.get('payment_status') or 'not configured' }}</span>
+          · Commission: <span class="badge muted">{{ sub.get('commission_status') or 'n/a' }}</span>
+        </p>
+        <p class="muted" style="margin:6px 0 0">Paymob payment/commission tracking placeholder (admin view).</p>
       </div>
 
       <div>
