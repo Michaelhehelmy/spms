@@ -170,14 +170,14 @@ def set_tenant_payout_settings(
         )
         if existing:
             conn.execute(
-                f"""UPDATE tenant_payout_settings
+                """UPDATE tenant_payout_settings
                     SET destination_type=?, details_json=?, currency=?, active=?, updated_at=?
                     WHERE tenant_id=?""",
                 (dtype, details_json, str(cur_currency or "EGP"), cur_active, _now(), tid),
             )
         else:
             conn.execute(
-                f"""INSERT INTO tenant_payout_settings
+                """INSERT INTO tenant_payout_settings
                     (tenant_id, destination_type, details_json, currency, active, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (tid, dtype, details_json, str(cur_currency or "EGP"), cur_active, _now(), _now()),

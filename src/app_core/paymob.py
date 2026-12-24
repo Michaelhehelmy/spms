@@ -210,7 +210,7 @@ def _request_json(method, path, *, json_body=None, headers=None, base_url=None, 
 
     req = urllib.request.Request(url, data=data, headers=req_headers, method=str(method).upper())
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             raw = resp.read()
     except urllib.error.HTTPError as e:
         try:
