@@ -10,21 +10,27 @@ from ui.web.rendering import render
 router = APIRouter()
 
 
+def _is_unlocked(request: Request) -> bool:
+    try:
+        from ui.web import deps
+
+        return bool(deps.is_unlocked(request))
+    except Exception:
+        return False
+
+
 @router.get("/")
 def dashboard(request: Request, day: str | None = None):
     if not services.is_branding_configured():
         from fastapi.responses import RedirectResponse
 
         return RedirectResponse(url="/setup", status_code=303)
-    # Custom-domain/alias hosts are the tenant's public face: send root
-    # visitors to the public page when enabled (operator subdomains that
-    # resolve via slug/header keep serving the app dashboard).
+    # Tenant hosts: when the public page is enabled, locked (anonymous)
+    # visitors land on the public site; unlocked owners get the dashboard.
     try:
-        _host = str(request.headers.get("host") or "").strip().lower().split(":", 1)[0]
         if (
             str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
-            and tenant.resolve_tenant_alias(request.headers.get("host"))
-            and not _host.startswith("spms.")
+            and not _is_unlocked(request)
         ):
             from fastapi.responses import RedirectResponse
 
@@ -50,3 +56,17 @@ def dashboard(request: Request, day: str | None = None):
         "in_house": ops.get("in_house", []),
     }
     return render(request, "dashboard.html", ctx)
+
+
+@router.get("/spms")
+def spms_entry(request: Request):
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse(url="/", status_code=302)
+
+
+@router.get("/spms/{path:path}")
+def spms_path_entry(path: str):
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse(url="/" + path, status_code=302)
