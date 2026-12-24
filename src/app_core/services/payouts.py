@@ -79,8 +79,8 @@ def _select_dicts(conn, sql: str, params: tuple = ()) -> list[dict]:
 def apply_payouts_schema(conn) -> None:
     """Create the additive tenant payout settings table (idempotent)."""
     conn.execute(
-        f"""
-        CREATE TABLE IF NOT EXISTS {PAYOUT_SETTINGS_TABLE} (
+        """
+        CREATE TABLE IF NOT EXISTS tenant_payout_settings (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             tenant_id TEXT NOT NULL UNIQUE,
             destination_type TEXT NOT NULL DEFAULT '',
@@ -93,7 +93,7 @@ def apply_payouts_schema(conn) -> None:
         """
     )
     conn.execute(
-        f"CREATE INDEX IF NOT EXISTS idx_{PAYOUT_SETTINGS_TABLE}_tenant ON {PAYOUT_SETTINGS_TABLE}(tenant_id)"
+        "CREATE INDEX IF NOT EXISTS idx_tenant_payout_settings_tenant ON tenant_payout_settings(tenant_id)"
     )
 
 
@@ -139,7 +139,7 @@ def get_tenant_payout_settings(tenant_id: Any = None) -> dict | None:
     conn = db.connect()
     row = _select_one(
         conn,
-        f"SELECT * FROM {PAYOUT_SETTINGS_TABLE} WHERE tenant_id=?",
+        "SELECT * FROM tenant_payout_settings WHERE tenant_id=?",
         (tid,),
     )
     return _settings_row_to_dict(row)
@@ -168,19 +168,19 @@ def set_tenant_payout_settings(
     with db.transaction() as conn:
         existing = _select_one(
             conn,
-            f"SELECT id FROM {PAYOUT_SETTINGS_TABLE} WHERE tenant_id=?",
+            "SELECT id FROM tenant_payout_settings WHERE tenant_id=?",
             (tid,),
         )
         if existing:
             conn.execute(
-                f"""UPDATE {PAYOUT_SETTINGS_TABLE}
+                f"""UPDATE tenant_payout_settings
                     SET destination_type=?, details_json=?, currency=?, active=?, updated_at=?
                     WHERE tenant_id=?""",
                 (dtype, details_json, str(cur_currency or "EGP"), cur_active, _now(), tid),
             )
         else:
             conn.execute(
-                f"""INSERT INTO {PAYOUT_SETTINGS_TABLE}
+                f"""INSERT INTO tenant_payout_settings
                     (tenant_id, destination_type, details_json, currency, active, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (tid, dtype, details_json, str(cur_currency or "EGP"), cur_active, _now(), _now()),
