@@ -79,24 +79,24 @@ class CommissionInvoiceHandle(int):
 
     def __new__(cls, invoice_id, data=None):
         obj = super().__new__(cls, int(invoice_id))
-        obj._data = dict(data or {})
-        obj._data.setdefault("id", int(invoice_id))
-        obj._data.setdefault("invoice_id", int(invoice_id))
+        obj._data = dict(data or {})  # type: ignore[attr-defined]
+        obj._data.setdefault("id", int(invoice_id))  # type: ignore[attr-defined]
+        obj._data.setdefault("invoice_id", int(invoice_id))  # type: ignore[attr-defined]
         return obj
 
     def __getitem__(self, key):
         if isinstance(key, str):
-            if key in self._data:
-                return self._data[key]
+            if key in self._data:  # type: ignore[attr-defined]
+                return self._data[key]  # type: ignore[attr-defined]
             # Common aliases.
             aliases = {
-                "invoice": self._data.get("id"),
-                "pk": self._data.get("id"),
+                "invoice": self._data.get("id"),  # type: ignore[attr-defined]
+                "pk": self._data.get("id"),  # type: ignore[attr-defined]
             }
             if key in aliases:
                 return aliases[key]
             raise KeyError(key)
-        return super().__getitem__(key)
+        raise KeyError(key)
 
     def get(self, key, default=None):
         try:
@@ -105,16 +105,16 @@ class CommissionInvoiceHandle(int):
             return default
 
     def keys(self):
-        return self._data.keys()
+        return self._data.keys()  # type: ignore[attr-defined]
 
     def values(self):
-        return self._data.values()
+        return self._data.values()  # type: ignore[attr-defined]
 
     def items(self):
-        return self._data.items()
+        return self._data.items()  # type: ignore[attr-defined]
 
     def to_dict(self):
-        return dict(self._data)
+        return dict(self._data)  # type: ignore[attr-defined]
 
     @property
     def id(self):
@@ -275,7 +275,7 @@ def _norm_invoice_id(value: Any) -> int:
     if isinstance(value, (list, tuple)) and value:
         value = value[0]
     # CommissionInvoiceHandle subclasses int; int() works.
-    return int(value)
+    return int(value)  # type: ignore[arg-type]
 
 
 def _looks_int(value: Any) -> bool:

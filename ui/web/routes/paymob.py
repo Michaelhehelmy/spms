@@ -25,8 +25,10 @@ def _metadata(payload: Any) -> dict:
         (payload.get("data") or {}).get("metadata") if isinstance(payload.get("data"), dict) else None,
         (payload.get("obj") or {}).get("metadata") if isinstance(payload.get("obj"), dict) else None,
     ]
-    obj = payload.get("obj") if isinstance(payload.get("obj"), dict) else {}
-    order = obj.get("order") if isinstance(obj.get("order"), dict) else {}
+    raw_obj = payload.get("obj")
+    obj = raw_obj if isinstance(raw_obj, dict) else {}
+    raw_order = obj.get("order") if isinstance(obj, dict) else None
+    order = raw_order if isinstance(raw_order, dict) else {}
     candidates.append(order.get("metadata") if isinstance(order, dict) else None)
     for cand in candidates:
         if isinstance(cand, dict):
@@ -129,7 +131,10 @@ async def paymob_checkout(request: Request):
     if order_id and amount_cents is None:
         try:
             order = services.get_web_order(int(order_id))
-            total = order.get("total_cents") or order.get("total")
+            if isinstance(order, dict):
+                total = order.get("total_cents") or order.get("total")
+            else:
+                total = None
             if total is not None:
                 amount_cents = int(total)
         except Exception:

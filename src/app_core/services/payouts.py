@@ -9,10 +9,7 @@ from typing import Any
 
 from .. import db
 
-try:
-    from .. import paymob
-except Exception:  # pragma: no cover - defensive
-    import paymob  # type: ignore
+from app_core import paymob  # type: ignore[reportMissingImports]
 
 logger = logging.getLogger(__name__)
 
@@ -425,7 +422,7 @@ def handle_payout_callback(payload: Any) -> dict:
                     break
     if data.get("id") not in (None, "") and not provider_id:
         try:
-            internal_id = int(data.get("id"))
+            internal_id = int(data.get("id"))  # type: ignore[arg-type]
         except (TypeError, ValueError):
             internal_id = None
 

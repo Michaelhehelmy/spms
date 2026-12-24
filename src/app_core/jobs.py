@@ -1368,7 +1368,6 @@ def default_job_handlers() -> dict[str, Callable[[Job], Any]]:
     _BASIC_TENANT_PLANS = {"", "basic", "local_free", "starter", "demo", "free", "trial", "basic (commission)"}
 
     def _commission_monthly_billing(job: Job) -> list[Any]:
-        import os
         from datetime import datetime, timezone
 
         from . import tenant as _tenant
