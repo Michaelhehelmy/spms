@@ -20,9 +20,11 @@ def dashboard(request: Request, day: str | None = None):
     # visitors to the public page when enabled (operator subdomains that
     # resolve via slug/header keep serving the app dashboard).
     try:
+        _host = str(request.headers.get("host") or "").strip().lower().split(":", 1)[0]
         if (
             str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
             and tenant.resolve_tenant_alias(request.headers.get("host"))
+            and not _host.startswith("spms.")
         ):
             from fastapi.responses import RedirectResponse
 
