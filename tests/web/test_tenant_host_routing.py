@@ -36,15 +36,16 @@ def test_host_alias_to_default_tenant_is_served(client, host_routing, monkeypatc
 
     monkeypatch.setenv(
         tenant.TENANT_HOST_ALIASES_ENV,
-        "acacia.spmsos.com=local-default,spmsos.acaciacamp.com=local-default",
+        "spmsos.acaciacamp.com=local-default",
     )
-    # Alias hosts never serve the app UI: root 404s while the public page is
-    # disabled, and redirects to /public once it is enabled.
-    for host in ("acacia.spmsos.com", "spmsos.acaciacamp.com"):
+    # Custom-domain alias hosts never serve the app UI: root 404s while the
+    # public page is disabled, and redirects to /public once it is enabled.
+    # (Aliases under the base domain, e.g. acacia.spmsos.com, serve the app.)
+    for host in ("spmsos.acaciacamp.com",):
         r = client.get("/", headers={"Host": host}, follow_redirects=False)
         assert r.status_code == 404, host
     services.set_setting("public_page_enabled", "true")
-    for host in ("acacia.spmsos.com", "spmsos.acaciacamp.com"):
+    for host in ("spmsos.acaciacamp.com",):
         r = client.get("/", headers={"Host": host}, follow_redirects=False)
         assert r.status_code == 303, host
         assert r.headers.get("location") == "/public", host
