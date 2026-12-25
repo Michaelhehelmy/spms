@@ -39,44 +39,43 @@ jobs:
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    environment: oracle
     steps:
       - name: Validate SSH secrets
         env:
-          PROD_DEPLOY_SSH_HOST: ${{ secrets.PROD_DEPLOY_SSH_HOST }}
-          PROD_DEPLOY_SSH_USER: ${{ secrets.PROD_DEPLOY_SSH_USER }}
-          PROD_DEPLOY_SSH_KEY: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
-          PROD_DEPLOY_PATH: ${{ secrets.PROD_DEPLOY_PATH }}
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
           set -euo pipefail
-          for v in PROD_DEPLOY_SSH_HOST PROD_DEPLOY_SSH_USER PROD_DEPLOY_SSH_KEY PROD_DEPLOY_PATH; do
+          for v in DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_KEY DEPLOY_PATH; do
             if [ -z "${!v:-}" ]; then echo "Missing required secret: $v" >&2; exit 1; fi
           done
 
       - name: Prepare SSH key
         env:
-          PROD_DEPLOY_SSH_KEY: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
           set -euo pipefail
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           key_file="$RUNNER_TEMP/id_deploy"
-          printf '%s\n' "$PROD_DEPLOY_SSH_KEY" >"$key_file"
+          printf '%s\n' "$DEPLOY_SSH_KEY" >"$key_file"
           chmod 600 "$key_file"
           echo "$key_file" >"$RUNNER_TEMP/spms_key_path"
 
       - name: Reboot VM when requested
         if: github.event_name == 'workflow_dispatch' && inputs.reboot
         env:
-          PROD_DEPLOY_SSH_HOST: ${{ secrets.PROD_DEPLOY_SSH_HOST }}
-          PROD_DEPLOY_SSH_USER: ${{ secrets.PROD_DEPLOY_SSH_USER }}
-          PROD_DEPLOY_SSH_PORT: ${{ secrets.PROD_DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
         run: |
           set -uo pipefail
           key_file="$(cat "$RUNNER_TEMP/spms_key_path")"
-          port="${PROD_DEPLOY_SSH_PORT:-22}"
+          port="${DEPLOY_SSH_PORT:-22}"
           if ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes \
-            "${PROD_DEPLOY_SSH_USER}@${PROD_DEPLOY_SSH_HOST}" 'sudo -n reboot'; then
+            "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" 'sudo -n reboot'; then
             echo "Reboot requested"
           else
             echo "SSH disconnected or reboot command returned nonzero; checking reachability"
@@ -84,7 +83,7 @@ jobs:
           sleep 10
           for attempt in {1..30}; do
             if ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes \
-              "${PROD_DEPLOY_SSH_USER}@${PROD_DEPLOY_SSH_HOST}" true; then
+              "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" true; then
               echo "VM reachable after reboot attempt ${attempt}"
               break
             fi
@@ -92,14 +91,14 @@ jobs:
           done
           # Fail explicitly instead of deploying against a still-unreachable VM.
           ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes \
-            "${PROD_DEPLOY_SSH_USER}@${PROD_DEPLOY_SSH_HOST}" true
+            "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" true
 
       - name: Provision Oracle + deploy main
         env:
-          PROD_DEPLOY_SSH_HOST: ${{ secrets.PROD_DEPLOY_SSH_HOST }}
-          PROD_DEPLOY_SSH_USER: ${{ secrets.PROD_DEPLOY_SSH_USER }}
-          PROD_DEPLOY_PATH: ${{ secrets.PROD_DEPLOY_PATH }}
-          PROD_DEPLOY_SSH_PORT: ${{ secrets.PROD_DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
           DEPLOYMENT_MODE: ${{ inputs.deployment_mode || 'incremental' }}
           REPO_URL: ${{ env.REPO_URL }}
           # Optional hosted-deployment secrets. Empty/missing values are simply
@@ -141,7 +140,7 @@ jobs:
               printf '%s=%s\n' "$name" "$value"
             done
           } >"$secret_payload"
-          port="${PROD_DEPLOY_SSH_PORT:-22}"
+          port="${DEPLOY_SSH_PORT:-22}"
           # Optional deploy secrets travel over SSH stdin (never argv or logs)
           # to a root-only staging file that the remote bootstrap merges once,
           # only for keys absent from /etc/spms/spms.env.
@@ -149,10 +148,10 @@ jobs:
             stage_cmd='sudo -n mkdir -p /etc/spms && sudo -n chmod 700 /etc/spms'
             stage_cmd="$stage_cmd && sudo -n sh -c \"umask 077; cat > /etc/spms/spms.env.incoming && chmod 600 /etc/spms/spms.env.incoming\""
             ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes \
-              "${PROD_DEPLOY_SSH_USER}@${PROD_DEPLOY_SSH_HOST}" "$stage_cmd" <"$secret_payload"
+              "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" "$stage_cmd" <"$secret_payload"
           fi
           ssh -i "$key_file" -p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes \
-            "${PROD_DEPLOY_SSH_USER}@${PROD_DEPLOY_SSH_HOST}" bash -s -- "$PROD_DEPLOY_PATH" "$REPO_URL" "${DEPLOYMENT_MODE:-incremental}" <<'REMOTE'
+            "${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}" bash -s -- "$DEPLOY_PATH" "$REPO_URL" "${DEPLOYMENT_MODE:-incremental}" <<'REMOTE'
           set -euo pipefail
           repo="$1"
           repo_url="$2"
