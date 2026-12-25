@@ -154,7 +154,7 @@
     var wt = $('#pm-aw-writes-toggle', root);
     if(wt){ wt.checked = !!serverState.writes_enabled; }
 
-    $all('.pm-aw-confirm', root).forEach(function(btn){ btn.onclick = function(){ confirmPending(btn.getAttribute('data-action-id'), btn); }; });
+    $all('.pm-aw-confirm', root).forEach(function(btn){ btn.onclick = function(){ confirmPending(btn.getAttribute('data-action-id'), btn); }; btn.addEventListener('keydown', function(e){ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); confirmPending(btn.getAttribute('data-action-id'), btn); } }); });
     $all('.pm-aw-cancel', root).forEach(function(btn){ btn.onclick = function(){ cancelPending(btn.getAttribute('data-action-id')); }; });
     $all('.pm-aw-fb', root).forEach(function(btn){ btn.onclick = function(){ sendFeedback(btn.getAttribute('data-idx'), btn.getAttribute('data-rating')); }; });
   }
