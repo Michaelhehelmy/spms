@@ -2,12 +2,19 @@
 {% from "partials/ui.html" import page_header, subtabs, subtab_help %}
 {% block content %}
 {{ page_header('Settings / Branding', 'Configure property, branding, master data, maintenance, and updates. Protected actions require unlock/super password.') }}
+{% if admin_console %}<div class="flash info" style="margin-bottom:12px"><strong>Platform settings</strong> — these settings manage the entire SPMS app for all tenants. Changes here affect every tenant.</div>{% endif %}
+{% if admin_console %}
+{{ subtabs([
+  {'key':'updates','href':'/settings?tab=updates','label':'Updates & Health'}
+], active_tab, 'Platform settings sections') }}
+{% else %}
 {{ subtabs([
   {'key':'general','href':'/settings?tab=general','label':'General'},
   {'key':'data','href':'/settings?tab=data','label':'Seed & Data'},
   {'key':'rooms','href':'/settings?tab=rooms','label':'Rooms & Plans'},
   {'key':'updates','href':'/settings?tab=updates','label':'Updates & Health'}
 ], active_tab, 'Settings sections') }}
+{% endif %}
 
 {% if active_tab == 'updates' %}
 <div class="subtab-help">Check/apply app updates (data preserved), run backups, and access health/rate plans/users tools.</div>
@@ -88,7 +95,7 @@
 </div>
 {% endif %}
 
-{% elif active_tab == 'data' %}
+{% elif active_tab == 'data' and not admin_console %}
 <div class="subtab-help">First-time seed/master data, guarded demo presets, and settings reset (protected operations).</div>
 <details class="help-box"><summary>How to use Seed &amp; Data</summary><ul>
   <li><strong>Inventory CSV (easiest for barcodes/bulk items):</strong> download the inventory template or export current inventory CSV, fill all item fields (name/category/unit/cost/price/stock, SKU, barcode, barcode_type, track_batches, shelf_life_days, thresholds, supplier, active), then upload as CSV. Requires unlock + super password + <code>APPLY SEED CONFIG</code> and only works before operational data exists (pre-operational DB).</li>
@@ -170,7 +177,7 @@
   </div>
 </div>
 
-{% elif active_tab == 'rooms' %}
+{% elif active_tab == 'rooms' and not admin_console %}
 <div class="subtab-help">Manage rooms and access rate plans / health tools.</div>
 <p><a href="/settings/rate-plans">Manage Rate Plans</a> (add/edit/delete) · <a href="/settings/health">Ledger/Data Health Check</a></p>
 <div class="panel"><h3>Rooms (add / remove)</h3>
@@ -212,7 +219,7 @@
   {% endfor %}</table>
 </div>
 
-{% else %}{# general #}
+{% elif not admin_console %}{# general #}
 <div class="subtab-help">Branding, barcode/label configuration, backups, network/LAN access, and the settings catalog.</div>
 <details class="help-box"><summary>How to use General settings</summary><ul><li><strong>Branding:</strong> property name/tagline and loading animation.</li><li><strong>Barcode/label:</strong> configure in settings catalog below; test label printing if needed.</li><li><strong>Backup:</strong> create a backup now (preserves runtime data).</li><li><strong>Access/PWA:</strong> {% if is_local_mode %}run the server bound to <code>0.0.0.0</code> on a fixed port and use a stable LAN IP so installed PWAs can reconnect to the same URL.{% else %}use your workspace domain(s); see Access URLs below.{% endif %}</li><li><strong>Settings catalog:</strong> edit supported values (save requires unlock + super password).</li></ul></details>
 <div class="grid grid-2">
@@ -715,5 +722,7 @@
     <button type="submit">Save settings</button>
   </form>
 </div>
+{% else %}
+<div class="flash info" style="margin:12px 0">Platform settings include only Updates &amp; Health. Tenant-level settings (branding, rooms, data) are managed per tenant.</div>
 {% endif %}
 {% endblock %}
