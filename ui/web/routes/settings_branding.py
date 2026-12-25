@@ -82,7 +82,7 @@ def _feature_denied_redirect(request: Request, feature: str, tab: str = "general
 
 
 @router.get("/unlock")
-def unlock_page(request: Request, next: str = "/spms"):
+def unlock_page(request: Request, next: str = "/"):
     from ui.web.route_utils import safe_local_path
 
     return render(
@@ -90,7 +90,7 @@ def unlock_page(request: Request, next: str = "/spms"):
         "unlock.html",
         {
             "title": "Unlock",
-            "next": safe_local_path(next, "/spms"),
+            "next": safe_local_path(next, "/"),
             "password_set": services.has_super_password(),
             "mfa_enabled": _mfa_required(),
         },
@@ -103,7 +103,7 @@ async def unlock_post(request: Request):
     from ui.web.route_utils import safe_local_path
 
     form = await deps.get_form(request)
-    nxt = safe_local_path(form_str(form, "next"), "/spms")
+    nxt = safe_local_path(form_str(form, "next"), "/")
     try:
         deps.enforce_auth_rate_limit(request, "unlock", limit=8, window_sec=300)
     except Exception as e:
@@ -130,7 +130,9 @@ async def unlock_post(request: Request):
                 deps.save_session(r, deps.get_session(request))
                 return r
             return flash_redirect(request, nxt, "Super password created. Unlocked", "success")
-        return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"),
+        return flash_redirect(
+            request,
+            "/unlock?next=" + quote(nxt, safe="/"),
             "Password created, but unlock failed. Please try again.",
             "error",
         )
@@ -138,7 +140,9 @@ async def unlock_post(request: Request):
     if deps.unlock(request, form_str(form, "password"), otp=form_str(form, "otp")):
         return flash_redirect(request, nxt, "Unlocked", "success")
     if _mfa_required():
-        return flash_redirect(request, "/unlock?next=" + quote(nxt, safe="/"),
+        return flash_redirect(
+            request,
+            "/unlock?next=" + quote(nxt, safe="/"),
             "Invalid super password or authenticator code",
             "error",
         )
@@ -146,10 +150,10 @@ async def unlock_post(request: Request):
 
 
 @router.get("/unlock/recovery")
-def unlock_recovery_page(request: Request, next: str = "/spms"):
+def unlock_recovery_page(request: Request, next: str = "/"):
     from ui.web.route_utils import safe_local_path
 
-    return render(request, "unlock_recovery.html", {"title": "Recover Access", "next": safe_local_path(next, "/spms")})
+    return render(request, "unlock_recovery.html", {"title": "Recover Access", "next": safe_local_path(next, "/")})
 
 
 @router.post("/unlock/recovery")
@@ -158,7 +162,7 @@ async def unlock_recovery_post(request: Request):
     from ui.web.route_utils import safe_local_path
 
     form = await deps.get_form(request)
-    nxt = safe_local_path(form_str(form, "next"), "/spms")
+    nxt = safe_local_path(form_str(form, "next"), "/")
     try:
         deps.enforce_auth_rate_limit(request, "recovery", limit=5, window_sec=900)
         deps.enforce_turnstile(request, form, action="recovery")
@@ -186,7 +190,7 @@ async def unlock_recovery_post(request: Request):
 async def lock_post(request: Request):
     form = await deps.get_form(request)
     deps.lock(request)
-    return flash_redirect(request, "/spms", "Locked", "info")
+    return flash_redirect(request, "/", "Locked", "info")
 
 
 @router.get("/settings/mfa")
@@ -466,7 +470,7 @@ def settings(request: Request, tab: str = "general"):
 def setup_wizard(request: Request):
     # First-run branding wizard (web). Accessible without unlock.
     if services.is_branding_configured():
-        return flash_redirect(request, "/spms", "Setup already completed.", "info")
+        return flash_redirect(request, "/", "Setup already completed.", "info")
     brand = {
         "name": services.get_app_display_name(),
         "tagline": services.get_app_tagline(),
@@ -486,7 +490,7 @@ async def setup_wizard_post(request: Request):
     # P0-6: POST /setup must guard against re-configuration, matching GET.
     # Anonymous rebranding with only a CSRF token must not be possible once configured.
     if services.is_branding_configured():
-        return flash_redirect(request, "/spms", "Setup already completed.", "info")
+        return flash_redirect(request, "/", "Setup already completed.", "info")
     form = await deps.get_form(request)
     try:
         name = form_str(form, "display_name", strip=True)
@@ -518,12 +522,12 @@ async def setup_wizard_post(request: Request):
         if new_password:
             codes = services.set_super_password(new_password) or []
         if codes:
-            deps.get_session(request)["recovery_codes_once"] = {"codes": list(codes), "next": "/spms"}
+            deps.get_session(request)["recovery_codes_once"] = {"codes": list(codes), "next": "/"}
             r = deps.redirect("/recovery-codes")
             deps.save_session(r, deps.get_session(request))
             return r
         deps.add_flash(request, "Setup saved. Welcome!", "success")
-        r = deps.redirect("/spms")
+        r = deps.redirect("/")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
         r = deps.redirect("/setup")
@@ -536,11 +540,11 @@ def recovery_codes_once(request: Request):
     """One-time display of freshly generated recovery codes (popped from session)."""
     payload = deps.get_session(request).pop("recovery_codes_once", None)
     if not payload or not payload.get("codes"):
-        return deps.redirect("/spms")
+        return deps.redirect("/")
     return render(
         request,
         "recovery_codes.html",
-        {"title": "Save your recovery codes", "codes": list(payload.get("codes") or []), "next": str(payload.get("next") or "/spms")},
+        {"title": "Save your recovery codes", "codes": list(payload.get("codes") or []), "next": str(payload.get("next") or "/")},
     )
 
 
@@ -665,7 +669,7 @@ async def assistant_bundle_select(request: Request):
 @router.post("/settings/data-contribution/dismiss")
 async def dismiss_data_contribution_notice(request: Request):
     form = await deps.get_form(request)
-    nxt = str(form.get("next") or "/spms")
+    nxt = str(form.get("next") or "/")
     sess = deps.get_session(request)
     sess["dismissed_data_contribution_notice"] = True
     r = deps.redirect(nxt if nxt.startswith("/") else "/")
@@ -1654,11 +1658,11 @@ async def updates_dismiss(request: Request):
     key = str(form.get("key") or "").strip()
     if key:
         deps.get_session(request)["dismissed_update_key"] = key
-    nxt = str(form.get("next") or "").strip() or "/spms"
+    nxt = str(form.get("next") or "").strip() or "/"
     try:
         from ui.web.route_utils import safe_local_path
 
-        resolved = safe_local_path(nxt, "/spms")
+        resolved = safe_local_path(nxt, "")
         if not resolved:
             ref = (request.headers.get("referer") or "").strip()
             if ref:
@@ -1667,12 +1671,12 @@ async def updates_dismiss(request: Request):
                 parts = urlsplit(ref)
                 if parts.scheme in ("", "http", "https") and parts.netloc in ("", str(request.url.netloc)):
                     cand = (parts.path or "/") + (("?" + parts.query) if parts.query else "")
-                    resolved = safe_local_path(cand, "/spms")
-            nxt = resolved or "/spms"
+                    resolved = safe_local_path(cand, "/")
+            nxt = resolved or "/"
         else:
             nxt = resolved
     except Exception:
-        nxt = "/spms"
+        nxt = "/"
     r = deps.redirect(nxt)
     deps.save_session(r, deps.get_session(request))
     return r
