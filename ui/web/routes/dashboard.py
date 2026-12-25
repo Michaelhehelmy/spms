@@ -32,8 +32,10 @@ def dashboard(request: Request, day: str | None = None):
         _is_tenant_host = bool(
             tenant.resolve_tenant_alias(_host) or tenant.resolve_tenant_from_host(_host)
         )
+        _spms_entry = bool(getattr(request.state, "spms_entry", False))
         if (
             _is_tenant_host
+            and not _spms_entry
             and str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
             and not _is_unlocked(request)
         ):

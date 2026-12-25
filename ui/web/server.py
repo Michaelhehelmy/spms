@@ -780,6 +780,16 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         try:
             _host = request.headers.get("host")
             _path = str(request.url.path or "/")
+            # Canonical routing: /spms (and /spms/*) is the app entry point.
+            # Rewrite internally so the app routers (mounted at root) handle it,
+            # while keeping the browser URL as /spms.
+            if _path == "/spms" or _path.startswith("/spms/"):
+                request.state.spms_entry = True
+                _rewritten = _path[len("/spms"):]
+                if not _rewritten:
+                    _rewritten = "/"
+                request.scope["path"] = _rewritten
+                _path = _rewritten
             if is_admin_console_host(_host):
                 # The platform operator console manages every tenant, so the
                 # hosted capability gate does not apply on this host (each
