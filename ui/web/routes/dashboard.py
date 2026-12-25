@@ -28,8 +28,13 @@ def dashboard(request: Request, day: str | None = None):
     # Tenant hosts: when the public page is enabled, locked (anonymous)
     # visitors land on the public site; unlocked owners get the dashboard.
     try:
+        _host = str(request.headers.get("host") or "").strip().lower().split(":", 1)[0]
+        _is_tenant_host = bool(
+            tenant.resolve_tenant_alias(_host) or tenant.resolve_tenant_from_host(_host)
+        )
         if (
-            str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
+            _is_tenant_host
+            and str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
             and not _is_unlocked(request)
         ):
             from fastapi.responses import RedirectResponse
