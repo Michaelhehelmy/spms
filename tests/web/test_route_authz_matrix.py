@@ -39,6 +39,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/v1/models"): "public",
     # ── Dashboard / read pages (no handler-level gate) ──────────────────
     ("GET", "/"): "public",
+    ("GET", "/spms"): "public",
+    ("GET", "/spms/{path:path}"): "public",
     ("GET", "/reservations"): "public",
     ("GET", "/reservations/groups"): "public",
     ("GET", "/reservations/groups/{gid}/folio"): "public",
