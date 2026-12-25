@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 import time
 import uuid
@@ -578,8 +579,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     templates = Jinja2Templates(directory=str(templates_dir))
     from ui.web.rendering import datetimeformat as _datetimeformat
+    from ui.web.rendering import app_url as _app_url, public_url as _public_url
 
     templates.env.filters["datetimeformat"] = _datetimeformat
+    templates.env.globals["app_url"] = _app_url
+    templates.env.globals["public_url"] = _public_url
     app.state.templates = templates
 
     @app.middleware("http")
@@ -1034,6 +1038,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 except Exception:
                     pass
             return resp
+        # Middleware simplification note: auth/capability checks are only
+        # enforced for /spms/* and /admin/* surfaces (plus the explicitly
+        # gated routes above). Public/static/api/health paths keep their own
+        # gates; do not broaden these checks to other prefixes.
         # Edition-aware capability gate: on hosted deployments, platform-level
         # surfaces (models/training/updates/demo/seed import/backups/...) are
         # managed centrally and answer 404. Local edition is never gated.
@@ -1201,6 +1209,43 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
     # Inserted after session_middleware so it wraps every response from call_next.
     # CSP default-src 'self' is a baseline; tune SECURITY_HEADERS["Content-Security-Policy"]
     # after testing the UI if inline scripts/styles or third-party assets are needed.
+    # Security headers are applied on every host (tenant, admin, operator, alias).
+    _csp_collector = None
+    for _env_name in (
+        "CSP_REPORT_URI",
+        "SPMS_CSP_REPORT_URI",
+        "CSP_REPORT_TO",
+        "SPMS_CSP_REPORT_TO",
+        "CSP_COLLECTOR",
+        "SPMS_CSP_COLLECTOR",
+        "CSP_REPORT_ENDPOINT",
+        "SPMS_CSP_REPORT_ENDPOINT",
+        "CONTENT_SECURITY_POLICY_REPORT_URI",
+        "SPMS_CONTENT_SECURITY_POLICY_REPORT_URI",
+    ):
+        _val = str(os.environ.get(_env_name) or "").strip()
+        if _val:
+            _csp_collector = _val
+            break
+
+    _paymob_script_src = "https://*.paymob.com https://*.paymobsolutions.com https://accept.paymob.com"
+    _csp = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://static.cloudflareinsights.com "
+        + _paymob_script_src
+        + "; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https:; "
+        "font-src 'self' data:; "
+        "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://static.cloudflareinsights.com https://cloudflareinsights.com; "
+        "object-src 'none'; base-uri 'self'; "
+        "form-action 'self' "
+        + _paymob_script_src
+        + "; frame-ancestors 'none'"
+    )
+    if _csp_collector:
+        _csp = _csp + "; report-uri " + _csp_collector + "; report-to " + _csp_collector
+
     _SECURITY_HEADERS: dict[str, str] = {
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
@@ -1208,17 +1253,60 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         # Inline <script>/<style> blocks and style attributes are used throughout the
         # templates, so 'unsafe-inline' is required for now; the directives that matter
         # most for this app (frame-ancestors, object-src, base-uri, form-action) stay strict.
-        "Content-Security-Policy": (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://static.cloudflareinsights.com; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: https:; "
-            "font-src 'self' data:; "
-            "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://static.cloudflareinsights.com https://cloudflareinsights.com; "
-            "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-        ),
+        "Content-Security-Policy": _csp,
     }
 
+
+    # ---------------------------------------------------------------------------
+    # Caching headers middleware
+    # ---------------------------------------------------------------------------
+    # Hashed static assets are immutable; public HTML (/ and /public/*) may be
+    # shared-cached (s-maxage); app/admin/api surfaces are private no-store.
+    _HASHED_STATIC_RE = re.compile(r"[.-][0-9a-f]{6,}(?=\.[a-z0-9]+$|$)", re.IGNORECASE)
+
+    def _is_hashed_static_asset(path: str, request: Request) -> bool:
+        if not str(path or "").startswith("/static/"):
+            return False
+        if _HASHED_STATIC_RE.search(str(path or "")):
+            return True
+        try:
+            from urllib.parse import parse_qs
+
+            query = parse_qs(str(request.url.query or ""))
+        except Exception:
+            query = {}
+        return any(k in query for k in ("v", "ver", "version", "hash", "h", "rev"))
+
+    @app.middleware("http")
+    async def caching_headers_middleware(request: Request, call_next):
+        path = str(request.url.path or "/")
+        response = await call_next(request)
+        try:
+            if _is_hashed_static_asset(path, request):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif path == "/" or path.startswith("/public") or path.startswith("/public/"):
+                # Public HTML surfaces may be shared-cached (s-maxage), unless the
+                # route explicitly asked for no-store/private (CSRF-bearing pages).
+                _existing_cc = str(response.headers.get("cache-control") or "").lower()
+                if "no-store" in _existing_cc or "private" in _existing_cc:
+                    pass
+                else:
+                    ct = str(response.headers.get("content-type") or "").lower()
+                    if "text/html" in ct or path == "/" or path.startswith("/public"):
+                        response.headers["Cache-Control"] = "public, s-maxage=300"
+            elif (
+                path == "/spms"
+                or path.startswith("/spms/")
+                or path == "/admin"
+                or path.startswith("/admin/")
+                or path == "/api"
+                or path.startswith("/api/")
+            ):
+                response.headers["Cache-Control"] = "private, no-store"
+                response.headers["Pragma"] = "no-cache"
+        except Exception:
+            pass
+        return response
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):
@@ -1236,6 +1324,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         for _name, _value in _SECURITY_HEADERS.items():
             _set_once(_name, _value)
 
+        # CSP reporting endpoint mapping (group name == collector URI for
+        # compatibility with simple collectors).
+        if _csp_collector:
+            _set_once("Reporting-Endpoints", 'csp-endpoint="' + _csp_collector + '"')
+
         # P6-15: the service worker is served from /static/sw.js but registers
         # with scope "/", which browsers only allow with this header. Keep the
         # script itself uncached so SW updates are picked up promptly.
@@ -1245,6 +1338,15 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
 
         if request.url.scheme == "https" or (request.headers.get("x-forwarded-proto") or "").lower() == "https":
             _set_once("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
+        # Noindex app/admin surfaces (canonical routing: /spms/* is the app
+        # entry; /admin/* is the operator console). Public pages stay indexable.
+        try:
+            _path = str(request.url.path or "")
+            if getattr(request.state, "spms_entry", False) or _path == "/admin" or _path.startswith("/admin/"):
+                _set_once("X-Robots-Tag", "noindex, nofollow")
+        except Exception:
+            pass
 
         return response
 

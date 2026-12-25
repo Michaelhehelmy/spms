@@ -6,7 +6,7 @@
   {% include "public/_theme.html" %}
   <meta name="description" content="{{ property.tagline or property.name }}"/>
   <title>{{ property.name }} — Rooms, Menu &amp; Booking</title>
-  <link rel="canonical" href="{{ canonical_url }}"/>
+  <link rel="canonical" href="{{ public_url(request.url.path, request) }}"/>
   <meta property="og:type" content="website"/>
   <meta property="og:title" content="{{ property.name }}"/>
   <meta property="og:description" content="{{ property.tagline or property.name }}"/>

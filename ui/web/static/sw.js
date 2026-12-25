@@ -1,10 +1,11 @@
-/* SPMS service worker (minimal, safe for transactional app)
- * - Precaches only static assets for installability/app-shell resilience
- * - Network-first for navigations/HTML (fresh data, auth/session correctness)
- * - Never caches authenticated HTML (no "/" precache, no HTML runtime cache)
- * - Bypasses non-GET requests and dynamic API responses
+/* SPMS service worker (transactional app)
+ * - Cache-first only for immutable hashed static assets and /public/* GETs
+ * - Network-only (never cache) for /spms/*, /admin/*, /api/*, navigations/HTML,
+ *   and any response carrying Set-Cookie or Cache-Control: private
+ * - Versioned cache; purged on logout/lock
+ * - Scope is per origin: only same-origin requests are handled
  */
-const CACHE_NAME = 'spms-static-v3';
+const CACHE_NAME = 'spms-static-v4';
 const CORE_ASSETS = [
   '/static/app.css',
   '/static/app.js',
@@ -14,12 +15,52 @@ const CORE_ASSETS = [
   '/static/icons/apple-touch-icon.png',
 ];
 
+function isSameOrigin(url) {
+  return url.origin === self.location.origin;
+}
+
+function isNetworkOnlyPath(pathname) {
+  return (
+    pathname.startsWith('/spms/') ||
+    pathname === '/spms' ||
+    pathname.startsWith('/admin/') ||
+    pathname === '/admin' ||
+    pathname.startsWith('/api/') ||
+    pathname === '/api'
+  );
+}
+
+function isHashedStaticAsset(url) {
+  if (!url.pathname.startsWith('/static/')) return false;
+  // Immutable, content-hashed asset: hash in filename or cache-busting query.
+  if (/[.-][0-9a-f]{6,}(?=\.[a-z0-9]+$|$)/i.test(url.pathname)) return true;
+  if (url.searchParams.has('v') || url.searchParams.has('ver') ||
+      url.searchParams.has('version') || url.searchParams.has('hash') ||
+      url.searchParams.has('h') || url.searchParams.has('rev')) return true;
+  return false;
+}
+
+function isPublicGet(url, request) {
+  return request.method === 'GET' && (url.pathname === '/public' || url.pathname.startsWith('/public/'));
+}
+
+function responseIsPrivate(res) {
+  if (!res) return false;
+  const cc = (res.headers.get('Cache-Control') || '').toLowerCase();
+  if (cc.includes('private')) return true;
+  // Any Set-Cookie means the response is user/session specific.
+  if (res.headers.get('Set-Cookie')) return true;
+  return false;
+}
+
+function purgeAllCaches() {
+  return caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))));
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      // A single missing asset must not block activation: the previous worker
-      // could otherwise stay active with its precached "/" HTML forever.
       .then((cache) => Promise.all(CORE_ASSETS.map((url) => cache.add(url).catch(() => {}))))
       .then(() => self.skipWaiting())
   );
@@ -37,8 +78,8 @@ self.addEventListener('activate', (event) => {
 // lock/logout never leaves stale authenticated UI behind.
 self.addEventListener('message', (event) => {
   const data = event.data || {};
-  if (data.type === 'clear-cache') {
-    event.waitUntil(caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))));
+  if (data.type === 'clear-cache' || data.type === 'logout' || data.type === 'purge') {
+    event.waitUntil(purgeAllCaches());
   }
 });
 
@@ -47,9 +88,30 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
+  // Scope per origin: never handle cross-origin requests.
+  if (!isSameOrigin(url)) return;
 
-  // Never cache dynamic/transactional content; prefer fresh HTML navigations.
+  // Network-only (never cache) for dynamic/authenticated areas.
+  if (isNetworkOnlyPath(url.pathname)) {
+    event.respondWith(fetch(req));
+    return;
+  }
+
+  // Purge caches on logout/lock.
+  if (url.pathname === '/logout' || url.pathname === '/lock' ||
+      url.pathname.startsWith('/logout/') || url.pathname.endsWith('/logout')) {
+    event.respondWith(
+      fetch(req).then((res) => {
+        event.waitUntil(purgeAllCaches());
+        return res;
+      }).catch((err) => {
+        event.waitUntil(purgeAllCaches());
+        throw err;
+      })
+    );
+    return;
+  }
+
   const isNavigation = req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html');
   if (isNavigation) {
     event.respondWith(
@@ -64,19 +126,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for known static assets only.
-  if (url.pathname.startsWith('/static/')) {
-    event.respondWith(
-      caches.match(req).then((cached) => {
-        if (cached) return cached;
-        return fetch(req).then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        });
-      })
-    );
+  const cacheEligible = isHashedStaticAsset(url) || isPublicGet(url, req);
+  if (!cacheEligible) {
+    // Default: network-only, never cache.
+    event.respondWith(fetch(req));
+    return;
   }
+
+  // Cache-first for eligible (hashed static / public) assets.
+  event.respondWith(
+    caches.match(req).then((cached) => {
+      if (cached) return cached;
+      return fetch(req).then((res) => {
+        if (res && res.ok && !responseIsPrivate(res)) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+        }
+        return res;
+      }).catch(() => {
+        return new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      });
+    })
+  );
 });

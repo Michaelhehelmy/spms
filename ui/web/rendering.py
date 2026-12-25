@@ -223,3 +223,73 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     response = templates.TemplateResponse(request=request, name=name, context=context, status_code=status)
     deps.save_session(response, deps.get_session(request))
     return response
+
+
+def _request_base_url(request: Any) -> str:
+    """Best-effort absolute base URL (scheme://host) for a request."""
+    host = ""
+    try:
+        host = str(getattr(request, "headers", {}).get("host") or "").strip()
+    except Exception:
+        host = ""
+    if not host:
+        try:
+            host = str(getattr(getattr(request, "url", None), "netloc", "") or "").strip()
+        except Exception:
+            host = ""
+    scheme = "http"
+    try:
+        scheme = str(getattr(getattr(request, "url", None), "scheme", "") or scheme).strip() or scheme
+    except Exception:
+        pass
+    if not host:
+        return ""
+    return f"{scheme}://{host}".rstrip("/")
+
+
+def _clean_link_path(path: Any) -> str:
+    """Normalize a path argument into a slash-prefixed path (query preserved)."""
+    text = str(path if path is not None else "").strip()
+    if not text:
+        return ""
+    query = ""
+    if "?" in text:
+        text, query = text.split("?", 1)
+        query = "?" + query
+    if not text.startswith("/"):
+        text = "/" + text
+    while "//" in text:
+        text = text.replace("//", "/")
+    if text == "/":
+        text = ""
+    return text + query
+
+
+def app_url(path: Any, request: Any) -> str:
+    """Absolute URL for an app-surface path, accounting for /spms canonical routing."""
+    base = _request_base_url(request)
+    cleaned = _clean_link_path(path)
+    core = cleaned.split("?", 1)[0]
+    if core in ("", "/"):
+        suffix = cleaned[len(core):] if len(cleaned) >= len(core) else ""
+        target = "/spms" + suffix
+    elif core == "/spms" or core.startswith("/spms/"):
+        target = cleaned
+    else:
+        target = "/spms" + cleaned
+    return f"{base}{target}"
+
+
+def public_url(path: Any, request: Any) -> str:
+    """Absolute URL for a public-surface path, accounting for /public canonical routing."""
+    base = _request_base_url(request)
+    cleaned = _clean_link_path(path)
+    core = cleaned.split("?", 1)[0]
+    if core in ("", "/"):
+        suffix = cleaned[len(core):] if len(cleaned) >= len(core) else ""
+        target = "/public" + suffix
+    elif core == "/public" or core.startswith("/public/"):
+        target = cleaned
+    else:
+        target = "/public" + cleaned
+    return f"{base}{target}"

@@ -223,15 +223,121 @@ def _base_url(request: Request) -> str:
     return f"{request.url.scheme}://{host}".rstrip("/")
 
 
+def _today_iso() -> str:
+    try:
+        from datetime import datetime as _dt
+
+        return _dt.now().date().isoformat()
+    except Exception:
+        return ""
+
+
+def _iso_date(value) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if len(text) >= 10:
+        text = text[:10]
+    # Validate YYYY-MM-DD-ish; fall back to None on garbage.
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        return text
+    return None
+
+
+def _canonical_host(request: Request) -> str:
+    """Resolve the canonical public host for this tenant/request.
+
+    Prefers an explicitly configured host, then a tenant's custom domain
+    alias, and finally the (normalized) request host.
+    """
+    # Explicit configuration wins.
+    for env_key in ("SPMS_CANONICAL_HOST", "SPMS_PUBLIC_CANONICAL_HOST", "CANONICAL_HOST"):
+        try:
+            import os as _os
+
+            raw = _os.environ.get(env_key)
+        except Exception:
+            raw = None
+        if raw:
+            host = str(raw).strip().lower()
+            host = host.replace("https://", "").replace("http://", "").strip().strip("/")
+            host = host.split("/", 1)[0].rstrip(".")
+            if host:
+                return host
+
+    # Tenant custom-domain alias (non-base-domain) is canonical when present.
+    try:
+        from app_core import tenant as _tenant
+
+        tenant_key = _tenant.get_current_tenant_id()
+        base_domain = str(_tenant.tenant_base_domain() or "").strip().lower().rstrip(".")
+        candidates: list[str] = []
+        for host, owner in (_tenant.tenant_alias_map() or {}).items():
+            h = str(host or "").strip().lower().rstrip(".")
+            if not h or owner != tenant_key:
+                continue
+            if base_domain and (h == base_domain or h.endswith("." + base_domain)):
+                continue
+            if h.startswith("spms.") or h.startswith("spmsos."):
+                continue
+            candidates.append(h)
+        if candidates:
+            return min(candidates, key=lambda h: (h.count("."), len(h)))
+    except Exception:
+        pass
+
+    # Fall back to the request host (normalized, default ports stripped).
+    host = str(request.headers.get("host") or request.url.netloc or "").strip().lower().rstrip(".")
+    host = host.split("/", 1)[0]
+    if ":" in host:
+        name, port = host.rsplit(":", 1)
+        if port in ("80", "443"):
+            host = name
+    return host or "localhost"
+
+
+def _canonical_base_url(request: Request) -> str:
+    host = _canonical_host(request)
+    scheme = str(request.url.scheme or "http").strip() or "http"
+    return f"{scheme}://{host}".rstrip("/")
+
+
+def _collect_public_cms_pages() -> list:
+    """Best-effort collection of public CMS pages (if any are registered)."""
+    out: list = []
+    for name in (
+        "list_public_cms_pages",
+        "list_public_pages",
+        "list_cms_pages",
+        "public_cms_pages",
+        "public_pages",
+    ):
+        fn = getattr(services, name, None)
+        if callable(fn):
+            try:
+                result = fn()
+            except Exception:
+                result = None
+            if isinstance(result, (list, tuple)):
+                out.extend(list(result))
+    return out
+
+
 @router.get("/robots.txt")
 def robots_txt(request: Request):
     _require_public()
-    base = _base_url(request)
+    base = _canonical_base_url(request)
     body = (
         "User-agent: *\n"
-        "Allow: /public/\n"
+        "Allow: /\n"
         "Allow: /media/\n"
-        "Disallow: /\n"
+        "Disallow: /spms\n"
+        "Disallow: /admin\n"
+        "Disallow: /api\n"
+        "Disallow: /files\n"
+        "Disallow: /assistant\n"
         f"Sitemap: {base}/sitemap.xml\n"
     )
     return _cache(Response(content=body, media_type="text/plain"), 3600)
@@ -240,23 +346,73 @@ def robots_txt(request: Request):
 @router.get("/sitemap.xml")
 def sitemap_xml(request: Request):
     _require_public()
-    base = _base_url(request)
-    urls = [f"{base}/public", f"{base}/public/catalog"]
+    base = _canonical_base_url(request)
+    today = _today_iso()
+    seen: set[str] = set()
+    entries: list[tuple[str, str | None]] = []
+
+    def _add(path: str, lastmod: str | None = None) -> None:
+        url = f"{base}{path}"
+        if url in seen:
+            return
+        seen.add(url)
+        entries.append((url, lastmod or today))
+
+    # Root + public landing surface.
+    _add("/")
+    _add("/public")
+
+    # Public catalog index + products.
+    _add("/public/catalog")
+    try:
+        for _p in services.list_public_products()[:200]:
+            pid = _p.get("id")
+            if pid is None:
+                continue
+            lm = _iso_date(_p.get("updated_at") or _p.get("created_at"))
+            _add(f"/public/catalog/{int(pid)}", lm)
+    except Exception:
+        pass
+
+    # Room types.
     try:
         for _rt in services.public_room_types():
             _slug = _room_type_slug(str(_rt.get("room_type") or ""))
             if _slug:
-                urls.append(f"{base}/public/rooms/{_slug}")
-        for _p in services.list_public_products()[:200]:
-            urls.append(f"{base}/public/catalog/{int(_p['id'])}")
+                _add(f"/public/rooms/{_slug}")
     except Exception:
         pass
-    body = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "".join(f"  <url><loc>{u}</loc></url>\n" for u in urls)
-        + "</urlset>\n"
-    )
+
+    # Public CMS pages (best-effort; multiple possible service helpers).
+    for _page in _collect_public_cms_pages():
+        path = None
+        lastmod = None
+        if isinstance(_page, str):
+            path = _page
+        elif isinstance(_page, dict):
+            path = _page.get("path") or _page.get("url") or _page.get("slug") or _page.get("href")
+            lastmod = _iso_date(_page.get("updated_at") or _page.get("lastmod") or _page.get("modified_at"))
+        if not path:
+            continue
+        path = str(path).strip()
+        if not path.startswith("/"):
+            path = "/pages/" + path.strip("/")
+        # Never emit app/internal routes.
+        lowered = path.lower()
+        if any(lowered.startswith(p) for p in ("/spms", "/admin", "/api", "/files", "/assistant")):
+            continue
+        _add(path, lastmod)
+
+    # Build XML.
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for url, lastmod in entries:
+        lines.append("  <url>")
+        lines.append(f"    <loc>{url}</loc>")
+        if lastmod:
+            lines.append(f"    <lastmod>{lastmod}</lastmod>")
+        lines.append("  </url>")
+    lines.append("</urlset>")
+    body = "\n".join(lines) + "\n"
     return _cache(Response(content=body, media_type="application/xml"), 3600)
 
 

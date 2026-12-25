@@ -6,7 +6,7 @@
   {% include "public/_theme.html" %}
   <meta name="description" content="{{ room_type.description or room_type.room_type }} at {{ property.name }}"/>
   <title>{{ room_type.room_type }} — {{ property.name }}</title>
-  <link rel="canonical" href="{{ canonical_url }}"/>
+  <link rel="canonical" href="{{ public_url(request.url.path, request) }}"/>
   <meta property="og:type" content="website"/>
   <meta property="og:title" content="{{ room_type.room_type }} — {{ property.name }}"/>
   <meta property="og:description" content="{{ room_type.description or property.tagline }}"/>

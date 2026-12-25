@@ -3,7 +3,7 @@
   {% include "public/_theme.html" %}
   <meta name="description" content="{{ meta_description|default(property.tagline) }}"/>
   <title>{{ title }}</title>
-  {% if canonical_url %}<link rel="canonical" href="{{ canonical_url }}"/>{% endif %}
+  <link rel="canonical" href="{{ public_url(request.url.path, request) }}"/>
   <meta property="og:type" content="website"/>
   <meta property="og:title" content="{{ title }}"/>
   <meta property="og:description" content="{{ meta_description|default(property.tagline) }}"/>

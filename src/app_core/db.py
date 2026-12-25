@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 40
+SCHEMA_VERSION = 41
 
 
 class TenantResolutionError(RuntimeError):
@@ -1384,6 +1384,18 @@ CREATE TABLE saas_tenants (
 );
 CREATE INDEX idx_saas_tenants_status ON saas_tenants(status);
 
+CREATE TABLE tenant_aliases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hostname TEXT NOT NULL UNIQUE,
+    tenant_id TEXT NOT NULL,
+    surface TEXT NOT NULL DEFAULT 'public',
+    type TEXT NOT NULL DEFAULT 'alias',
+    verified_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE UNIQUE INDEX idx_tenant_aliases_hostname ON tenant_aliases(hostname);
+
 CREATE TABLE saas_usage_counters (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tenant_key TEXT NOT NULL DEFAULT 'local',
@@ -2741,6 +2753,23 @@ def _migrate_to_40(conn):
     apply_payouts_schema(conn)
 
 
+def _migrate_to_41(conn):
+    """v41: tenant_aliases table for host resolution (additive)."""
+    _exec_script_atomic(conn, """
+    CREATE TABLE IF NOT EXISTS tenant_aliases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        hostname TEXT NOT NULL UNIQUE,
+        tenant_id TEXT NOT NULL,
+        surface TEXT NOT NULL DEFAULT 'public',
+        type TEXT NOT NULL DEFAULT 'alias',
+        verified_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_aliases_hostname ON tenant_aliases(hostname);
+    """)
+
+
 def _snapshot_is_restorable(result: dict) -> bool:
     """True when a failed snapshot result still produced a usable backup copy.
 
@@ -2841,6 +2870,7 @@ def migrate():
                     _migrate_to_38(conn)
                     _migrate_to_39(conn)
                     _migrate_to_40(conn)
+                    _migrate_to_41(conn)
                     conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                     ensure_runtime_indexes(conn)
                     _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)

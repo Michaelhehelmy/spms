@@ -62,10 +62,30 @@ def test_robots_and_sitemap(client):
     robots = client.get("/robots.txt")
     assert robots.status_code == 200
     assert "/sitemap.xml" in robots.text
-    assert "Allow: /public/" in robots.text
+    assert "Allow: /" in robots.text
+    for _path in ("/spms", "/admin", "/api", "/files", "/assistant"):
+        assert f"Disallow: {_path}" in robots.text
     sitemap = client.get("/sitemap.xml")
     assert sitemap.status_code == 200
-    assert "<loc>http://testserver/public</loc>" in sitemap.text
+    assert "<loc>http://testserver/</loc>" in sitemap.text
+    assert "<lastmod>" in sitemap.text
+
+
+def test_sitemap_excludes_app_routes(client):
+    _enable_public_with_room()
+    sitemap = client.get("/sitemap.xml")
+    assert sitemap.status_code == 200
+    for bad in ("/spms", "/admin", "/assistant"):
+        assert bad not in sitemap.text
+
+
+def test_robots_sitemap_canonical_host(client, monkeypatch):
+    _enable_public_with_room()
+    monkeypatch.setenv("SPMS_TENANT_HOST_ALIASES", "example.com=local-default")
+    robots = client.get("/robots.txt", headers={"Host": "testserver"})
+    assert "Sitemap: http://example.com/sitemap.xml" in robots.text
+    sitemap = client.get("/sitemap.xml", headers={"Host": "testserver"})
+    assert "<loc>http://example.com/" in sitemap.text
 
 
 def test_public_page_mobile_markers(client):

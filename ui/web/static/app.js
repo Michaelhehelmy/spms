@@ -108,6 +108,18 @@
         if (reg.active) reg.active.postMessage({ type: 'clear-cache' });
       }).catch(function () {});
     }
+    // Purge caches when a logout/lock form is submitted.
+    document.addEventListener('submit', function (e) {
+      try {
+        var form = e.target;
+        var action = (form && form.getAttribute && form.getAttribute('action')) || '';
+        if (action.indexOf('/lock') >= 0 || action.indexOf('logout') >= 0) {
+          navigator.serviceWorker.ready.then(function (reg) {
+            if (reg.active) reg.active.postMessage({ type: 'logout' });
+          }).catch(function () {});
+        }
+      } catch (err) {}
+    }, true);
   }
 
   // Theme: system default (prefers-color-scheme) with light/dark override, persisted locally.

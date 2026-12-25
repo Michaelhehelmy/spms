@@ -218,20 +218,30 @@ def resolve_tenant_from_host(host: Any) -> str | None:
     Only single-label subdomains of the configured base domain qualify
     (`<tenant>.spmsos.com`); reserved labels never resolve to a tenant.
     """
-    h = str(host or "").strip().lower().split(":", 1)[0].rstrip(".")
-    base = tenant_base_domain()
-    if not h or not base or not h.endswith("." + base):
+    res = resolve_tenant(host)
+    if not isinstance(res, dict):
         return None
-    slug = h[: -(len(base) + 1)]
-    if not slug or "." in slug or slug in RESERVED_TENANT_SLUGS:
+    if str(res.get("type") or "") != "slug":
         return None
-    if not _SLUG_RE.fullmatch(slug):
-        return None
-    return slug
+    tid = str(res.get("tenant_id") or "").strip()
+    return tid or None
 
 
 def _normalize_hostname(value: Any) -> str:
     return str(value or "").strip().lower().split(":", 1)[0].rstrip(".")
+
+
+class _TenantResolution(dict):
+    """Dict-like resolution descriptor supporting attribute access."""
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        self[name] = value
 
 
 def _env_alias_map() -> dict[str, str]:
@@ -254,16 +264,79 @@ def _env_alias_map() -> dict[str, str]:
     return out
 
 
+def _db_alias_map() -> dict[str, dict[str, Any]]:
+    """Hostname -> descriptor from the `tenant_aliases` table (control DB)."""
+    result: dict[str, dict[str, Any]] = {}
+    conn = None
+    try:
+        control = _control_db_path()
+        if control.exists():
+            conn = sqlite3.connect(str(control), timeout=5.0)
+            conn.row_factory = sqlite3.Row
+            try:
+                rows = conn.execute(
+                    "SELECT hostname, tenant_id, surface, type, verified_at FROM tenant_aliases"
+                ).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+            for row in rows or []:
+                try:
+                    host = _normalize_hostname(row["hostname"])
+                except Exception:
+                    host = _normalize_hostname(row[0] if row else None)
+                if not host:
+                    continue
+                tid_raw = None
+                surface_raw = None
+                type_raw = None
+                verified_raw = None
+                try:
+                    tid_raw = row["tenant_id"]
+                    surface_raw = row["surface"]
+                    type_raw = row["type"]
+                    verified_raw = row["verified_at"]
+                except Exception:
+                    try:
+                        tid_raw = row[1]
+                        surface_raw = row[2]
+                        type_raw = row[3]
+                        verified_raw = row[4]
+                    except Exception:
+                        continue
+                t = normalize_tenant_key(tid_raw, default="")
+                if not t:
+                    continue
+                result[host] = {
+                    "tenant_id": t,
+                    "surface": str(surface_raw or "").strip() or "public",
+                    "type": str(type_raw or "").strip() or "alias",
+                    "verified_at": verified_raw,
+                }
+    except Exception:
+        result = {}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return result
+
+
 # (timestamp, map); None means "never populated". The timestamp must not be
 # 0.0: freshness uses time.monotonic() (seconds since boot), so on a machine
 # that has just booted an empty 0.0-stamped cache would look fresh for the
 # first 60 seconds and silently disable registry aliases.
 _alias_cache: tuple[float | None, dict[str, str]] = (None, {})
+_alias_entries_cache: tuple[float | None, dict[str, dict[str, Any]]] = (None, {})
+_resolve_tenant_cache: dict[str, tuple[float, Any]] = {}
 
 
 def _invalidate_alias_cache() -> None:
-    global _alias_cache
+    global _alias_cache, _alias_entries_cache
     _alias_cache = (None, {})
+    _alias_entries_cache = (None, {})
+    _resolve_tenant_cache.clear()
 
 
 def _registry_alias_map() -> dict[str, str]:
@@ -332,22 +405,101 @@ def tenant_alias_map() -> dict[str, str]:
     """Effective hostname → tenant map.
 
     Precedence: environment aliases (``SPMS_TENANT_HOST_ALIASES``) override
-    registry aliases (tenant metadata) for the same host. A conflicting
-    override is logged, never silently applied.
+    registry aliases (tenant metadata) and DB aliases for the same host.
     """
-    merged = _registry_alias_map()
+    merged: dict[str, str] = {}
+    for host, info in _alias_entries().items():
+        if isinstance(info, dict):
+            tid = str(info.get("tenant_id") or "").strip()
+            if tid:
+                merged[host] = tid
+    # Ensure env aliases present even if _alias_entries cached stale.
     for host, tenant_key in _env_alias_map().items():
-        previous = merged.get(host)
-        if previous is not None and previous != tenant_key:
-            logger.warning(
-                "Env tenant alias %s=%s overrides registry alias %s=%s",
-                host,
-                tenant_key,
-                host,
-                previous,
-            )
         merged[host] = tenant_key
     return merged
+
+
+def _cached_base_alias_entries() -> dict[str, dict[str, Any]]:
+    """Cached registry + DB alias entries (env applied separately)."""
+    global _alias_entries_cache
+    import time as _time
+
+    now = _time.monotonic()
+    ts, cached = _alias_entries_cache
+    if ts is not None and (now - ts) < 60:
+        return {k: dict(v) for k, v in cached.items()}
+    base = tenant_base_domain()
+    result: dict[str, dict[str, Any]] = {}
+    # Registry aliases (saas_tenants metadata hostnames).
+    try:
+        for host, tid in _registry_alias_map().items():
+            h = _normalize_hostname(host)
+            if not h:
+                continue
+            result[h] = {
+                "hostname": h,
+                "tenant_id": normalize_tenant_key(tid, default=""),
+                "surface": "app" if (base and h.endswith("." + base)) else "public",
+                "type": "alias",
+                "verified_at": None,
+            }
+    except Exception:
+        pass
+    # DB aliases (tenant_aliases table).
+    try:
+        for host, info in _db_alias_map().items():
+            h = _normalize_hostname(host)
+            if not h:
+                continue
+            result[h] = {
+                "hostname": h,
+                "tenant_id": normalize_tenant_key(info.get("tenant_id"), default=""),
+                "surface": str(info.get("surface") or "").strip() or "public",
+                "type": str(info.get("type") or "").strip() or "alias",
+                "verified_at": info.get("verified_at"),
+            }
+    except Exception:
+        pass
+    _alias_entries_cache = (now, {k: dict(v) for k, v in result.items()})
+    return {k: dict(v) for k, v in result.items()}
+
+
+def _alias_entries() -> dict[str, dict[str, Any]]:
+    """Effective hostname -> resolution descriptor map (env + DB + registry).
+
+    Registry/DB parts are cached; env overrides are applied on every call so
+    environment changes take effect immediately.
+    """
+    base = tenant_base_domain()
+    result = {k: dict(v) for k, v in _cached_base_alias_entries().items()}
+    # Env aliases override, with warning on conflict (precedence).
+    try:
+        for host, tid in _env_alias_map().items():
+            h = _normalize_hostname(host)
+            if not h:
+                continue
+            previous = result.get(h)
+            tenant_key = normalize_tenant_key(tid, default="")
+            if not tenant_key:
+                continue
+            if previous is not None and previous.get("tenant_id") != tenant_key:
+                logger.warning(
+                    "Env tenant alias %s=%s overrides registry alias %s=%s",
+                    h,
+                    tenant_key,
+                    h,
+                    previous.get("tenant_id"),
+                )
+            result[h] = {
+                "hostname": h,
+                "tenant_id": tenant_key,
+                "surface": "app" if (base and h.endswith("." + base)) else "public",
+                "type": "alias",
+                "verified_at": None,
+            }
+    except Exception:
+        pass
+    return result
 
 
 def resolve_tenant_alias(host: Any) -> str | None:
@@ -355,7 +507,71 @@ def resolve_tenant_alias(host: Any) -> str | None:
     h = str(host or "").strip().lower().split(":", 1)[0].rstrip(".")
     if not h:
         return None
+    info = _alias_entries().get(h)
+    if isinstance(info, dict) and info.get("type") == "alias":
+        return str(info.get("tenant_id") or "") or None
     return tenant_alias_map().get(h)
+
+
+def resolve_tenant(host: Any) -> Any:
+    """Resolve a host to a tenant descriptor (or None for unknown hosts).
+
+    Reads the alias map (env + DB + registry) and returns a descriptor with
+    ``hostname``, ``tenant_id``, ``surface``, ``type`` and ``verified_at``.
+    Unknown/unresolvable hosts return None (web layer 404s).
+    """
+    h = _normalize_hostname(host)
+    if not h:
+        return None
+    base = tenant_base_domain()
+    result: dict[str, Any] | None = None
+    # 1. Alias map (env + DB + registry).
+    try:
+        info = _alias_entries().get(h)
+    except Exception:
+        info = None
+    if isinstance(info, dict):
+        tid = normalize_tenant_key(info.get("tenant_id"), default="")
+        if tid:
+            result = {
+                "hostname": h,
+                "tenant_id": tid,
+                "surface": str(info.get("surface") or "").strip() or "public",
+                "type": str(info.get("type") or "").strip() or "alias",
+                "verified_at": info.get("verified_at"),
+            }
+    # 2. Single-label subdomain of the base domain.
+    if result is None and base and h.endswith("." + base):
+        slug = h[: -(len(base) + 1)]
+        if slug and "." not in slug:
+            if slug in RESERVED_TENANT_SLUGS:
+                result = {
+                    "hostname": h,
+                    "tenant_id": DEFAULT_TENANT_ID,
+                    "surface": "public",
+                    "type": "reserved",
+                    "verified_at": None,
+                }
+            elif _SLUG_RE.fullmatch(slug):
+                result = {
+                    "hostname": h,
+                    "tenant_id": slug,
+                    "surface": "app",
+                    "type": "slug",
+                    "verified_at": None,
+                }
+    # 3. Base domain itself.
+    if result is None and base and h == base:
+        result = {
+            "hostname": h,
+            "tenant_id": DEFAULT_TENANT_ID,
+            "surface": "public",
+            "type": "base",
+            "verified_at": None,
+        }
+    if result is None:
+        return None
+    return _TenantResolution(result)
 
 
 def host_is_operator_or_alias(host: Any) -> bool:
@@ -366,16 +582,12 @@ def host_is_operator_or_alias(host: Any) -> bool:
     by the web middleware. Operator app hosts (spms.<zone>) and tenant slug
     hosts return False here.
     """
-    h = _normalize_hostname(host)
-    if not h:
+    res = resolve_tenant(host)
+    if not isinstance(res, dict):
         return False
-    if resolve_tenant_alias(h):
+    rtype = str(res.get("type") or "")
+    if rtype in ("alias", "reserved"):
         return True
-    base = tenant_base_domain()
-    if h.endswith("." + base):
-        slug = h[: -(len(base) + 1)]
-        if slug and "." not in slug and slug in RESERVED_TENANT_SLUGS:
-            return True
     return False
 
 

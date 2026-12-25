@@ -20,6 +20,7 @@ few param routes) against the declared policy.
 
 from __future__ import annotations
 
+import pytest
 import re
 
 # Every (method, path) served by the app, with its declared policy.
@@ -447,3 +448,112 @@ def test_anonymous_get_access_matches_policy(client, route_inventory, web_app, m
                     f"location={response.headers.get('location')!r}"
                 )
     assert not failures, "Anonymous access does not match ROUTE_POLICY:\n  " + "\n  ".join(failures)
+
+
+# ── Host matrix: cross-surface leak guard ────────────────────────────────
+# Every host type x representative path must return the expected status code.
+# A regression that lets, e.g., /admin render on a tenant host or /spms/reservations
+# leak onto a public-only host fails here.
+HOST_MATRIX_HOSTS = {
+    "apex": "spmsos.com",
+    "admin": "admin.spmsos.com",
+    "tenant": "sunrise-camp.spmsos.com",
+    "custom": "acaciacamp.com",
+    "custom-app": "spms.acaciacamp.com",
+}
+
+HOST_MATRIX_PATHS = ["/", "/spms", "/public", "/spms/reservations", "/admin"]
+
+HOST_MATRIX_EXPECTED = {
+    # apex (default tenant) serves the full app + its public page.
+    ("apex", "/"): 200,
+    ("apex", "/spms"): 200,
+    ("apex", "/public"): 200,
+    ("apex", "/spms/reservations"): 200,
+    ("apex", "/admin"): 404,
+    # admin host: console only; root redirects to /admin.
+    ("admin", "/"): 303,
+    ("admin", "/spms"): 303,
+    ("admin", "/public"): 404,
+    ("admin", "/spms/reservations"): 404,
+    ("admin", "/admin"): 200,
+    # tenant host: own app + public page; no admin console.
+    ("tenant", "/"): 200,
+    ("tenant", "/spms"): 200,
+    ("tenant", "/public"): 200,
+    ("tenant", "/spms/reservations"): 200,
+    ("tenant", "/admin"): 404,
+    # custom (public) host: public site only; app surfaces are blocked.
+    ("custom", "/"): 303,
+    ("custom", "/spms"): 303,
+    ("custom", "/public"): 200,
+    ("custom", "/spms/reservations"): 404,
+    ("custom", "/admin"): 404,
+    # custom-app host: full app under a custom domain; no admin console.
+    ("custom-app", "/"): 200,
+    ("custom-app", "/spms"): 200,
+    ("custom-app", "/public"): 200,
+    ("custom-app", "/spms/reservations"): 200,
+    ("custom-app", "/admin"): 404,
+}
+
+
+@pytest.fixture
+def host_matrix_env(web_env, monkeypatch):
+    from app_core import mode, services, tenant
+
+    monkeypatch.setenv(mode.SPMS_MODE_ENV, "demo")
+    monkeypatch.setenv(tenant.TENANT_HOST_ROUTING_ENV, "1")
+    monkeypatch.setenv(tenant.TENANT_BASE_DOMAIN_ENV, "spmsos.com")
+    monkeypatch.setenv(tenant.TENANT_HOST_ALIASES_ENV, "acaciacamp.com=local-default")
+
+    try:
+        tenant.provision_tenant_data("sunrise-camp", name="Sunrise Camp", plan_name="starter")
+    except Exception:
+        pass
+
+    services.set_setting("public_page_enabled", "true")
+    services.set_setting("branding_configured", "true")
+    if not str(services.get_setting("business_name", "") or "").strip():
+        services.set_setting("business_name", "Test Property")
+
+    with tenant.tenant_context("sunrise-camp"):
+        services.set_setting("branding_configured", "true")
+        services.set_setting("business_name", "Sunrise Camp")
+        services.set_setting("public_page_enabled", "true")
+
+    yield
+
+
+def test_host_matrix_status_codes_and_no_cross_surface_leaks(client, host_matrix_env, monkeypatch):
+    monkeypatch.delenv("SPMS_REQUIRE_UNLOCK_FOR_APP", raising=False)
+    from tests.web.conftest import set_session
+
+    set_session(client, unlocked=True)
+
+    failures: list[str] = []
+    for host_key, host in HOST_MATRIX_HOSTS.items():
+        for path in HOST_MATRIX_PATHS:
+            response = client.get(path, headers={"Host": host}, follow_redirects=False)
+            expected = HOST_MATRIX_EXPECTED[(host_key, path)]
+            if response.status_code != expected:
+                failures.append(
+                    f"{host_key} ({host}) {path}: expected {expected}, got {response.status_code} "
+                    f"loc={response.headers.get('location')!r}"
+                )
+
+    # Cross-surface leak guard: admin-only surfaces must never render on other hosts.
+    for host_key, host in HOST_MATRIX_HOSTS.items():
+        if host_key == "admin":
+            continue
+        response = client.get("/admin", headers={"Host": host}, follow_redirects=False)
+        if response.status_code != 404:
+            failures.append(f"cross-surface leak: /admin served on {host_key} ({host}) -> {response.status_code}")
+
+    # App-only surfaces must not render on the public-only custom host.
+    for path in ("/spms", "/spms/reservations"):
+        response = client.get(path, headers={"Host": "acaciacamp.com"}, follow_redirects=False)
+        if response.status_code not in (303, 404):
+            failures.append(f"cross-surface leak: {path} served on custom public host -> {response.status_code}")
+
+    assert not failures, "Host matrix mismatch:\n  " + "\n  ".join(failures)
