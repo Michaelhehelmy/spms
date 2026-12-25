@@ -31,7 +31,7 @@ def test_paymob_webhook_valid_hmac_returns_200(client, monkeypatch):
         },
         "metadata": {"tenant_id": "local-default", "order_id": 7},
     }
-    resp = client.post("/api/paymob/webhook?hmac=fake", json=payload)
+    resp = client.post("/spms/api/paymob/webhook?hmac=fake", json=payload)
     assert resp.status_code == 200
     assert resp.json().get("ok") is True
 
@@ -39,7 +39,7 @@ def test_paymob_webhook_valid_hmac_returns_200(client, monkeypatch):
 def test_paymob_webhook_invalid_hmac_rejected(client, monkeypatch):
     monkeypatch.setattr(paymob, "verify_webhook_hmac", lambda payload, received, **kw: False)
     payload = {"type": "TRANSACTION", "obj": {"id": 1}}
-    resp = client.post("/api/paymob/webhook?hmac=fake", json=payload)
+    resp = client.post("/spms/api/paymob/webhook?hmac=fake", json=payload)
     assert resp.status_code == 400
 
 
@@ -63,7 +63,7 @@ def test_paymob_webhook_resolves_tenant_and_records_payment(client, monkeypatch)
         "obj": {"id": 55, "success": True, "amount_cents": 25000, "currency": "EGP"},
         "metadata": {"tenant_id": "local-default", "order_id": 42},
     }
-    resp = client.post("/api/paymob/webhook", json=payload, headers={"X-Paymob-HMAC": "fake"})
+    resp = client.post("/spms/api/paymob/webhook", json=payload, headers={"X-Paymob-HMAC": "fake"})
     assert resp.status_code == 200
     assert calls["order"], "expected set_order_payment to be called"
     assert calls["order"][0][0] == 42
@@ -84,7 +84,7 @@ def test_paymob_webhook_reservation_payment(client, monkeypatch):
         "obj": {"id": 77, "success": True, "amount_cents": 5000, "currency": "EGP"},
         "metadata": {"tenant_id": "local-default", "reservation_id": 9},
     }
-    resp = client.post("/api/paymob/webhook?hmac=fake", json=payload)
+    resp = client.post("/spms/api/paymob/webhook?hmac=fake", json=payload)
     assert resp.status_code == 200
     assert calls, "expected record_payment to be called"
     assert calls[0][0][0] == 9
@@ -93,5 +93,5 @@ def test_paymob_webhook_reservation_payment(client, monkeypatch):
 def test_paymob_checkout_requires_auth(client):
     # Unauthenticated (no unlocked session) request is redirected to unlock.
     token = set_session(client, unlocked=False)
-    resp = client.post("/paymob/checkout", data={"csrf": token})
+    resp = client.post("/spms/paymob/checkout", data={"csrf": token})
     assert resp.status_code in (302, 303, 401, 403)

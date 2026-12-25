@@ -130,8 +130,7 @@ async def analytics_export(request: Request):
     from app_core import entitlements as _entitlements
 
     if not _entitlements.feature_allowed("exports"):
-        return flash_redirect(
-            request, "/reports?tab=downloads", "Exports are not available on the current plan.", "error"
+        return flash_redirect(request, "/reports?tab=downloads", "Exports are not available on the current plan.", "error"
         )
     try:
         from ..form_utils import form_optional_str, form_str
@@ -140,9 +139,7 @@ async def analytics_export(request: Request):
         start = form_optional_str(form, "start")
         end = form_optional_str(form, "end")
         res = services.generate_unified_report(preset, start, end)
-        return flash_redirect(
-            request,
-            "/reports?tab=downloads",
+        return flash_redirect(request, "/reports?tab=downloads",
             f"Analytics export created: {', '.join(res.get('outputs', {}).keys())}",
             "success",
         )

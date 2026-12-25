@@ -162,6 +162,12 @@ def _room_gallery(room: dict) -> list[str]:
     return [str(x) for x in raw if str(x).strip()] if isinstance(raw, list) else []
 
 
+@router.get("/")
+def public_root(request: Request):
+    # Root is the public storefront entry on tenant hosts; alias for /public.
+    return public_site(request)
+
+
 @router.get("/public")
 def public_site(request: Request):
     _require_public()

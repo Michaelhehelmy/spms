@@ -208,8 +208,7 @@ async def shift_movement(shift_id: int, request: Request):
             reference=form_str(form, "reference", ""),
             notes=form_str(form, "notes", ""),
         )
-        return flash_redirect(
-            request, f"/accounting?tab=shifts&shift_id={shift_id}", "Cash movement recorded", "success"
+        return flash_redirect(request, f"/accounting?tab=shifts&shift_id={shift_id}", "Cash movement recorded", "success"
         )
     except Exception as e:
         return flash_redirect(request, "/accounting?tab=shifts", str(e), "error")
@@ -237,8 +236,7 @@ async def night_audit_run(request: Request):
             business_date=form_str(form, "business_date", "") or None,
             notes=form_str(form, "notes", ""),
         )
-        return flash_redirect(
-            request, "/accounting?tab=night_audit", "Night audit snapshot recorded (advisory)", "success"
+        return flash_redirect(request, "/accounting?tab=night_audit", "Night audit snapshot recorded (advisory)", "success"
         )
     except Exception as e:
         return flash_redirect(request, "/accounting?tab=night_audit", str(e), "error")

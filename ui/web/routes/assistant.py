@@ -521,8 +521,7 @@ async def assistant_writes_toggle(request: Request):
                 "writes_enabled": _assistant_writes_enabled(),
                 "ui_actions": [{"type": "navigate", "url": "/unlock?next=/assistant"}],
             }
-        return guarded_unlock_redirect(
-            request, "/unlock?next=/assistant", "Unlock required to change assistant writes."
+        return guarded_unlock_redirect(request, "/unlock?next=/assistant", "Unlock required to change assistant writes."
         )
     fields = _parse_body_fields(
         form, payload, "enabled", "writes_enabled", "assistant_writes_enabled", "value", "on"
@@ -535,9 +534,7 @@ async def assistant_writes_toggle(request: Request):
     services.set_setting("assistant_writes_enabled", "true" if enabled else "false")
     if want_json:
         return {"ok": True, "writes_enabled": enabled}
-    return flash_redirect(
-        request,
-        "/assistant",
+    return flash_redirect(request, "/assistant",
         (
             "Assistant writes enabled — proposals will ask for your Allow."
             if enabled
@@ -569,8 +566,7 @@ async def assistant_ask(request: Request):
                 ),
                 media_type="application/json",
             )
-        return guarded_unlock_redirect(
-            request, "/unlock?next=/assistant", "Unlock required to use Manager Assistant (sensitive data)."
+        return guarded_unlock_redirect(request, "/unlock?next=/assistant", "Unlock required to use Manager Assistant (sensitive data)."
         )
 
     message_value = form.get("message")
@@ -1073,8 +1069,7 @@ async def assistant_action_confirm(request: Request):
                 "error": "Unlock required to confirm assistant actions.",
                 "ui_actions": [{"type": "navigate", "url": "/unlock?next=/assistant"}],
             }
-        return guarded_unlock_redirect(
-            request, "/unlock?next=/assistant", "Unlock required to confirm assistant actions."
+        return guarded_unlock_redirect(request, "/unlock?next=/assistant", "Unlock required to confirm assistant actions."
         )
 
     fields = _parse_body_fields(form, payload, "action_id", "password", "proof", "proof_password")
@@ -1333,8 +1328,7 @@ async def assistant_action_cancel(request: Request):
                 "error": "Unlock required to manage assistant actions.",
                 "ui_actions": [{"type": "navigate", "url": "/unlock?next=/assistant"}],
             }
-        return guarded_unlock_redirect(
-            request, "/unlock?next=/assistant", "Unlock required to manage assistant actions."
+        return guarded_unlock_redirect(request, "/unlock?next=/assistant", "Unlock required to manage assistant actions."
         )
 
     fields = _parse_body_fields(form, payload, "action_id")

@@ -176,9 +176,7 @@ async def support_report_delete(request: Request):
     form = await deps.get_form(request)
     name = str(form.get("name") or "")
     ok = delete_support_report(name)
-    return flash_redirect(
-        request,
-        "/support/report",
+    return flash_redirect(request, "/support/report",
         "Support report deleted." if ok else "Report not found.",
         "success" if ok else "error",
     )

@@ -14,8 +14,7 @@
   <title>{{ title or brand_name }} — {{ brand_name }}</title>
   <link rel="canonical" href="{{ app_url(request.url.path, request) }}"/>
   <meta name="robots" content="noindex, nofollow"/>
-  <link rel="manifest" href="/manifest.webmanifest"/>
-  {% if brand_favicon %}
+  <link rel="manifest" href="/manifest.webmanifest"/>  {% if brand_favicon %}
   <link rel="icon" href="{{ brand_favicon }}"/>
   {% else %}
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png"/>

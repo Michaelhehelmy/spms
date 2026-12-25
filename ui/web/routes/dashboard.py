@@ -77,3 +77,5 @@ def spms_path_entry(path: str):
     from fastapi.responses import RedirectResponse
 
     return RedirectResponse(url="/" + path, status_code=302)
+
+
