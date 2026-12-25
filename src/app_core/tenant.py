@@ -218,13 +218,16 @@ def resolve_tenant_from_host(host: Any) -> str | None:
     Only single-label subdomains of the configured base domain qualify
     (`<tenant>.spmsos.com`); reserved labels never resolve to a tenant.
     """
-    res = resolve_tenant(host)
-    if not isinstance(res, dict):
+    h = str(host or "").strip().lower().split(":", 1)[0].rstrip(".")
+    base = tenant_base_domain()
+    if not h or not base or not h.endswith("." + base):
         return None
-    if str(res.get("type") or "") != "slug":
+    slug = h[: -(len(base) + 1)]
+    if not slug or "." in slug or slug in RESERVED_TENANT_SLUGS:
         return None
-    tid = str(res.get("tenant_id") or "").strip()
-    return tid or None
+    if not _SLUG_RE.fullmatch(slug):
+        return None
+    return slug
 
 
 def _normalize_hostname(value: Any) -> str:
