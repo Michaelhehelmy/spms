@@ -59,7 +59,7 @@
     <a class="nav-link" href="/assistant" title="AI manager assistant: ask questions in plain English, get grounded answers from real app data"><span class="nav-dot"></span>Manager Assistant</a>
     <a class="nav-link" href="/settings" title="Settings, branding, seed config export/import, demo data presets, rooms, rate plans, backups and health"><span class="nav-dot"></span>Settings / Branding</a>
     <a class="nav-link" href="/settings/subscription" title="Subscription: plan, usage, billing email and upgrade requests"><span class="nav-dot"></span>Subscription</a>
-    {% if spms_mode in ('demo', 'cloud') %}<a class="nav-link" href="/saas/tenants" title="Tenant registrations: approve/reject, email verification"><span class="nav-dot"></span>Tenants</a>{% endif %}
+    {# Tenant registrations are platform-only and live on admin.spmsos.com. #}
     <a class="nav-link" href="/support/report" title="Report an issue with sanitized diagnostics (opens GitHub issue form)"><span class="nav-dot"></span>Report issue</a>
     {% endif %}
     <div class="nav-divider"></div>
