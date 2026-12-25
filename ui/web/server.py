@@ -809,6 +809,18 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     except Exception:
                         pass
                 return JSONResponse({"detail": "Not found"}, status_code=404)
+            elif (
+                tenant.tenant_host_routing_enabled()
+                and not is_admin_console_host(_host)
+                and str(_path or "").startswith("/saas/tenants")
+            ):
+                # Platform tenant registry is admin-host only.
+                if _tenant_token is not None:
+                    try:
+                        tenant.reset_current_tenant_id(_tenant_token)
+                    except Exception:
+                        pass
+                return JSONResponse({"detail": "Not found"}, status_code=404)
             elif tenant.tenant_host_routing_enabled() and tenant.host_is_operator_or_alias(_host) and not (str(_host or "").strip().lower().split(":", 1)[0].startswith("spms.") or (tenant.resolve_tenant_alias(str(_host or "").strip().lower().split(":", 1)[0]) and str(_host or "").strip().lower().split(":", 1)[0].endswith("." + str(tenant.tenant_base_domain() or "").strip().lower()))):
                 _public_on = (
                     str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
