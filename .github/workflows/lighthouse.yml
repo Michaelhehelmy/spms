@@ -1,0 +1,41 @@
+name: Lighthouse CWV
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'ui/web/**'
+      - '.lighthouserc.json'
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    name: Lighthouse (Core Web Vitals)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca864210248ff4371437652568 # v4
+        with:
+          node-version: '20'
+
+      - name: Run Lighthouse
+        uses: treosh/lighthouse-ci-action@v12
+        with:
+          urls: http://127.0.0.1:8000/
+          startServerCommand: PYTHONPATH=src PM_WEB_SECRET_KEY=test-secret python -m uvicorn ui.web.server:app --host 127.0.0.1 --port 8000 --workers 1
+          startServerReadyPattern: 'Uvicorn running'
+          uploadArtifacts: true
+          temporaryPublicStorage: true

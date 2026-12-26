@@ -1,0 +1,23 @@
+[
+  {
+    "path": "ui/web/static/app.css",
+    "limit": "15 KB",
+    "gzip": true,
+    "disablePlugins": ["@size-limit/time"]
+  },
+  {
+    "path": "ui/web/static/app.js",
+    "limit": "12 KB",
+    "disablePlugins": ["@size-limit/time"]
+  },
+  {
+    "path": "ui/web/static/htmx.min.js",
+    "limit": "16 KB",
+    "disablePlugins": ["@size-limit/time"]
+  },
+  {
+    "path": "ui/web/static/assistant_widget.js",
+    "limit": "10 KB",
+    "disablePlugins": ["@size-limit/time"]
+  }
+]

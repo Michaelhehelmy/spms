@@ -1,0 +1,13 @@
+{
+  "name": "spms",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Super Property Management System",
+  "scripts": {
+    "size": "size-limit"
+  },
+  "devDependencies": {
+    "@size-limit/preset-app": "^14.3.0",
+    "size-limit": "^14.3.0"
+  }
+}

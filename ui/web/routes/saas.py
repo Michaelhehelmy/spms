@@ -28,26 +28,25 @@ def _require_saas_admin(request: Request, *, require_unlock: bool = True) -> Non
         deps.require_unlock(request)
 
 
-def _api_feature_denied() -> JSONResponse | None:
-    """P3-7: gate the SaaS developer API on the tenant plan's ``api`` feature.
-
-    Local mode and unlimited plans are unrestricted; a tenant on a plan without
-    ``api`` (demo/starter) gets a 403 with the standard API error shape.
-    """
-    if entitlements.feature_allowed("api"):
-        return None
-    return JSONResponse(
-        {"ok": False, "error": "feature_not_allowed", "feature": "api"},
-        status_code=403,
-    )
+@router.get("/api/saas/status")
+async def saas_status(request: Request):
+    # Read-only diagnostics; no secrets.
+    return {
+        "ok": True,
+        "mode": mode.mode_diagnostics(),
+        "tenant": tenant.tenant_diagnostics(),
+        "demo": demo.demo_diagnostics(),
+        "entitlements": entitlements.entitlement_diagnostics(),
+        "cloudflare": cloudflare.cloudflare_diagnostics(),
+        "storage": {
+            "backend": storage._selected_storage_backend(),
+        },
+    }
 
 
 @router.get("/api/saas/tenants")
 async def saas_tenants_list(request: Request, status: str | None = None, limit: int = 200):
     """List provisioned tenants (scaffold). Protected: demo/cloud + unlock."""
-    denied = _api_feature_denied()
-    if denied is not None:
-        return denied
     _require_saas_admin(request, require_unlock=True)
     try:
         rows = tenant.list_tenants(limit=limit, status=status)
@@ -67,9 +66,6 @@ async def saas_tenants_provision(request: Request):
 
     Protected: demo/cloud mode + unlocked session + CSRF (middleware).
     """
-    denied = _api_feature_denied()
-    if denied is not None:
-        return denied
     _require_saas_admin(request, require_unlock=True)
     from ui.web import deps
 
@@ -148,157 +144,83 @@ def _registration_available() -> bool:
     return tenant.tenant_registration_enabled() and tenant.get_current_tenant_id() == tenant.DEFAULT_TENANT_ID
 
 
-def _current_tenant_key() -> str:
-    return tenant.get_current_tenant_id() or tenant.DEFAULT_TENANT_ID
-
-
-def _workspace_url(tenant_key: str) -> str:
-    """Canonical app URL for a tenant (``https://<tenant>.spmsos.com``)."""
-    base = tenant.tenant_base_domain()
-    if not base:
-        return ""
-    key = str(tenant_key or "").strip()
-    if key and key != tenant.DEFAULT_TENANT_ID:
-        return f"https://{key}.{base}"
-    return f"https://{base}"
-
-
-def _tenant_domains(tenant_key: str, row: dict | None = None) -> list[str]:
-    """Every hostname serving a tenant: slug host, registry hosts and aliases."""
-    key = str(tenant_key or "").strip()
-    domains: list[str] = []
-    base = tenant.tenant_base_domain()
-    if key and key != tenant.DEFAULT_TENANT_ID and base:
-        domains.append(f"{key}.{base}")
-    meta = (row or {}).get("metadata") if isinstance(row, dict) else None
-    for raw in list((meta or {}).get("hostnames") or []):
-        host = str(raw or "").strip().lower()
-        if host and host not in domains:
-            domains.append(host)
-    try:
-        for host, owner in tenant.tenant_alias_map().items():
-            if owner == key and host not in domains:
-                domains.append(host)
-    except Exception:
-        pass
-    return domains
-
-
-def _registry_row(tenant_key: str) -> dict | None:
-    """Registry row read from the control DB, independent of the request host."""
-    key = str(tenant_key or "").strip()
-    if not key:
-        return None
-    try:
-        with tenant.tenant_context(tenant.DEFAULT_TENANT_ID):
-            return tenant.get_tenant(key)
-    except Exception:
-        return None
-
-
-def _saas_actor(request: Request) -> dict:
-    try:
-        from ui.web import deps
-
-        return dict(deps.current_actor(request) or {})
-    except Exception:
-        return {}
-
-
-@router.get("/saas/tenants")
-def saas_tenants_page(request: Request, status: str = ""):
-    """Admin approval UI for tenant registrations (demo/cloud + unlock).
-
-    Each row also carries its plan/subscription payload and a usage snapshot
-    (limits vs current; ``None`` limits render as unlimited and unknown counts
-    as ``?``) so operators can see the whole tenant lifecycle on one page.
-    """
-    _require_saas_admin(request, require_unlock=True)
-    rows = tenant.list_tenants(limit=200, status=status or None)
-    tenants: list[dict] = []
-    for row in rows:
-        item = dict(row)
-        slug = str(item.get("tenant_key") or "")
-        try:
-            item["plan_info"] = tenant.get_tenant_plan(slug)
-        except Exception as e:
-            item["plan_info"] = {}
-            item["plan_error"] = str(e)
-        try:
-            item["usage_info"] = tenant.tenant_usage(slug)
-        except Exception as e:
-            item["usage_info"] = {"warning": str(e), "usage": {}, "limits": {}}
-        tenants.append(item)
+@router.get("/register")
+def register_page(request: Request):
+    """Public cloud signup form (default/control host only, env-gated)."""
+    if not _registration_available():
+        raise HTTPException(status_code=404, detail="Registration is not available")
     return render(
         request,
-        "saas/tenants.html",
-        {
-            "title": "Tenant registrations",
-            "tenants": tenants,
-            "filter_status": status,
-            "auto_approve": tenant.tenant_registration_auto_approve(),
-            "require_verification": tenant.tenant_require_email_verification(),
-            "plans": [
-                {"name": name, "label": str(defn.get("label") or name), "unlimited": bool(defn.get("unlimited"))}
-                for name, defn in sorted(entitlements.PLAN_DEFINITIONS.items())
-            ],
-            "subscription_statuses": list(entitlements.SUBSCRIPTION_STATUSES),
-            "registration_rate_limit": tenant.registration_rate_limit_settings(),
-        },
+        "register.html",
+        {"title": "Register your camp — SPMS OS Cloud", "tenant_base_domain": tenant.tenant_base_domain()},
     )
 
 
-@router.post("/saas/tenants/{slug}/approve")
-async def saas_tenant_approve(request: Request, slug: str):
+@router.post("/register")
+async def register_submit(request: Request):
+    """Process a public tenant registration request.
+
+    Creates a *pending* control-DB registration (or provisions immediately
+    when SPMS_TENANT_REGISTRATION_AUTO_APPROVE=1). Honeypot + Turnstile (when
+    configured) + per-IP rate limiting guard the public endpoint.
+    """
+    if not _registration_available():
+        raise HTTPException(status_code=404, detail="Registration is not available")
     from ui.web import deps
 
-    await deps.require_unlocked_form(request, permission="settings.manage")
+    want_json = (request.headers.get("accept", "").find("application/json") >= 0) or (
+        request.headers.get("x-requested-with") == "assistant-widget"
+    )
+    form = await deps.get_form(request)
+
+    def _fail(message: str, status_code: int = 400):
+        deps.record_auth_failure(request, scope="register", window_sec=3600)
+        if want_json:
+            return JSONResponse({"ok": False, "detail": message}, status_code=status_code)
+        deps.add_flash(request, message, "error")
+        r = deps.redirect("/register")
+        deps.save_session(r, deps.get_session(request))
+        return r
+
     try:
-        tenant.approve_tenant_registration(slug)
-        deps.add_flash(request, f"Tenant {slug} approved and provisioned.", "success")
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/saas/tenants")
-    deps.save_session(r, deps.get_session(request))
-    return r
+        deps.enforce_auth_rate_limit(
+            request, scope="register", limit=_register_rate_limit(), window_sec=3600
+        )
+    except HTTPException as e:
+        return _fail(str(e.detail), status_code=getattr(e, "status_code", 429) or 429)
 
+    # Honeypot: bots fill every field; humans never see this one.
+    if str(form.get("website") or "").strip():
+        return _fail("Invalid submission.")
 
-@router.post("/saas/tenants/{slug}/reject")
-async def saas_tenant_reject(request: Request, slug: str):
-    from ui.web import deps
-
-    await deps.require_unlocked_form(request, permission="settings.manage")
     try:
-        tenant.reject_tenant_registration(slug)
-        deps.add_flash(request, f"Tenant {slug} rejected.", "success")
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/saas/tenants")
-    deps.save_session(r, deps.get_session(request))
-    return r
+        deps.enforce_turnstile(request, form, action="register")
+    except HTTPException as e:
+        return _fail(str(getattr(e, "detail", "") or "Bot verification failed. Please try again."))
 
-
-@router.post("/saas/tenants/{slug}/resend-verification")
-async def saas_tenant_resend_verification(request: Request, slug: str):
-    from ui.web import deps
-
-    await deps.require_unlocked_form(request, permission="settings.manage")
+    slug = str(form.get("tenant_slug") or form.get("slug") or "").strip()
+    camp_name = str(form.get("camp_name") or form.get("display_name") or "").strip()
+    owner_email = str(form.get("owner_email") or form.get("email") or "").strip()
     try:
-        info = tenant.issue_email_verification(slug)
-        from ui.web.routes import public_auth as _pa
+        row = tenant.request_tenant_registration(slug, camp_name=camp_name, owner_email=owner_email)
+    except ValueError as e:
+        return _fail(str(e))
 
-        sent = _pa._send_verification_email(request, info)
-        if sent.get("sent"):
-            deps.add_flash(request, f"Verification email sent to {info.get('email')}.", "success")
-        else:
-            deps.add_flash(
-                request,
-                "Email delivery is not configured; share this link manually: " + str(sent.get("path") or ""),
-                "info",
-            )
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/saas/tenants")
+    hostname = f"{row['tenant_key']}.{tenant.tenant_base_domain()}"
+    if str(row.get("status") or "").lower() == "active":
+        message = (
+            f"Your camp is ready: https://{hostname} — open it to complete first-run setup "
+            "(set your super password). Sign-in is protected by Cloudflare Access."
+        )
+    else:
+        message = (
+            "Registration received — it's awaiting approval. "
+            f"Once approved, your app will be at https://{hostname}."
+        )
+    if want_json:
+        return {"ok": True, "status": row.get("status"), "tenant": row, "hostname": hostname}
+    deps.add_flash(request, message, "success")
+    r = deps.redirect("/register")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -336,282 +258,6 @@ async def demo_reset(request: Request):
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, "result": result}
-
-
-# ── Owner password reset (email token, phase 3.11) ──────────────────────
-
-
-def _send_reset_email(request: Request, info: dict) -> dict:
-    from app_core import emailer
-
-    base = f"{request.url.scheme}://{request.headers.get('host') or ''}".rstrip("/")
-    url = f"{base}{info.get('path') or ''}"
-    result = emailer.send_email(
-        str(info.get("email") or ""),
-        "Reset your SPMS OS Cloud password",
-        "A password reset was requested for your SPMS OS Cloud account.\n\n"
-        f"Open this link within 60 minutes to choose a new super password:\n\n{url}\n\n"
-        "This link works once. If you did not request it, ignore this email.\n",
-    )
-    result["path"] = info.get("path")
-    return result
-
-
-@router.post("/saas/tenants/{slug}/plan")
-async def saas_tenant_plan(request: Request, slug: str):
-    """Set a tenant's plan (manual billing/entitlement administration)."""
-    from ui.web import deps
-
-    form = await deps.require_unlocked_form(request, permission="settings.manage")
-    plan = str(form.get("plan_name") or "").strip().lower()
-    reason = str(form.get("reason") or "").strip()
-    try:
-        if plan not in entitlements.PLAN_DEFINITIONS:
-            raise ValueError(f"Unknown plan: {plan!r}")
-        actor = _saas_actor(request)
-        tenant.set_tenant_plan(
-            slug,
-            plan,
-            actor=str(actor.get("actor") or ""),
-            reason=reason,
-        )
-        deps.add_flash(request, f"Plan for {slug} set to {plan}.", "success")
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/saas/tenants")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-@router.post("/saas/tenants/{slug}/subscription")
-async def saas_tenant_subscription(request: Request, slug: str):
-    """Update subscription status/billing fields for one tenant."""
-    from ui.web import deps
-
-    form = await deps.require_unlocked_form(request, permission="settings.manage")
-    status = str(form.get("status") or "").strip() or None
-    billing_email = form.get("billing_email")
-    trial_ends_at = form.get("trial_ends_at")
-    reason = str(form.get("reason") or "").strip()
-    try:
-        actor = _saas_actor(request)
-        tenant.set_tenant_subscription(
-            slug,
-            status=status,
-            billing_email=None if billing_email is None else str(billing_email).strip(),
-            trial_ends_at=None if trial_ends_at is None else str(trial_ends_at).strip(),
-            actor=str(actor.get("actor") or ""),
-            reason=reason,
-        )
-        deps.add_flash(request, f"Subscription for {slug} updated.", "success")
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/saas/tenants")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-@router.post("/saas/tenants/{slug}/suspend")
-async def saas_tenant_suspend(request: Request, slug: str):
-    from ui.web import deps
-
-    form = await deps.require_unlocked_form(request, permission="settings.manage")
-    try:
-        tenant.suspend_tenant(slug, reason=str(form.get("reason") or "").strip() or None)
-        deps.add_flash(request, f"Tenant {slug} suspended (data kept).", "success")
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/saas/tenants")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-@router.post("/saas/tenants/{slug}/resume")
-async def saas_tenant_resume(request: Request, slug: str):
-    from ui.web import deps
-
-    form = await deps.require_unlocked_form(request, permission="settings.manage")
-    try:
-        row = tenant.resume_tenant(slug, reason=str(form.get("reason") or "").strip() or None)
-        warning = str((row or {}).get("warning") or "")
-        deps.add_flash(
-            request,
-            f"Tenant {slug} resumed." + (f" Warning: {warning}" if warning else ""),
-            "success" if not warning else "warning",
-        )
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/saas/tenants")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-@router.post("/saas/tenants/{slug}/offboard")
-async def saas_tenant_offboard(request: Request, slug: str):
-    """Offboard a tenant: typed confirmation + optional verified archive first."""
-    from ui.web import deps
-
-    form = await deps.require_unlocked_form(request, permission="settings.manage")
-    confirm = str(form.get("confirm") or "").strip()
-    export_first = str(form.get("export_first") or "").strip().lower() in {"1", "true", "yes", "on"}
-    if confirm != slug:
-        deps.add_flash(request, f"Type the tenant key ({slug}) to confirm offboarding.", "error")
-    elif slug == tenant.get_current_tenant_id():
-        deps.add_flash(request, "Refusing to offboard the tenant serving this request.", "error")
-    else:
-        try:
-            result = tenant.deprovision_tenant(slug, export_first=export_first, confirm=confirm)
-            archive = str(result.get("archive") or "")
-            deps.add_flash(
-                request,
-                f"Tenant {slug} offboarded." + (f" Archive: {archive}" if archive else " No archive was written."),
-                "success",
-            )
-        except Exception as e:
-            deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/saas/tenants")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-# ── Tenant-owner subscription page ──────────────────────────────────────
-
-
-@router.get("/settings/subscription")
-def subscription_page(request: Request):
-    """Owner-facing plan, limits, usage and billing details for this workspace."""
-    from ui.web import deps
-
-    deps.require_unlock(request)
-    slug = _current_tenant_key()
-    is_default_tenant = slug == tenant.DEFAULT_TENANT_ID
-    plan_error = ""
-    plan_info: dict = {}
-    try:
-        plan_info = tenant.get_tenant_plan(slug)
-    except Exception as e:
-        plan_error = str(e)
-    usage_info: dict = {}
-    try:
-        usage_info = tenant.tenant_usage(slug)
-    except Exception as e:
-        usage_info = {"warning": str(e), "usage": {}, "limits": {}}
-    row = _registry_row(slug)
-    workspace_url = _workspace_url(slug)
-    return render(
-        request,
-        "saas/subscription.html",
-        {
-            "title": "Subscription & plan",
-            "tenant_key": slug,
-            "is_default_tenant": is_default_tenant,
-            "plan_info": plan_info,
-            "plan_error": plan_error,
-            "usage_info": usage_info,
-            "workspace_url": workspace_url,
-            "public_url": (workspace_url + "/public") if workspace_url else "",
-            "domains": _tenant_domains(slug, row),
-            "plans": [
-                {"name": name, "label": str(defn.get("label") or name), "unlimited": bool(defn.get("unlimited"))}
-                for name, defn in sorted(entitlements.PLAN_DEFINITIONS.items())
-            ],
-            "subscription_statuses": list(entitlements.SUBSCRIPTION_STATUSES),
-        },
-    )
-
-
-@router.post("/settings/subscription/billing-email")
-async def subscription_billing_email(request: Request):
-    from ui.web import deps
-
-    form = await deps.require_unlocked_form(request, permission="settings.manage")
-    slug = _current_tenant_key()
-    email = str(form.get("billing_email") or "").strip()
-    try:
-        actor = _saas_actor(request)
-        tenant.set_tenant_subscription(
-            slug,
-            billing_email=email,
-            actor=str(actor.get("actor") or ""),
-            reason="owner billing email update",
-        )
-        deps.add_flash(request, "Billing email updated.", "success")
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/settings/subscription")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-@router.post("/settings/subscription/upgrade")
-async def subscription_upgrade_request(request: Request):
-    """Record an upgrade request (audit + flash). No payment is taken online."""
-    from ui.web import deps
-
-    form = await deps.require_unlocked_form(request, permission="settings.manage")
-    slug = _current_tenant_key()
-    requested = str(form.get("plan_name") or "").strip().lower()
-    note = str(form.get("note") or "").strip()
-    try:
-        if requested and requested not in entitlements.PLAN_DEFINITIONS:
-            raise ValueError(f"Unknown plan: {requested!r}")
-        from app_core import services
-
-        actor = _saas_actor(request)
-        services._m._audit(
-            "subscription_upgrade_request",
-            "tenant",
-            slug,
-            f"requested_plan={requested or '(current)'} note={note}"[:500],
-            actor=str(actor.get("actor") or "manager"),
-            actor_user_id=actor.get("actor_user_id"),
-            actor_role=str(actor.get("actor_role") or ""),
-        )
-        deps.add_flash(
-            request,
-            "Upgrade request recorded. An operator will follow up by email; no payment was taken.",
-            "success",
-        )
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/settings/subscription")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-# ── Tenant-owner payout settings page ───────────────────────────────
-
-
-@router.get("/settings/payouts")
-def payouts_page(request: Request):
-    """Owner-facing payout destination settings for this workspace."""
-    from ui.web import deps
-
-    deps.require_unlock(request)
-    from app_core.services import payouts as payouts_service
-
-    slug = _current_tenant_key()
-    settings = payouts_service.get_tenant_payout_settings(slug)
-    details = (settings or {}).get("details") or {}
-    try:
-        import json as _json
-
-        details_json = _json.dumps(details, sort_keys=True)
-    except Exception:
-        details_json = "{}"
-    return render(
-        request,
-        "saas/payouts.html",
-        {
-            "title": "Payout settings",
-            "tenant_key": slug,
-            "payout_settings": settings or {},
-            "payout": settings or {},
-            "details_json": details_json,
-        },
-    )
-
-
 # ── Tenant-owner custom domains (Cloudflare for SaaS) ─────────────────────
 
 
@@ -660,7 +306,7 @@ async def custom_domains_add(request: Request):
         deps.add_flash(request, f"Custom domain {domain} registered. Configure DNS, then verify.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/settings/custom-domains")
+    r = deps.redirect("/settings/custom-domains")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -679,7 +325,7 @@ async def custom_domains_verify(request: Request):
         deps.add_flash(request, f"Verification triggered for {domain}: {status.get('status')}", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/settings/custom-domains")
+    r = deps.redirect("/settings/custom-domains")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -699,7 +345,7 @@ async def custom_domains_remove(request: Request):
         deps.add_flash(request, f"Custom domain {domain} removed.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/spms/settings/custom-domains")
+    r = deps.redirect("/settings/custom-domains")
     deps.save_session(r, deps.get_session(request))
     return r
 
