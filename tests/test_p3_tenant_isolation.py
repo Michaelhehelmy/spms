@@ -245,6 +245,7 @@ def test_alias_precedence_over_slug_is_explicit(clean_db, monkeypatch):
     monkeypatch.setenv(tenant.TENANT_HOST_ROUTING_ENV, "1")
     monkeypatch.setenv(tenant.TENANT_BASE_DOMAIN_ENV, "spmsos.com")
     monkeypatch.setenv(tenant.TENANT_HOST_ALIASES_ENV, "sunrise.spmsos.com=beta-camp")
+    tenant._invalidate_alias_cache()
     req = type("R", (), {"headers": {"host": "sunrise.spmsos.com"}})()
 
     # The slug rules alone would pick "sunrise"; the explicit alias wins.
@@ -447,6 +448,7 @@ def test_host_alias_collision_with_slug_is_deterministic(clean_db, monkeypatch):
     monkeypatch.setenv(tenant.TENANT_HOST_ROUTING_ENV, "1")
     monkeypatch.setenv(tenant.TENANT_BASE_DOMAIN_ENV, "spmsos.com")
     monkeypatch.setenv(tenant.TENANT_HOST_ALIASES_ENV, "beta-camp.spmsos.com=alpha-camp")
+    tenant._invalidate_alias_cache()
 
     # Slug rules alone would say beta-camp ...
     assert tenant.resolve_tenant_from_host("beta-camp.spmsos.com") == "beta-camp"
