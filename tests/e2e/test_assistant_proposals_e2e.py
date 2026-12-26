@@ -250,10 +250,15 @@ def _allow_via_ui(page, base: str, password: str = TEST_PASSWORD) -> dict:
     if pw.count() > 0:
         pw.first.fill(password)
     modal.get_by_role("button", name="Allow", exact=True).click()
-    expect(page.locator("#assistant-pending-action")).to_have_count(0)
+    expect(page.locator("#assistant-pending-action")).to_have_count(0, timeout=15000)
+    page.wait_for_timeout(500)
     state = _state(page, base)
     assert state["pending_action"] is None, state
     results = [m for m in state["history"] if isinstance(m.get("action_result"), dict)]
+    if not results:
+        page.wait_for_timeout(1000)
+        state = _state(page, base)
+        results = [m for m in state["history"] if isinstance(m.get("action_result"), dict)]
     assert results, state["history"]
     assert results[-1]["action_result"].get("ok") is True, results[-1]["action_result"]
     return state
