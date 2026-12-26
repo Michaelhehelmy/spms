@@ -226,6 +226,8 @@
   }
 
   async function confirmPending(actionId, btn){
+    if (btn && btn.disabled) return;
+    if (btn) btn.disabled = true;
     var root = document.getElementById('pm-assistant-widget');
     var status = $('#pm-aw-status', root); if(status) status.textContent='Confirming action…';
     try{
@@ -243,6 +245,7 @@
       if(data) executeActions(data.ui_actions||[]);
     }catch(e){
       await syncState();
+      if (btn) btn.disabled = false;
     } finally { if(status) status.textContent=''; }
   }
 
