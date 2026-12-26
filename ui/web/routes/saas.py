@@ -42,25 +42,6 @@ def _api_feature_denied() -> JSONResponse | None:
     )
 
 
-@router.get("/api/saas/status")
-async def saas_status(request: Request):
-    denied = _api_feature_denied()
-    if denied is not None:
-        return denied
-    # Read-only diagnostics; no secrets.
-    return {
-        "ok": True,
-        "mode": mode.mode_diagnostics(),
-        "tenant": tenant.tenant_diagnostics(),
-        "demo": demo.demo_diagnostics(),
-        "entitlements": entitlements.entitlement_diagnostics(),
-        "cloudflare": cloudflare.cloudflare_diagnostics(),
-        "storage": {
-            "backend": storage._selected_storage_backend(),
-        },
-    }
-
-
 @router.get("/api/saas/tenants")
 async def saas_tenants_list(request: Request, status: str | None = None, limit: int = 200):
     """List provisioned tenants (scaffold). Protected: demo/cloud + unlock."""
@@ -224,178 +205,6 @@ def _saas_actor(request: Request) -> dict:
         return {}
 
 
-@router.get("/register")
-def register_page(request: Request):
-    """Public cloud signup form (env-gated).
-
-    On the control host this is the signup form. On an existing tenant host the
-    same page renders with that tenant's branding and points at its workspace
-    instead of offering a second registration.
-    """
-    if not tenant.tenant_registration_enabled():
-        raise HTTPException(status_code=404, detail="Registration is not available")
-    current = _current_tenant_key()
-    on_workspace_host = current != tenant.DEFAULT_TENANT_ID
-    row = _registry_row(current) if on_workspace_host else None
-    return render(
-        request,
-        "register.html",
-        {
-            "title": "Register your camp — SPMS OS Cloud",
-            "tenant_base_domain": tenant.tenant_base_domain(),
-            "workspace_slug": current if on_workspace_host else "",
-            "workspace_name": str((row or {}).get("name") or ""),
-            "workspace_url": _workspace_url(current),
-            "existing_workspace": on_workspace_host,
-            "registration_rate_limit": tenant.registration_rate_limit_settings(),
-        },
-    )
-
-
-@router.post("/register")
-async def register_submit(request: Request):
-    """Process a public tenant registration request.
-
-    Provisions the tenant immediately by default (auto-approve). Set
-    SPMS_TENANT_REGISTRATION_AUTO_APPROVE=0 to create a *pending* registration
-    that requires manual approval. Honeypot + Turnstile (when configured) +
-    per-IP rate limiting guard the public endpoint.
-    """
-    if not _registration_available():
-        raise HTTPException(status_code=404, detail="Registration is not available")
-    from ui.web import deps
-
-    want_json = (request.headers.get("accept", "").find("application/json") >= 0) or (
-        request.headers.get("x-requested-with") == "assistant-widget"
-    )
-    form = await deps.get_form(request)
-
-    def _fail(message: str, status_code: int = 400):
-        deps.record_auth_failure(request, scope="register", window_sec=3600)
-        if want_json:
-            return JSONResponse({"ok": False, "detail": message}, status_code=status_code)
-        deps.add_flash(request, message, "error")
-        r = deps.redirect("/register")
-        deps.save_session(r, deps.get_session(request))
-        return r
-
-    try:
-        deps.enforce_auth_rate_limit(
-            request, scope="register", limit=_register_rate_limit(), window_sec=3600
-        )
-    except HTTPException as e:
-        return _fail(str(e.detail), status_code=getattr(e, "status_code", 429) or 429)
-
-    # Honeypot: bots fill every field; humans never see this one.
-    if str(form.get("website") or "").strip():
-        return _fail("Invalid submission.")
-
-    try:
-        deps.enforce_turnstile(request, form, action="register")
-    except HTTPException as e:
-        return _fail(str(getattr(e, "detail", "") or "Bot verification failed. Please try again."))
-
-    slug = str(form.get("tenant_slug") or form.get("slug") or "").strip()
-    camp_name = str(form.get("camp_name") or form.get("display_name") or "").strip()
-    owner_email = str(form.get("owner_email") or form.get("email") or "").strip()
-    try:
-        row = tenant.request_tenant_registration(slug, camp_name=camp_name, owner_email=owner_email)
-    except ValueError as e:
-        return _fail(str(e))
-
-    hostname = f"{row['tenant_key']}.{tenant.tenant_base_domain()}"
-    verification_sent = None
-    if str(row.get("status") or "").lower() == "pending_verification":
-        try:
-            info = tenant.issue_email_verification(row["tenant_key"])
-            verification_sent = _send_verification_email(request, info)
-        except Exception:
-            verification_sent = {"sent": False, "reason": "issue_failed"}
-        message = (
-            "Registration received. Verify your email address, then wait for approval. "
-            f"Your app will be at https://{hostname} once approved."
-        )
-        if not (verification_sent or {}).get("sent"):
-            message += " (Email delivery is not configured on this server; an administrator must verify/approve manually.)"
-    elif str(row.get("status") or "").lower() == "active":
-        message = (
-            f"Your camp is ready: https://{hostname} — open it to complete first-run setup "
-            "(set your super password). Sign-in is protected by Cloudflare Access."
-        )
-    else:
-        message = (
-            "Registration received — it's awaiting approval. "
-            f"Once approved, your app will be at https://{hostname}."
-        )
-    if want_json:
-        return {
-            "ok": True,
-            "status": row.get("status"),
-            "tenant": row,
-            "hostname": hostname,
-            "verification": verification_sent,
-        }
-    deps.add_flash(request, message, "success")
-    r = deps.redirect("/register")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-def _send_verification_email(request: Request, info: dict) -> dict:
-    """Email a verification link (no-op when SMTP is unconfigured)."""
-    from app_core import emailer
-
-    base = f"{request.url.scheme}://{request.headers.get('host') or ''}".rstrip("/")
-    url = f"{base}{info.get('path') or ''}"
-    result = emailer.send_email(
-        str(info.get("email") or ""),
-        "Verify your SPMS OS Cloud email",
-        "Open this link to verify your account:\n\n"
-        f"{url}\n\n"
-        "If you did not request this, ignore the email.\n",
-    )
-    result["path"] = info.get("path")
-    return result
-
-
-@router.get("/verify-email")
-def verify_email_page(request: Request, tenant: str = "", token: str = ""):
-    """Consume an owner-email verification link (public, control host)."""
-    from app_core import tenant as tenant_mod
-
-    ok = False
-    message = "This verification link is invalid or expired."
-    activated = False
-    try:
-        result = tenant_mod.verify_tenant_email(tenant, token)
-        ok = True
-        activated = bool(result.get("activated"))
-        message = (
-            "Email verified. Your camp is ready to set up."
-            if activated
-            else "Email verified. Your registration is awaiting approval."
-        )
-    except ValueError as e:
-        message = str(e)
-    except LookupError:
-        message = "Unknown registration for this link."
-    row = _registry_row(tenant) if tenant else None
-    return render(
-        request,
-        "verify_email.html",
-        {
-            "title": "Verify email",
-            "ok": ok,
-            "activated": activated,
-            "message": message,
-            "tenant_key": tenant,
-            "tenant_base_domain": tenant_mod.tenant_base_domain(),
-            "workspace_name": str((row or {}).get("name") or ""),
-            "workspace_url": _workspace_url(tenant) if tenant else "",
-        },
-    )
-
-
 @router.get("/saas/tenants")
 def saas_tenants_page(request: Request, status: str = ""):
     """Admin approval UI for tenant registrations (demo/cloud + unlock).
@@ -449,7 +258,7 @@ async def saas_tenant_approve(request: Request, slug: str):
         deps.add_flash(request, f"Tenant {slug} approved and provisioned.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/saas/tenants")
+    r = deps.redirect("/spms/saas/tenants")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -464,7 +273,7 @@ async def saas_tenant_reject(request: Request, slug: str):
         deps.add_flash(request, f"Tenant {slug} rejected.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/saas/tenants")
+    r = deps.redirect("/spms/saas/tenants")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -476,7 +285,9 @@ async def saas_tenant_resend_verification(request: Request, slug: str):
     await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         info = tenant.issue_email_verification(slug)
-        sent = _send_verification_email(request, info)
+        from ui.web.routes import public_auth as _pa
+
+        sent = _pa._send_verification_email(request, info)
         if sent.get("sent"):
             deps.add_flash(request, f"Verification email sent to {info.get('email')}.", "success")
         else:
@@ -487,7 +298,7 @@ async def saas_tenant_resend_verification(request: Request, slug: str):
             )
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/saas/tenants")
+    r = deps.redirect("/spms/saas/tenants")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -546,122 +357,6 @@ def _send_reset_email(request: Request, info: dict) -> dict:
     return result
 
 
-@router.get("/forgot-password")
-def forgot_password_page(request: Request):
-    current = _current_tenant_key()
-    on_workspace = current != tenant.DEFAULT_TENANT_ID
-    return render(
-        request,
-        "forgot_password.html",
-        {
-            "title": "Forgot password",
-            "tenant_base_domain": tenant.tenant_base_domain(),
-            "tenant_slug": current if on_workspace else "",
-            "workspace_url": _workspace_url(current) if on_workspace else "",
-        },
-    )
-
-
-@router.post("/forgot-password")
-async def forgot_password_submit(request: Request):
-    from ui.web import deps
-
-    form = await deps.get_form(request)
-    try:
-        deps.enforce_auth_rate_limit(request, scope="password-reset", limit=5, window_sec=900)
-    except HTTPException as e:
-        deps.add_flash(request, str(getattr(e, "detail", "") or "Too many attempts."), "error")
-        r = deps.redirect("/forgot-password")
-        deps.save_session(r, deps.get_session(request))
-        return r
-    slug = str(form.get("tenant_slug") or form.get("slug") or "").strip()
-    if not slug and _current_tenant_key() != tenant.DEFAULT_TENANT_ID:
-        # On a tenant host the workspace is implied; the form posts it hidden.
-        slug = _current_tenant_key()
-    email = str(form.get("owner_email") or form.get("email") or "").strip().lower()
-    sent = None
-    try:
-        # The registry lives in the control DB: a tenant-host request must not
-        # look for its own registration row in its tenant database.
-        with tenant.tenant_context(tenant.DEFAULT_TENANT_ID):
-            row = tenant.get_tenant(slug)
-        owner = str(((row or {}).get("metadata") or {}).get("owner_email") or "").strip().lower()
-        if row is not None and owner and owner == email:
-            info = tenant.issue_password_reset(slug)
-            sent = _send_reset_email(request, info)
-    except Exception:
-        sent = None
-    # Same answer whether or not the account exists (no account enumeration).
-    message = "If that camp and email match a registration, a reset link has been sent."
-    if sent is not None and not sent.get("sent"):
-        message += " (Email delivery is not configured; contact the administrator.)"
-        deps.add_flash(request, message, "info")
-        r = deps.redirect("/forgot-password")
-    else:
-        deps.add_flash(request, message, "success")
-        r = deps.redirect("/forgot-password")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-@router.get("/reset-password")
-def reset_password_page(request: Request, tenant: str = "", token: str = ""):
-    from app_core import tenant as tenant_mod
-
-    current = _current_tenant_key()
-    slug = tenant or (current if current != tenant_mod.DEFAULT_TENANT_ID else "")
-    return render(
-        request,
-        "reset_password.html",
-        {
-            "title": "Reset password",
-            "tenant_slug": tenant,
-            "token": token,
-            "done": False,
-            "recovery_codes": [],
-            "workspace_url": _workspace_url(slug) if slug else "",
-        },
-    )
-
-
-@router.post("/reset-password")
-async def reset_password_submit(request: Request):
-    from ui.web import deps
-
-    form = await deps.get_form(request)
-    slug = str(form.get("tenant_slug") or "").strip()
-    token = str(form.get("token") or "").strip()
-    password = str(form.get("new_password") or "")
-    confirm = str(form.get("confirm_password") or "")
-    if password != confirm:
-        deps.add_flash(request, "Passwords do not match.", "error")
-        r = deps.redirect(f"/reset-password?tenant={slug}&token={token}")
-        deps.save_session(r, deps.get_session(request))
-        return r
-    try:
-        result = tenant.reset_tenant_owner_password(slug, token, password)
-        deps.get_session(request)["reset_recovery_codes"] = result.get("recovery_codes") or []
-        deps.add_flash(request, "Password reset. Store the new recovery codes shown next.", "success")
-        r = deps.redirect("/reset-password/done")
-    except Exception as e:
-        deps.add_flash(request, str(e), "error")
-        r = deps.redirect(f"/reset-password?tenant={slug}&token={token}")
-    deps.save_session(r, deps.get_session(request))
-    return r
-
-
-@router.get("/reset-password/done")
-def reset_password_done(request: Request):
-    from ui.web import deps
-
-    codes = deps.get_session(request).pop("reset_recovery_codes", None) or []
-    return render(
-        request,
-        "reset_password.html",
-        {"title": "Password reset", "tenant_slug": "", "token": "", "done": True, "recovery_codes": codes},
-    )
-
-
 @router.post("/saas/tenants/{slug}/plan")
 async def saas_tenant_plan(request: Request, slug: str):
     """Set a tenant's plan (manual billing/entitlement administration)."""
@@ -683,7 +378,7 @@ async def saas_tenant_plan(request: Request, slug: str):
         deps.add_flash(request, f"Plan for {slug} set to {plan}.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/saas/tenants")
+    r = deps.redirect("/spms/saas/tenants")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -711,7 +406,7 @@ async def saas_tenant_subscription(request: Request, slug: str):
         deps.add_flash(request, f"Subscription for {slug} updated.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/saas/tenants")
+    r = deps.redirect("/spms/saas/tenants")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -726,7 +421,7 @@ async def saas_tenant_suspend(request: Request, slug: str):
         deps.add_flash(request, f"Tenant {slug} suspended (data kept).", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/saas/tenants")
+    r = deps.redirect("/spms/saas/tenants")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -746,7 +441,7 @@ async def saas_tenant_resume(request: Request, slug: str):
         )
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/saas/tenants")
+    r = deps.redirect("/spms/saas/tenants")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -774,7 +469,7 @@ async def saas_tenant_offboard(request: Request, slug: str):
             )
         except Exception as e:
             deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/saas/tenants")
+    r = deps.redirect("/spms/saas/tenants")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -843,7 +538,7 @@ async def subscription_billing_email(request: Request):
         deps.add_flash(request, "Billing email updated.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/settings/subscription")
+    r = deps.redirect("/spms/settings/subscription")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -879,7 +574,7 @@ async def subscription_upgrade_request(request: Request):
         )
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/settings/subscription")
+    r = deps.redirect("/spms/settings/subscription")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -915,6 +610,98 @@ def payouts_page(request: Request):
             "details_json": details_json,
         },
     )
+
+
+# ── Tenant-owner custom domains (Cloudflare for SaaS) ─────────────────────
+
+
+@router.get("/settings/custom-domains")
+@router.get("/settings/custom_domains")
+@router.get("/settings/domains")
+def custom_domains_page(request: Request):
+    from ui.web import deps
+
+    deps.require_unlock(request)
+    from app_core.services import custom_domains as custom_domains_service
+
+    slug = _current_tenant_key()
+    try:
+        domains = custom_domains_service.list_custom_domains(slug)
+    except Exception:
+        domains = []
+    return render(
+        request,
+        "saas/custom_domains.html",
+        {
+            "title": "Custom domains",
+            "tenant_key": slug,
+            "domains": domains,
+            "dns_instructions": (
+                "Add a CNAME from your domain to the fallback origin, plus the "
+                "verification TXT record Cloudflare returns, then click Verify."
+            ),
+        },
+    )
+
+
+@router.post("/settings/custom-domains/add")
+@router.post("/settings/custom-domains/register")
+@router.post("/settings/custom_domains/add")
+async def custom_domains_add(request: Request):
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    slug = _current_tenant_key()
+    from app_core.services import custom_domains as custom_domains_service
+
+    domain = str(form.get("domain") or form.get("hostname") or "").strip().lower()
+    try:
+        custom_domains_service.register_custom_domain(slug, domain)
+        deps.add_flash(request, f"Custom domain {domain} registered. Configure DNS, then verify.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/spms/settings/custom-domains")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/settings/custom-domains/verify")
+@router.post("/settings/custom_domains/verify")
+async def custom_domains_verify(request: Request):
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    domain = str(form.get("domain") or form.get("hostname") or "").strip().lower()
+    from app_core.services import custom_domains as custom_domains_service
+
+    try:
+        status = custom_domains_service.verify_custom_domain(domain)
+        deps.add_flash(request, f"Verification triggered for {domain}: {status.get('status')}", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/spms/settings/custom-domains")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/settings/custom-domains/remove")
+@router.post("/settings/custom-domains/delete")
+@router.post("/settings/custom_domains/remove")
+async def custom_domains_remove(request: Request):
+    from ui.web import deps
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    domain = str(form.get("domain") or form.get("hostname") or "").strip().lower()
+    from app_core.services import custom_domains as custom_domains_service
+
+    try:
+        custom_domains_service.remove_custom_domain(domain)
+        deps.add_flash(request, f"Custom domain {domain} removed.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/spms/settings/custom-domains")
+    deps.save_session(r, deps.get_session(request))
+    return r
 
 
 @router.post("/settings/payouts")
@@ -990,6 +777,6 @@ async def payouts_update(request: Request):
         deps.add_flash(request, "Payout settings updated.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
-    r = deps.redirect("/settings/payouts")
+    r = deps.redirect("/spms/settings/payouts")
     deps.save_session(r, deps.get_session(request))
     return r
