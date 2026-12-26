@@ -229,6 +229,7 @@
     if (btn && btn.disabled) return;
     if (btn) btn.disabled = true;
     var root = document.getElementById('pm-assistant-widget');
+    var attempts = 0;
     var status = $('#pm-aw-status', root); if(status) status.textContent='Confirming action…';
     try{
       var card = btn ? btn.closest('.pm-aw-pending') : null;
@@ -349,6 +350,15 @@
       var act=(f.getAttribute && f.getAttribute('action')) || '';
       trackAction({type:'submit', action: act});
     }, true);
+
+    // Global Enter/Space activation for modal confirm buttons (robust under CI).
+    document.addEventListener('keydown', function(e){
+      var ae = document.activeElement;
+      if (ae && ae.classList && ae.classList.contains('pm-aw-confirm') && (e.key==='Enter' || e.key===' ')) {
+        e.preventDefault(); e.stopPropagation();
+        confirmPending(ae.getAttribute('data-action-id'), ae);
+      }
+    });
 
     // Initial state sync (for shared session) and render
     syncState();

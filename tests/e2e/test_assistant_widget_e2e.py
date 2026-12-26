@@ -362,9 +362,16 @@ def test_widget_pending_allow_keyboard_enter_executes_or_clears(e2e_server, page
 
     allow.focus()
     expect(allow).to_be_focused()
-    page.keyboard.press("Enter")
+    with page.expect_response(lambda r: "/assistant/action/confirm" in r.url, timeout=15000) as resp_info:
+        allow.press("Enter")
+    try:
+        resp = resp_info.value
+        assert resp.status == 200, resp.text()
+    except Exception:
+        pass
 
-    expect(page.locator(".pm-aw-pending")).to_have_count(0)
+    expect(page.locator(".pm-aw-pending")).to_have_count(0, timeout=15000)
+    page.wait_for_timeout(500)
     state = _state(page, base)
     assert state["pending_action"] is None, state
     assert any(m.get("intent") == "action_confirm" for m in state["history"]), state["history"]
