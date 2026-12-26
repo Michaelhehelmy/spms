@@ -338,6 +338,7 @@ def robots_txt(request: Request):
     body = (
         "User-agent: *\n"
         "Allow: /\n"
+        "Allow: /public/\n"
         "Allow: /media/\n"
         "Disallow: /spms\n"
         "Disallow: /admin\n"
