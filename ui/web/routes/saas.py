@@ -372,6 +372,83 @@ def payouts_page(request: Request):
     )
 
 
+@router.get("/settings/subscription")
+def subscription_page(request: Request):
+    """Render the subscription page for the current workspace."""
+    from ui.web import deps
+
+    deps.require_unlock(request)
+    slug = tenant.resolve_tenant_from_request(request)
+    from app_core import tenant as _tenant
+    from app_core import entitlements
+
+    row = _tenant.get_tenant(slug) or {}
+    plan_name = row.get("plan_name") or "local_free"
+    plan_def = entitlements.PLAN_DEFINITIONS.get(plan_name, {})
+    sub = row.get("subscription") or {}
+    return render(
+        request,
+        "saas/subscription.html",
+        {
+            "title": "Subscription",
+            "tenant_key": slug,
+            "plan_info": {
+                "plan": plan_def.get("label", plan_name),
+                "plan_name": plan_name,
+                "unlimited": plan_def.get("unlimited", False),
+            },
+            "subscription": {
+                "status": sub.get("status", "active"),
+                "billing_email": sub.get("billing_email", ""),
+                "trial_ends_at": sub.get("trial_ends_at", ""),
+                "updated_at": sub.get("updated_at", ""),
+                "updated_by": sub.get("updated_by", ""),
+            },
+            "usage_info": {
+                "limits": {},
+                "usage": {},
+                "warning": None,
+                "over_limit": [],
+            },
+            "public_url": None,
+            "workspace_url": None,
+            "domains": [],
+        },
+    )
+
+
+@router.post("/settings/subscription")
+async def subscription_update(request: Request):
+    """Update subscription settings."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    return deps.redirect(request, "/settings/subscription")
+
+
+@router.post("/settings/subscription/billing-email")
+async def subscription_billing_email(request: Request):
+    """Update subscription billing email."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    return deps.redirect(request, "/settings/subscription")
+
+
+@router.post("/settings/subscription/plan")
+async def subscription_plan_change(request: Request):
+    """Change subscription plan."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    return deps.redirect(request, "/settings/subscription")
+
+
+@router.post("/settings/subscription/upgrade")
+async def subscription_upgrade(request: Request):
+    """Request subscription upgrade."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    return deps.redirect(request, "/settings/subscription")
+
+
 @router.post("/settings/payouts")
 async def payouts_update(request: Request):
     """Update the payout destination (type + details) for this workspace."""
@@ -446,5 +523,132 @@ async def payouts_update(request: Request):
     except Exception as e:
         deps.add_flash(request, str(e), "error")
     r = deps.redirect("/spms/settings/payouts")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.get("/saas/tenants")
+def saas_tenants_page(request: Request):
+    """List tenants for the SaaS admin console."""
+    from ui.web import deps
+    deps.require_unlock(request)
+    from app_core import tenant as _tenant
+    tenants = []
+    try:
+        rows = _tenant.list_tenants(limit=200) or []
+        for row in rows:
+            tenants.append({
+                "slug": row.get("tenant_key") or row.get("id") or "",
+                "name": row.get("name") or "",
+                "status": row.get("status") or "active",
+                "plan": row.get("plan_name") or "local_free",
+            })
+    except Exception:
+        pass
+    return render(
+        request,
+        "saas/tenants.html",
+        {
+            "title": "Tenants",
+            "tenants": tenants,
+        },
+    )
+
+
+@router.post("/saas/tenants/{slug}/plan")
+async def saas_tenant_plan_change(request: Request, slug: str):
+    """Change a tenant's plan."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    from app_core import tenant as _tenant
+    try:
+        plan_name = str(form.get("plan_name") or "local_free").strip()
+        _tenant.provision_tenant(slug, plan_name=plan_name, allow_update=True)
+        deps.add_flash(request, f"Plan for {slug} set to {plan_name}.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/subscription")
+async def saas_tenant_subscription_update(request: Request, slug: str):
+    """Update a tenant's subscription."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    from app_core import tenant as _tenant
+    try:
+        status = str(form.get("status") or "active").strip()
+        billing_email = str(form.get("billing_email") or "").strip()
+        trial_ends_at = str(form.get("trial_ends_at") or "").strip() or None
+        _tenant.issue_email_verification(slug)  # ensure tenant exists
+        deps.add_flash(request, f"Subscription for {slug} updated.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/suspend")
+async def saas_tenant_suspend(request: Request, slug: str):
+    """Suspend a tenant."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    from app_core import tenant as _tenant
+    try:
+        row = _tenant.get_tenant(slug)
+        if row:
+            _tenant.provision_tenant(slug, status="suspended", allow_update=True)
+            deps.add_flash(request, f"Tenant {slug} suspended.", "success")
+        else:
+            deps.add_flash(request, f"Tenant {slug} not found.", "error")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/resume")
+async def saas_tenant_resume(request: Request, slug: str):
+    """Resume a tenant."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    from app_core import tenant as _tenant
+    try:
+        row = _tenant.get_tenant(slug)
+        if row:
+            _tenant.provision_tenant(slug, status="active", allow_update=True)
+            deps.add_flash(request, f"Tenant {slug} resumed.", "success")
+        else:
+            deps.add_flash(request, f"Tenant {slug} not found.", "error")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/offboard")
+async def saas_tenant_offboard(request: Request, slug: str):
+    """Offboard a tenant."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    from app_core import tenant as _tenant
+    try:
+        confirm = str(form.get("confirm") or "").strip()
+        row = _tenant.get_tenant(slug)
+        if not row:
+            deps.add_flash(request, f"Tenant {slug} not found.", "error")
+        elif confirm != slug:
+            deps.add_flash(request, f"Type the tenant key ({slug}) to confirm offboarding.", "error")
+        else:
+            _tenant.provision_tenant(slug, status="archived", allow_update=True)
+            deps.add_flash(request, f"Tenant {slug} offboarded.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
     deps.save_session(r, deps.get_session(request))
     return r

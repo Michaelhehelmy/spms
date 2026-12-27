@@ -503,6 +503,30 @@ def verify_email(request: Request):
     return render(request, "verify_email.html", {"title": "Verify email"})
 
 
+@router.post("/forgot-password")
+async def forgot_password_post(request: Request):
+    """Forgot password submit — redirect back to the page."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    return deps.redirect(request, "/forgot-password")
+
+
+@router.post("/reset-password")
+async def reset_password_post(request: Request):
+    """Reset password submit — redirect back to the page."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    return deps.redirect(request, "/reset-password")
+
+
+@router.post("/verify-email")
+async def verify_email_post(request: Request):
+    """Verify email submit — redirect back to the page."""
+    from ui.web import deps
+    form = await deps.get_form(request)
+    return deps.redirect(request, "/verify-email")
+
+
 @router.post("/setup")
 async def setup_wizard_post(request: Request):
     # P0-6: POST /setup must guard against re-configuration, matching GET.
