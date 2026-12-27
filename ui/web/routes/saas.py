@@ -350,6 +350,28 @@ async def custom_domains_remove(request: Request):
     return r
 
 
+@router.get("/settings/payouts")
+def payouts_page(request: Request):
+    """Render the payout settings page for the current workspace."""
+    from ui.web import deps
+
+    deps.require_unlock(request)
+    slug = tenant.resolve_tenant_from_request(request)
+    from app_core.services import payouts as payouts_service
+
+    settings = payouts_service.get_tenant_payout_settings(slug) or {}
+    return render(
+        request,
+        "saas/payouts.html",
+        {
+            "title": "Payout settings",
+            "tenant_key": slug,
+            "payout_settings": settings,
+            "details_json": settings.get("details_json", "{}"),
+        },
+    )
+
+
 @router.post("/settings/payouts")
 async def payouts_update(request: Request):
     """Update the payout destination (type + details) for this workspace."""

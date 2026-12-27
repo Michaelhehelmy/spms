@@ -7,7 +7,7 @@ import pytest
 from tests.web.test_csrf_matrix import CSRF_EXEMPT
 
 EXPECTED_CSRF_EXEMPTIONS = {
-    ("POST", "/spms/api/spms/paymob/webhook"),
+    ("POST", "/api/paymob/webhook"),
 }
 
 

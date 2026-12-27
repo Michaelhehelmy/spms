@@ -297,8 +297,14 @@ _CAPABILITY_GATED_PATHS: tuple[tuple[str, str], ...] = (
 
 
 def _capability_for_path(path: str) -> str | None:
-    """Return the capability gating ``path`` (prefix map), if any."""
+    """Return the capability gating ``path`` (prefix map), if any.
+
+    Canonical routing rewrites ``/spms/*`` to ``/*`` internally, so ``path`` may
+    arrive with or without the ``/spms`` prefix. Normalize both forms.
+    """
     p = str(path or "").lower()
+    if p.startswith("/spms/"):
+        p = p[len("/spms"):]
     for prefix, capability in _CAPABILITY_GATED_PATHS:
         if p == prefix or p.startswith(prefix + "/"):
             return capability

@@ -485,6 +485,24 @@ def setup_wizard(request: Request):
     )
 
 
+@router.get("/forgot-password")
+def forgot_password(request: Request):
+    """Forgot password page — reachable without unlock (P6-6)."""
+    return render(request, "forgot_password.html", {"title": "Forgot password"})
+
+
+@router.get("/reset-password")
+def reset_password(request: Request):
+    """Reset password page — reachable without unlock (P6-6)."""
+    return render(request, "reset_password.html", {"title": "Reset password"})
+
+
+@router.get("/verify-email")
+def verify_email(request: Request):
+    """Verify email page — reachable without unlock (P6-6)."""
+    return render(request, "verify_email.html", {"title": "Verify email"})
+
+
 @router.post("/setup")
 async def setup_wizard_post(request: Request):
     # P0-6: POST /setup must guard against re-configuration, matching GET.
