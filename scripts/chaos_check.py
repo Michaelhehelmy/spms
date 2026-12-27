@@ -404,7 +404,7 @@ def check_disk_full(workdir: Path, master: Path, quick: bool, db, paths) -> str:
         with mock.patch("os.write", side_effect=OSError(errno.ENOSPC, "No space left on device")):
             try:
                 with db.transaction() as tx:
-                    tx.execute(f"INSERT INTO {_quote_ident(SENTINEL_TABLE)} (marker) VALUES ('enospc')")  # nosec B608 - table identifier quoted/escaped from the DB schema; values are bound  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - identifier quoted/escaped from DB schema; values bound
+                    tx.execute(f"INSERT INTO {_quote_ident(SENTINEL_TABLE)} (marker) VALUES ('enospc')")  # nosec B608 - table identifier quoted/escaped from the DB schema; values are bound  # nosemgrep
                     os.write(fd, b"export payload that cannot be written")
             except OSError as exc:
                 _require(exc.errno == errno.ENOSPC, f"unexpected OSError: {exc!r}")
