@@ -945,7 +945,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             # (enforced by the router on every route), not a browser session,
             # so they carry no CSRF token and must not be blocked here.
             _is_mcp_path = path == "/mcp" or path.startswith("/mcp/")
-            _is_paymob_webhook_path = path == "/api/paymob/webhook" or path.startswith("/api/paymob/webhook")
+            _is_paymob_webhook_path = "/paymob/webhook" in path
             if path not in ("/health", "/healthz") and not _is_mcp_path and not _is_paymob_webhook_path:
                 try:
                     ct = (request.headers.get("content-type") or "").lower()
