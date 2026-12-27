@@ -270,7 +270,7 @@ def custom_domains_page(request: Request):
     deps.require_unlock(request)
     from app_core.services import custom_domains as custom_domains_service
 
-    slug = _current_tenant_key()
+    slug = tenant.resolve_tenant_from_request(request)
     try:
         domains = custom_domains_service.list_custom_domains(slug)
     except Exception:
@@ -297,7 +297,7 @@ async def custom_domains_add(request: Request):
     from ui.web import deps
 
     form = await deps.require_unlocked_form(request, permission="settings.manage")
-    slug = _current_tenant_key()
+    slug = tenant.resolve_tenant_from_request(request)
     from app_core.services import custom_domains as custom_domains_service
 
     domain = str(form.get("domain") or form.get("hostname") or "").strip().lower()
@@ -356,7 +356,7 @@ async def payouts_update(request: Request):
     from ui.web import deps
 
     form = await deps.require_unlocked_form(request, permission="settings.manage")
-    slug = _current_tenant_key()
+    slug = tenant.resolve_tenant_from_request(request)
     from app_core.services import payouts as payouts_service
     import json as _json
 
