@@ -52,6 +52,7 @@ models/*
 !models/.gitkeep
 data/datasets/raw/
 data/datasets/processed/
+data/pre-migration/
 data/assistant_nlu/interactions.jsonl
 pip-wheel-metadata/
 property_manager.db
