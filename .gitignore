@@ -62,6 +62,7 @@ venv/
 
 # Security/scanning/SBOM tool outputs
 *.sarif
+semgrep_log*.txt
 sbom*.json
 sbom*.spdx*
 sbom*.cdx*
