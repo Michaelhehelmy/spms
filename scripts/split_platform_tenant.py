@@ -170,15 +170,15 @@ def _table_exists(conn: sqlite3.Connection, table: str, schema: str = "main") ->
 
 def _table_columns(conn: sqlite3.Connection, table: str, schema: str = "main") -> list[str]:
     # Identifier quoted/escaped, schema is an internal constant.
-    pragma_sql = f"PRAGMA {schema}.table_info({_quote_ident(table)})"
-    rows = conn.execute(pragma_sql).fetchall()  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - internal schema constant, identifier quoted/escaped
+    pragma_sql = f"PRAGMA {schema}.table_info({_quote_ident(table)})"  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - internal schema constant, identifier quoted/escaped
+    rows = conn.execute(pragma_sql).fetchall()
     return [str(r[1]) for r in rows]
 
 
 def _table_names(conn: sqlite3.Connection, schema: str = "main") -> list[str]:
     # Schema is an internal constant; no user input is interpolated.
-    names_sql = f"SELECT name FROM {schema}.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    rows = conn.execute(names_sql).fetchall()  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - internal schema constant, identifier quoted/escaped
+    names_sql = f"SELECT name FROM {schema}.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query - internal schema constant, identifier quoted/escaped
+    rows = conn.execute(names_sql).fetchall()
     return [str(r[0]) for r in rows]
 
 
