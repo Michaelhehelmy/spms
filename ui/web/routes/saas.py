@@ -393,7 +393,11 @@ def subscription_page(request: Request):
             "title": "Subscription",
             "tenant_key": slug,
             "plan_info": {
-                "plan": plan_def.get("label", plan_name),
+                "plan": {
+                    "label": plan_def.get("label", plan_name),
+                    "name": plan_name,
+                    "unlimited": plan_def.get("unlimited", False),
+                },
                 "plan_name": plan_name,
                 "unlimited": plan_def.get("unlimited", False),
             },
