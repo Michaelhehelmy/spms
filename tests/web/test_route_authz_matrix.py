@@ -308,8 +308,11 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/admin/tenants/{slug}/approve"): "unlock",
     ("POST", "/admin/tenants/{slug}/reject"): "unlock",
     ("GET", "/settings/subscription"): "unlock",
+    ("POST", "/settings/subscription"): "unlock+permission:settings.manage",
     ("POST", "/settings/subscription/billing-email"): "unlock+permission:settings.manage",
+    ("POST", "/settings/subscription/plan"): "unlock+permission:settings.manage",
     ("POST", "/settings/subscription/upgrade"): "unlock+permission:settings.manage",
+    ("POST", "/verify-email"): "public",
     ("GET", "/settings/payouts"): "unlock",
     ("POST", "/settings/payouts"): "unlock+permission:settings.manage",
 }
