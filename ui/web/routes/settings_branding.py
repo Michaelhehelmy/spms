@@ -507,24 +507,21 @@ def verify_email(request: Request):
 async def forgot_password_post(request: Request):
     """Forgot password submit — redirect back to the page."""
     from ui.web import deps
-    form = await deps.get_form(request)
-    return deps.redirect(request, "/forgot-password")
+    return deps.redirect("/forgot-password")
 
 
 @router.post("/reset-password")
 async def reset_password_post(request: Request):
     """Reset password submit — redirect back to the page."""
     from ui.web import deps
-    form = await deps.get_form(request)
-    return deps.redirect(request, "/reset-password")
+    return deps.redirect("/reset-password")
 
 
 @router.post("/verify-email")
 async def verify_email_post(request: Request):
     """Verify email submit — redirect back to the page."""
     from ui.web import deps
-    form = await deps.get_form(request)
-    return deps.redirect(request, "/verify-email")
+    return deps.redirect("/verify-email")
 
 
 @router.post("/setup")

@@ -425,32 +425,28 @@ def subscription_page(request: Request):
 async def subscription_update(request: Request):
     """Update subscription settings."""
     from ui.web import deps
-    form = await deps.get_form(request)
-    return deps.redirect(request, "/settings/subscription")
+    return deps.redirect("/settings/subscription")
 
 
 @router.post("/settings/subscription/billing-email")
 async def subscription_billing_email(request: Request):
     """Update subscription billing email."""
     from ui.web import deps
-    form = await deps.get_form(request)
-    return deps.redirect(request, "/settings/subscription")
+    return deps.redirect("/settings/subscription")
 
 
 @router.post("/settings/subscription/plan")
 async def subscription_plan_change(request: Request):
     """Change subscription plan."""
     from ui.web import deps
-    form = await deps.get_form(request)
-    return deps.redirect(request, "/settings/subscription")
+    return deps.redirect("/settings/subscription")
 
 
 @router.post("/settings/subscription/upgrade")
 async def subscription_upgrade(request: Request):
     """Request subscription upgrade."""
     from ui.web import deps
-    form = await deps.get_form(request)
-    return deps.redirect(request, "/settings/subscription")
+    return deps.redirect("/settings/subscription")
 
 
 @router.post("/settings/payouts")
@@ -537,24 +533,67 @@ def saas_tenants_page(request: Request):
     from ui.web import deps
     deps.require_unlock(request)
     from app_core import tenant as _tenant
+    from app_core import entitlements, mode
     tenants = []
     try:
         rows = _tenant.list_tenants(limit=200) or []
         for row in rows:
+            plan_name = row.get("plan_name") or "local_free"
+            plan_def = entitlements.PLAN_DEFINITIONS.get(plan_name, {})
+            sub = row.get("subscription") or {}
             tenants.append({
-                "slug": row.get("tenant_key") or row.get("id") or "",
+                "tenant_key": row.get("tenant_key") or row.get("id") or "",
                 "name": row.get("name") or "",
                 "status": row.get("status") or "active",
-                "plan": row.get("plan_name") or "local_free",
+                "plan_name": plan_name,
+                "plan_info": {
+                    "plan": {
+                        "label": plan_def.get("label", plan_name),
+                        "name": plan_name,
+                        "unlimited": plan_def.get("unlimited", False),
+                    },
+                    "plan_name": plan_name,
+                    "unlimited": plan_def.get("unlimited", False),
+                },
+                "subscription": {
+                    "status": sub.get("status", "active"),
+                    "billing_email": sub.get("billing_email", ""),
+                    "trial_ends_at": sub.get("trial_ends_at", ""),
+                    "payment_status": sub.get("payment_status", "not configured"),
+                    "commission_status": sub.get("commission_status", "n/a"),
+                },
+                "usage_info": {
+                    "limits": {},
+                    "usage": {},
+                    "warning": None,
+                    "over_limit": [],
+                },
             })
     except Exception:
         pass
+    try:
+        registration_rate_limit = {
+            "limit": int(os.environ.get("SPMS_TENANT_REGISTRATION_RATE_LIMIT_PER_HOUR", "100")),
+            "window_seconds": 3600,
+            "env": "SPMS_TENANT_REGISTRATION_RATE_LIMIT_PER_HOUR",
+        }
+    except Exception:
+        registration_rate_limit = {"limit": 100, "window_seconds": 3600, "env": "SPMS_TENANT_REGISTRATION_RATE_LIMIT_PER_HOUR"}
     return render(
         request,
         "saas/tenants.html",
         {
             "title": "Tenants",
             "tenants": tenants,
+            "auto_approve": str(os.environ.get("SPMS_TENANT_REGISTRATION_AUTO_APPROVE", "")).lower() == "true",
+            "require_verification": str(os.environ.get("SPMS_TENANT_REQUIRE_EMAIL_VERIFICATION", "")).lower() == "true",
+            "registration_rate_limit": registration_rate_limit,
+            "filter_status": None,
+            "plans": [
+                {"name": name, "label": defn.get("label", name), "unlimited": defn.get("unlimited", False)}
+                for name, defn in entitlements.PLAN_DEFINITIONS.items()
+            ],
+            "subscription_statuses": list(entitlements.SUBSCRIPTION_STATUSES),
         },
     )
 
@@ -563,9 +602,9 @@ def saas_tenants_page(request: Request):
 async def saas_tenant_plan_change(request: Request, slug: str):
     """Change a tenant's plan."""
     from ui.web import deps
-    form = await deps.get_form(request)
     from app_core import tenant as _tenant
     try:
+        form = await deps.get_form(request)
         plan_name = str(form.get("plan_name") or "local_free").strip()
         _tenant.provision_tenant(slug, plan_name=plan_name, allow_update=True)
         deps.add_flash(request, f"Plan for {slug} set to {plan_name}.", "success")
@@ -580,9 +619,9 @@ async def saas_tenant_plan_change(request: Request, slug: str):
 async def saas_tenant_subscription_update(request: Request, slug: str):
     """Update a tenant's subscription."""
     from ui.web import deps
-    form = await deps.get_form(request)
     from app_core import tenant as _tenant
     try:
+        form = await deps.get_form(request)
         status = str(form.get("status") or "active").strip()
         billing_email = str(form.get("billing_email") or "").strip()
         trial_ends_at = str(form.get("trial_ends_at") or "").strip() or None
@@ -599,7 +638,6 @@ async def saas_tenant_subscription_update(request: Request, slug: str):
 async def saas_tenant_suspend(request: Request, slug: str):
     """Suspend a tenant."""
     from ui.web import deps
-    form = await deps.get_form(request)
     from app_core import tenant as _tenant
     try:
         row = _tenant.get_tenant(slug)
@@ -619,7 +657,6 @@ async def saas_tenant_suspend(request: Request, slug: str):
 async def saas_tenant_resume(request: Request, slug: str):
     """Resume a tenant."""
     from ui.web import deps
-    form = await deps.get_form(request)
     from app_core import tenant as _tenant
     try:
         row = _tenant.get_tenant(slug)
@@ -639,9 +676,9 @@ async def saas_tenant_resume(request: Request, slug: str):
 async def saas_tenant_offboard(request: Request, slug: str):
     """Offboard a tenant."""
     from ui.web import deps
-    form = await deps.get_form(request)
     from app_core import tenant as _tenant
     try:
+        form = await deps.get_form(request)
         confirm = str(form.get("confirm") or "").strip()
         row = _tenant.get_tenant(slug)
         if not row:
@@ -651,6 +688,51 @@ async def saas_tenant_offboard(request: Request, slug: str):
         else:
             _tenant.provision_tenant(slug, status="archived", allow_update=True)
             deps.add_flash(request, f"Tenant {slug} offboarded.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/approve")
+async def saas_tenant_approve(request: Request, slug: str):
+    """Approve a tenant registration."""
+    from ui.web import deps
+    from app_core import tenant as _tenant
+    try:
+        _tenant.approve_tenant_registration(slug)
+        deps.add_flash(request, f"Tenant {slug} approved.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/reject")
+async def saas_tenant_reject(request: Request, slug: str):
+    """Reject a tenant registration."""
+    from ui.web import deps
+    from app_core import tenant as _tenant
+    try:
+        _tenant.reject_tenant_registration(slug)
+        deps.add_flash(request, f"Tenant {slug} rejected.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/saas/tenants")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/saas/tenants/{slug}/resend-verification")
+async def saas_tenant_resend_verification(request: Request, slug: str):
+    """Resend verification email."""
+    from ui.web import deps
+    from app_core import tenant as _tenant
+    try:
+        _tenant.issue_email_verification(slug)
+        deps.add_flash(request, f"Verification email resent for {slug}.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
     r = deps.redirect("/saas/tenants")
