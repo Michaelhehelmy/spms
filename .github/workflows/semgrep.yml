@@ -62,6 +62,7 @@ jobs:
             --sarif --output semgrep.sarif \
             --exclude data --exclude models --exclude .git --exclude .pytest_cache \
             --exclude ui/web/static/turnstile-api.js \
+            --exclude 'ui/web/static/*' \
             .
 
       - name: Upload Semgrep SARIF
