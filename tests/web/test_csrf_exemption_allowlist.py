@@ -17,7 +17,7 @@ def test_csrf_exemptions_are_exactly_expected_set():
 
 def test_paymob_webhook_is_csrf_exempt(client):
     # The Paymob webhook callback carries no browser CSRF token.
-    r = client.post("/spms/api/spms/paymob/webhook", data={"foo": "bar"}, follow_redirects=False)
+    r = client.post("/api/paymob/webhook", data={"foo": "bar"}, follow_redirects=False)
     # It must not be rejected by the CSRF middleware as an invalid token.
     if r.status_code == 400:
         assert "csrf" not in (r.text or "").lower()
