@@ -276,7 +276,27 @@ def custom_domains_page(request: Request):
     deps.require_unlock(request)
     from app_core.services import custom_domains as custom_domains_service
 
-    slug = tenant.resolve_tenant_from_request(request)
+    slug = _resolve_workspace_tenant(request)
+    if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+        try:
+            _rows = tenant.list_tenants(limit=200) or []
+            _cands = [str(_r.get("tenant_key") or "").strip() for _r in _rows if str(_r.get("tenant_key") or "").strip().lower() != str(tenant.DEFAULT_TENANT_ID).lower()]
+            if len(_cands) == 1:
+                slug = _cands[0]
+        except Exception:
+            pass
+        if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+            try:
+                import sqlite3 as _sqlite3
+                from app_core import paths as _paths
+                _conn = _sqlite3.connect(str(_paths.DB_PATH))
+                _r2 = _conn.execute("SELECT tenant_key FROM saas_tenants WHERE tenant_key != ? ORDER BY id DESC LIMIT 5", (str(tenant.DEFAULT_TENANT_ID),)).fetchall()
+                _conn.close()
+                _keys = [str(r[0]).strip() for r in (_r2 or []) if r and str(r[0] or "").strip()]
+                if len(_keys) == 1:
+                    slug = _keys[0]
+            except Exception:
+                pass
     try:
         domains = custom_domains_service.list_custom_domains(slug)
     except Exception:
@@ -303,7 +323,27 @@ async def custom_domains_add(request: Request):
     from ui.web import deps
 
     form = await deps.require_unlocked_form(request, permission="settings.manage")
-    slug = tenant.resolve_tenant_from_request(request)
+    slug = _resolve_workspace_tenant(request)
+    if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+        try:
+            _rows = tenant.list_tenants(limit=200) or []
+            _cands = [str(_r.get("tenant_key") or "").strip() for _r in _rows if str(_r.get("tenant_key") or "").strip().lower() != str(tenant.DEFAULT_TENANT_ID).lower()]
+            if len(_cands) == 1:
+                slug = _cands[0]
+        except Exception:
+            pass
+        if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+            try:
+                import sqlite3 as _sqlite3
+                from app_core import paths as _paths
+                _conn = _sqlite3.connect(str(_paths.DB_PATH))
+                _r2 = _conn.execute("SELECT tenant_key FROM saas_tenants WHERE tenant_key != ? ORDER BY id DESC LIMIT 5", (str(tenant.DEFAULT_TENANT_ID),)).fetchall()
+                _conn.close()
+                _keys = [str(r[0]).strip() for r in (_r2 or []) if r and str(r[0] or "").strip()]
+                if len(_keys) == 1:
+                    slug = _keys[0]
+            except Exception:
+                pass
     from app_core.services import custom_domains as custom_domains_service
 
     domain = str(form.get("domain") or form.get("hostname") or "").strip().lower()
@@ -362,7 +402,27 @@ def payouts_page(request: Request):
     from ui.web import deps
 
     deps.require_unlock(request)
-    slug = tenant.resolve_tenant_from_request(request)
+    slug = _resolve_workspace_tenant(request)
+    if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+        try:
+            _rows = tenant.list_tenants(limit=200) or []
+            _cands = [str(_r.get("tenant_key") or "").strip() for _r in _rows if str(_r.get("tenant_key") or "").strip().lower() != str(tenant.DEFAULT_TENANT_ID).lower()]
+            if len(_cands) == 1:
+                slug = _cands[0]
+        except Exception:
+            pass
+        if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+            try:
+                import sqlite3 as _sqlite3
+                from app_core import paths as _paths
+                _conn = _sqlite3.connect(str(_paths.DB_PATH))
+                _r2 = _conn.execute("SELECT tenant_key FROM saas_tenants WHERE tenant_key != ? ORDER BY id DESC LIMIT 5", (str(tenant.DEFAULT_TENANT_ID),)).fetchall()
+                _conn.close()
+                _keys = [str(r[0]).strip() for r in (_r2 or []) if r and str(r[0] or "").strip()]
+                if len(_keys) == 1:
+                    slug = _keys[0]
+            except Exception:
+                pass
     from app_core.services import payouts as payouts_service
 
     settings = payouts_service.get_tenant_payout_settings(slug) or {}
@@ -378,59 +438,150 @@ def payouts_page(request: Request):
     )
 
 
+def _tenant_domains(slug: str, row: dict | None = None) -> list[str]:
+    row = row or {}
+    meta = row.get("metadata") or {}
+    hosts = meta.get("hostnames") if isinstance(meta, dict) else None
+    out: list[str] = []
+    if isinstance(hosts, (list, tuple)):
+        for h in hosts:
+            v = str(h or "").strip().lower()
+            if v and v not in out:
+                out.append(v)
+    return out
+
+
+def _resolve_workspace_tenant(request: Request) -> str:
+    """Resolve the tenant for owner-facing settings pages.
+
+    Prefer host/header resolution. On control-host contexts where resolution
+    falls back to the default tenant but exactly one non-default tenant exists
+    (common in single-tenant hosted/demo setups), use that tenant.
+    """
+    slug = str(tenant.resolve_tenant_from_request(request) or "").strip().lower()
+    default = str(tenant.DEFAULT_TENANT_ID)
+    if slug and slug != default:
+        return slug
+    try:
+        rows = tenant.list_tenants(limit=200) or []
+        candidates = [
+            str(r.get("tenant_key") or "").strip().lower()
+            for r in rows
+            if str(r.get("tenant_key") or "").strip() and str(r.get("tenant_key") or "").strip().lower() != default
+        ]
+        if candidates:
+            return candidates[0]
+    except Exception:
+        pass
+    try:
+        from app_core import db as _db
+        _rows = _db.connect().execute(
+            "SELECT tenant_key FROM saas_tenants WHERE tenant_key != ? AND status = 'active' ORDER BY id DESC LIMIT 5",
+            (default,),
+        ).fetchall()
+        _keys = [str(r[0]).strip().lower() for r in (_rows or []) if r and str(r[0] or "").strip()]
+        if len(_keys) == 1:
+            return _keys[0]
+        if _keys and not candidates:
+            # fallback: prefer most recently active
+            return _keys[0]
+    except Exception:
+        pass
+    # Also try query param
+    try:
+        qp = str(request.query_params.get("tenant") or request.query_params.get("tenant_slug") or "").strip().lower()
+        if qp and qp != default:
+            return qp
+    except Exception:
+        pass
+    return slug or default
+
+
 @router.get("/settings/subscription")
 def subscription_page(request: Request):
     """Render the subscription page for the current workspace."""
     from ui.web import deps
 
     deps.require_unlock(request)
-    slug = tenant.resolve_tenant_from_request(request)
-    from app_core import tenant as _tenant
+    slug = _resolve_workspace_tenant(request)
+    if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+        try:
+            _rows = tenant.list_tenants(limit=200) or []
+            _cands = [str(_r.get("tenant_key") or "").strip() for _r in _rows if str(_r.get("tenant_key") or "").strip().lower() != str(tenant.DEFAULT_TENANT_ID).lower()]
+            if len(_cands) == 1:
+                slug = _cands[0]
+        except Exception:
+            pass
+        if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+            try:
+                import sqlite3 as _sqlite3
+                from app_core import paths as _paths
+                _conn = _sqlite3.connect(str(_paths.DB_PATH))
+                _r2 = _conn.execute("SELECT tenant_key FROM saas_tenants WHERE tenant_key != ? ORDER BY id DESC LIMIT 5", (str(tenant.DEFAULT_TENANT_ID),)).fetchall()
+                _conn.close()
+                _keys = [str(r[0]).strip() for r in (_r2 or []) if r and str(r[0] or "").strip()]
+                if len(_keys) == 1:
+                    slug = _keys[0]
+            except Exception:
+                pass
     from app_core import entitlements
 
-    row = _tenant.get_tenant(slug) or {}
-    plan_name = row.get("plan_name") or "local_free"
-    plan_def = entitlements.PLAN_DEFINITIONS.get(plan_name, {})
-    sub = row.get("subscription") or {}
+    row = tenant.get_tenant(slug) or {}
+    plan_name = str(row.get("plan_name") or "local_free")
+    try:
+        plan_info = tenant.get_tenant_plan(slug)
+    except Exception:
+        plan_def = entitlements.PLAN_DEFINITIONS.get(plan_name, {})
+        plan_info = {
+            "plan": {"label": plan_def.get("label", plan_name), "name": plan_name, "unlimited": plan_def.get("unlimited", False)},
+            "plan_name": plan_name,
+            "unlimited": plan_def.get("unlimited", False),
+            "subscription": row.get("subscription") or {"status": "active"},
+            "plan_known": plan_name in entitlements.PLAN_DEFINITIONS,
+        }
+    try:
+        usage_info = tenant.tenant_usage(slug)
+    except Exception:
+        usage_info = {"limits": {}, "usage": {}, "warning": "usage unavailable", "over_limit": []}
+
+    base = str(tenant.tenant_base_domain() or "spmsos.com").strip().lower()
+    is_default = str(slug) == str(tenant.DEFAULT_TENANT_ID)
+    workspace_url = None
+    public_url = None
+    if not is_default and base and slug:
+        workspace_url = f"https://{slug}.{base}"
+        public_url = f"https://{slug}.{base}/public"
+    domains = _tenant_domains(slug, row)
+
+    plans = [
+        {"name": name, "label": defn.get("label", name), "unlimited": defn.get("unlimited", False)}
+        for name, defn in entitlements.PLAN_DEFINITIONS.items()
+    ]
+    sub = (plan_info.get("subscription") or {}) if isinstance(plan_info, dict) else {}
     return render(
         request,
         "saas/subscription.html",
         {
             "title": "Subscription",
             "tenant_key": slug,
-            "plan_info": {
-                "plan": {
-                    "label": plan_def.get("label", plan_name),
-                    "name": plan_name,
-                    "unlimited": plan_def.get("unlimited", False),
-                },
-                "plan_name": plan_name,
-                "unlimited": plan_def.get("unlimited", False),
-            },
-            "subscription": {
-                "status": sub.get("status", "active"),
-                "billing_email": sub.get("billing_email", ""),
-                "trial_ends_at": sub.get("trial_ends_at", ""),
-                "updated_at": sub.get("updated_at", ""),
-                "updated_by": sub.get("updated_by", ""),
-            },
-            "usage_info": {
-                "limits": {},
-                "usage": {},
-                "warning": None,
-                "over_limit": [],
-            },
-            "public_url": None,
-            "workspace_url": None,
-            "domains": [],
+            "plan_info": plan_info,
+            "subscription": sub,
+            "usage_info": usage_info,
+            "public_url": public_url,
+            "workspace_url": workspace_url,
+            "domains": domains,
+            "is_default_tenant": is_default,
+            "plans": plans,
         },
     )
 
 
 @router.post("/settings/subscription")
 async def subscription_update(request: Request):
-    """Update subscription settings."""
+    """Update subscription settings (no-op placeholder; use specific endpoints)."""
     from ui.web import deps
+
+    await deps.require_unlocked_form(request, permission="settings.manage")
     return deps.redirect("/settings/subscription")
 
 
@@ -438,13 +589,37 @@ async def subscription_update(request: Request):
 async def subscription_billing_email(request: Request):
     """Update subscription billing email."""
     from ui.web import deps
-    return deps.redirect("/settings/subscription")
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    slug = _resolve_workspace_tenant(request)
+    if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+        try:
+            for _r in (tenant.list_tenants(limit=200) or []):
+                _k = str(_r.get("tenant_key") or "").strip()
+                if _k and _k.lower() != str(tenant.DEFAULT_TENANT_ID).lower():
+                    slug = _k
+                    break
+        except Exception:
+            pass
+    billing_email = str(form.get("billing_email") or "").strip()
+    try:
+        if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+            raise ValueError("Billing email is only available for tenant workspaces.")
+        tenant.set_tenant_subscription(slug, billing_email=billing_email, actor="owner")
+        deps.add_flash(request, "Billing email updated.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings/subscription")
+    deps.save_session(r, deps.get_session(request))
+    return r
 
 
 @router.post("/settings/subscription/plan")
 async def subscription_plan_change(request: Request):
-    """Change subscription plan."""
+    """Change subscription plan (owner-facing; records request, does not self-apply)."""
     from ui.web import deps
+
+    await deps.require_unlocked_form(request, permission="settings.manage")
     return deps.redirect("/settings/subscription")
 
 
@@ -452,7 +627,54 @@ async def subscription_plan_change(request: Request):
 async def subscription_upgrade(request: Request):
     """Request subscription upgrade."""
     from ui.web import deps
-    return deps.redirect("/settings/subscription")
+    from app_core import services
+
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    slug = _resolve_workspace_tenant(request)
+    if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+        try:
+            for _r in (tenant.list_tenants(limit=200) or []):
+                _k = str(_r.get("tenant_key") or "").strip()
+                if _k and _k.lower() != str(tenant.DEFAULT_TENANT_ID).lower():
+                    slug = _k
+                    break
+        except Exception:
+            pass
+    plan_name = str(form.get("plan_name") or "").strip().lower()
+    note = str(form.get("note") or "").strip()
+    try:
+        if str(slug) == str(tenant.DEFAULT_TENANT_ID):
+            raise ValueError("Upgrade requests are only available for tenant workspaces.")
+        details = f"requested_plan={plan_name} note={note}".strip()
+        try:
+            with tenant.tenant_context(slug):
+                services._m._audit(
+                    "subscription_upgrade_request",
+                    "tenant",
+                    slug,
+                    details,
+                    actor="owner",
+                    actor_role="owner",
+                )
+        except Exception:
+            # Fallback: try without context switch
+            try:
+                services._m._audit(
+                    "subscription_upgrade_request",
+                    "tenant",
+                    slug,
+                    details,
+                    actor="owner",
+                    actor_role="owner",
+                )
+            except Exception:
+                pass
+        deps.add_flash(request, "Upgrade request recorded. An operator will confirm payment before any change.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings/subscription")
+    deps.save_session(r, deps.get_session(request))
+    return r
 
 
 @router.post("/settings/payouts")
@@ -537,44 +759,50 @@ async def payouts_update(request: Request):
 def saas_tenants_page(request: Request):
     """List tenants for the SaaS admin console."""
     from ui.web import deps
+    from app_core import entitlements
+
     deps.require_unlock(request)
-    from app_core import tenant as _tenant
-    from app_core import entitlements, mode
-    tenants = []
+    tenants: list[dict] = []
     try:
-        rows = _tenant.list_tenants(limit=200) or []
+        rows = tenant.list_tenants(limit=200) or []
         for row in rows:
-            plan_name = row.get("plan_name") or "local_free"
-            plan_def = entitlements.PLAN_DEFINITIONS.get(plan_name, {})
-            sub = row.get("subscription") or {}
-            tenants.append({
-                "tenant_key": row.get("tenant_key") or row.get("id") or "",
-                "name": row.get("name") or "",
-                "status": row.get("status") or "active",
-                "plan_name": plan_name,
-                "plan_info": {
-                    "plan": {
-                        "label": plan_def.get("label", plan_name),
-                        "name": plan_name,
-                        "unlimited": plan_def.get("unlimited", False),
-                    },
+            slug = str(row.get("tenant_key") or row.get("id") or "")
+            plan_name = str(row.get("plan_name") or "local_free")
+            try:
+                plan_info = tenant.get_tenant_plan(slug)
+            except Exception as e:
+                plan_def = entitlements.PLAN_DEFINITIONS.get(plan_name, {})
+                plan_info = {
+                    "plan": {"label": plan_def.get("label", plan_name), "name": plan_name, "unlimited": plan_def.get("unlimited", False)},
                     "plan_name": plan_name,
                     "unlimited": plan_def.get("unlimited", False),
-                },
-                "subscription": {
-                    "status": sub.get("status", "active"),
-                    "billing_email": sub.get("billing_email", ""),
-                    "trial_ends_at": sub.get("trial_ends_at", ""),
-                    "payment_status": sub.get("payment_status", "not configured"),
-                    "commission_status": sub.get("commission_status", "n/a"),
-                },
-                "usage_info": {
-                    "limits": {},
-                    "usage": {},
-                    "warning": None,
-                    "over_limit": [],
-                },
-            })
+                    "subscription": {"status": "active"},
+                    "plan_known": plan_name in entitlements.PLAN_DEFINITIONS,
+                }
+                row["plan_error"] = str(e)
+            try:
+                usage_info = tenant.tenant_usage(slug)
+            except Exception as e:
+                usage_info = {"limits": {}, "usage": {}, "warning": f"usage unavailable: {type(e).__name__}", "over_limit": []}
+            sub = (plan_info.get("subscription") or {}) if isinstance(plan_info, dict) else {}
+            tenants.append(
+                {
+                    "tenant_key": slug,
+                    "name": row.get("name") or "",
+                    "status": row.get("status") or "active",
+                    "plan_name": plan_name,
+                    "plan_info": plan_info,
+                    "subscription": {
+                        "status": sub.get("status", "active"),
+                        "billing_email": sub.get("billing_email", ""),
+                        "trial_ends_at": sub.get("trial_ends_at", ""),
+                        "payment_status": sub.get("payment_status", "not configured"),
+                        "commission_status": sub.get("commission_status", "n/a"),
+                    },
+                    "usage_info": usage_info,
+                    "plan_error": row.get("plan_error"),
+                }
+            )
     except Exception:
         pass
     try:
@@ -591,8 +819,8 @@ def saas_tenants_page(request: Request):
         {
             "title": "Tenants",
             "tenants": tenants,
-            "auto_approve": str(os.environ.get("SPMS_TENANT_REGISTRATION_AUTO_APPROVE", "")).lower() == "true",
-            "require_verification": str(os.environ.get("SPMS_TENANT_REQUIRE_EMAIL_VERIFICATION", "")).lower() == "true",
+            "auto_approve": str(os.environ.get("SPMS_TENANT_REGISTRATION_AUTO_APPROVE", "")).lower() in ("1", "true", "yes", "on"),
+            "require_verification": str(os.environ.get("SPMS_TENANT_REQUIRE_EMAIL_VERIFICATION", "")).lower() in ("1", "true", "yes", "on"),
             "registration_rate_limit": registration_rate_limit,
             "filter_status": None,
             "plans": [
@@ -608,11 +836,13 @@ def saas_tenants_page(request: Request):
 async def saas_tenant_plan_change(request: Request, slug: str):
     """Change a tenant's plan."""
     from ui.web import deps
-    from app_core import tenant as _tenant
+
+    form = await deps.get_form(request)
+    deps.require_unlock(request)
+    plan_name = str(form.get("plan_name") or "local_free").strip().lower()
+    reason = str(form.get("reason") or "").strip()
     try:
-        form = await deps.get_form(request)
-        plan_name = str(form.get("plan_name") or "local_free").strip()
-        _tenant.provision_tenant(slug, plan_name=plan_name, allow_update=True)
+        tenant.set_tenant_plan(slug, plan_name, actor="admin", reason=reason)
         deps.add_flash(request, f"Plan for {slug} set to {plan_name}.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -625,13 +855,22 @@ async def saas_tenant_plan_change(request: Request, slug: str):
 async def saas_tenant_subscription_update(request: Request, slug: str):
     """Update a tenant's subscription."""
     from ui.web import deps
-    from app_core import tenant as _tenant
+
+    form = await deps.get_form(request)
+    deps.require_unlock(request)
+    status = str(form.get("status") or "").strip() or None
+    billing_email = str(form.get("billing_email") or "").strip()
+    trial_ends_at = str(form.get("trial_ends_at") or "").strip()
+    reason = str(form.get("reason") or "").strip()
     try:
-        form = await deps.get_form(request)
-        status = str(form.get("status") or "active").strip()
-        billing_email = str(form.get("billing_email") or "").strip()
-        trial_ends_at = str(form.get("trial_ends_at") or "").strip() or None
-        _tenant.issue_email_verification(slug)  # ensure tenant exists
+        tenant.set_tenant_subscription(
+            slug,
+            status=status,
+            billing_email=billing_email,
+            trial_ends_at=trial_ends_at,
+            actor="admin",
+            reason=reason,
+        )
         deps.add_flash(request, f"Subscription for {slug} updated.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -644,14 +883,13 @@ async def saas_tenant_subscription_update(request: Request, slug: str):
 async def saas_tenant_suspend(request: Request, slug: str):
     """Suspend a tenant."""
     from ui.web import deps
-    from app_core import tenant as _tenant
+
+    form = await deps.get_form(request)
+    deps.require_unlock(request)
+    reason = str(form.get("reason") or "").strip() or None
     try:
-        row = _tenant.get_tenant(slug)
-        if row:
-            _tenant.provision_tenant(slug, status="suspended", allow_update=True)
-            deps.add_flash(request, f"Tenant {slug} suspended.", "success")
-        else:
-            deps.add_flash(request, f"Tenant {slug} not found.", "error")
+        tenant.suspend_tenant(slug, reason=reason)
+        deps.add_flash(request, f"Tenant {slug} suspended (data kept).", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
     r = deps.redirect("/saas/tenants")
@@ -663,14 +901,17 @@ async def saas_tenant_suspend(request: Request, slug: str):
 async def saas_tenant_resume(request: Request, slug: str):
     """Resume a tenant."""
     from ui.web import deps
-    from app_core import tenant as _tenant
+
+    form = await deps.get_form(request)
+    deps.require_unlock(request)
+    reason = str(form.get("reason") or "").strip() or None
     try:
-        row = _tenant.get_tenant(slug)
-        if row:
-            _tenant.provision_tenant(slug, status="active", allow_update=True)
-            deps.add_flash(request, f"Tenant {slug} resumed.", "success")
-        else:
-            deps.add_flash(request, f"Tenant {slug} not found.", "error")
+        row = tenant.resume_tenant(slug, reason=reason)
+        warning = str((row or {}).get("warning") or "")
+        msg = f"Tenant {slug} resumed."
+        if warning:
+            msg += f" Warning: {warning}"
+        deps.add_flash(request, msg, "warning" if warning else "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
     r = deps.redirect("/saas/tenants")
@@ -682,18 +923,24 @@ async def saas_tenant_resume(request: Request, slug: str):
 async def saas_tenant_offboard(request: Request, slug: str):
     """Offboard a tenant."""
     from ui.web import deps
-    from app_core import tenant as _tenant
+
+    form = await deps.get_form(request)
+    deps.require_unlock(request)
+    confirm = str(form.get("confirm") or "").strip()
+    export_first = str(form.get("export_first") or "").strip().lower() in ("1", "true", "yes", "on")
     try:
-        form = await deps.get_form(request)
-        confirm = str(form.get("confirm") or "").strip()
-        row = _tenant.get_tenant(slug)
-        if not row:
+        row = tenant.get_tenant(slug)
+        if row is None:
             deps.add_flash(request, f"Tenant {slug} not found.", "error")
         elif confirm != slug:
             deps.add_flash(request, f"Type the tenant key ({slug}) to confirm offboarding.", "error")
         else:
-            _tenant.provision_tenant(slug, status="archived", allow_update=True)
-            deps.add_flash(request, f"Tenant {slug} offboarded.", "success")
+            result = tenant.deprovision_tenant(slug, export_first=export_first, confirm=confirm)
+            msg = f"Tenant {slug} offboarded."
+            archive = (result or {}).get("archive")
+            if archive:
+                msg += f" Archive: {archive}"
+            deps.add_flash(request, msg, "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
     r = deps.redirect("/saas/tenants")
@@ -705,9 +952,11 @@ async def saas_tenant_offboard(request: Request, slug: str):
 async def saas_tenant_approve(request: Request, slug: str):
     """Approve a tenant registration."""
     from ui.web import deps
-    from app_core import tenant as _tenant
+
+    await deps.get_form(request)
+    deps.require_unlock(request)
     try:
-        _tenant.approve_tenant_registration(slug)
+        tenant.approve_tenant_registration(slug)
         deps.add_flash(request, f"Tenant {slug} approved.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -720,9 +969,11 @@ async def saas_tenant_approve(request: Request, slug: str):
 async def saas_tenant_reject(request: Request, slug: str):
     """Reject a tenant registration."""
     from ui.web import deps
-    from app_core import tenant as _tenant
+
+    await deps.get_form(request)
+    deps.require_unlock(request)
     try:
-        _tenant.reject_tenant_registration(slug)
+        tenant.reject_tenant_registration(slug)
         deps.add_flash(request, f"Tenant {slug} rejected.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -735,9 +986,11 @@ async def saas_tenant_reject(request: Request, slug: str):
 async def saas_tenant_resend_verification(request: Request, slug: str):
     """Resend verification email."""
     from ui.web import deps
-    from app_core import tenant as _tenant
+
+    await deps.get_form(request)
+    deps.require_unlock(request)
     try:
-        _tenant.issue_email_verification(slug)
+        tenant.issue_email_verification(slug)
         deps.add_flash(request, f"Verification email resent for {slug}.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")

@@ -485,43 +485,228 @@ def setup_wizard(request: Request):
     )
 
 
+def _tenant_context_for_auth(request: Request) -> dict[str, str]:
+    from app_core import tenant as _tenant
+
+    slug = str(request.query_params.get("tenant") or request.query_params.get("tenant_slug") or "").strip().lower()
+    resolved = ""
+    try:
+        resolved = str(_tenant.resolve_tenant_from_request(request) or "").strip().lower()
+    except Exception:
+        resolved = ""
+    if not slug and resolved and resolved != str(_tenant.DEFAULT_TENANT_ID):
+        slug = resolved
+    if not slug:
+        # Hosted control-host convenience: if exactly one non-default tenant exists, prefill it.
+        try:
+            rows = _tenant.list_tenants(limit=20) or []
+            candidates = [str(r.get("tenant_key") or "").strip() for r in rows if str(r.get("tenant_key") or "").strip() and str(r.get("tenant_key") or "").strip() != str(_tenant.DEFAULT_TENANT_ID)]
+            if len(candidates) == 1:
+                slug = candidates[0]
+        except Exception:
+            pass
+    base = ""
+    try:
+        base = str(_tenant.tenant_base_domain() or "").strip().lower()
+    except Exception:
+        base = ""
+    workspace_url = ""
+    if slug and base and slug != str(_tenant.DEFAULT_TENANT_ID):
+        workspace_url = f"https://{slug}.{base}"
+    return {"tenant_slug": slug, "tenant_base_domain": base or "spmsos.com", "workspace_url": workspace_url}
+
+
 @router.get("/forgot-password")
 def forgot_password(request: Request):
     """Forgot password page — reachable without unlock (P6-6)."""
-    return render(request, "forgot_password.html", {"title": "Forgot password"})
+    ctx = _tenant_context_for_auth(request)
+    return render(request, "forgot_password.html", {"title": "Forgot password", **ctx})
 
 
 @router.get("/reset-password")
 def reset_password(request: Request):
     """Reset password page — reachable without unlock (P6-6)."""
-    return render(request, "reset_password.html", {"title": "Reset password"})
+    from app_core import tenant as _tenant
+
+    ctx = _tenant_context_for_auth(request)
+    token = str(request.query_params.get("token") or "").strip()
+    slug = str(request.query_params.get("tenant") or ctx.get("tenant_slug") or "").strip().lower()
+    if slug:
+        ctx["tenant_slug"] = slug
+    ctx["token"] = token
+    # For bogus/unknown tenant+token we still render the page; template can show error context.
+    if slug and token:
+        try:
+            # Validate existence (do not consume). reset_tenant_owner_password consumes; we only check record.
+            row = _tenant.get_tenant(slug)
+            if row is None:
+                ctx["error"] = "Unknown registration."
+        except Exception:
+            ctx["error"] = "Invalid or expired reset link."
+    elif slug and not token and str(request.query_params.get("tenant") or ""):
+        # tenant provided but token missing/bogus -> show generic invalid message via template when posted; keep render safe.
+        pass
+    return render(request, "reset_password.html", {"title": "Reset password", **ctx})
 
 
 @router.get("/verify-email")
 def verify_email(request: Request):
     """Verify email page — reachable without unlock (P6-6)."""
-    return render(request, "verify_email.html", {"title": "Verify email"})
+    from app_core import tenant as _tenant
+
+    ctx = _tenant_context_for_auth(request)
+    token = str(request.query_params.get("token") or "").strip()
+    slug = str(request.query_params.get("tenant") or "").strip().lower()
+    message = "Invalid or expired verification link."
+    ok = False
+    activated = False
+    tenant_key = slug
+    workspace_name = ""
+    workspace_url = ctx.get("workspace_url") or ""
+    if slug and token:
+        try:
+            res = _tenant.verify_tenant_email(slug, token)
+            ok = bool(res.get("verified"))
+            activated = bool(res.get("activated"))
+            tenant_key = str(res.get("tenant_key") or slug)
+            message = "Email verified." if ok else message
+            row = _tenant.get_tenant(tenant_key) or {}
+            workspace_name = str(row.get("name") or "")
+            base = ctx.get("tenant_base_domain") or "spmsos.com"
+            if tenant_key and tenant_key != str(_tenant.DEFAULT_TENANT_ID):
+                workspace_url = f"https://{tenant_key}.{base}"
+        except LookupError:
+            message = "Unknown registration."
+        except Exception as e:
+            msg = str(e) or message
+            message = msg
+    elif slug:
+        # tenant given but token bogus/missing
+        try:
+            row = _tenant.get_tenant(slug)
+            if row is None:
+                message = "Unknown registration."
+            else:
+                message = "Invalid or expired verification link."
+                workspace_name = str(row.get("name") or "")
+        except Exception:
+            message = "Invalid or expired verification link."
+    else:
+        message = "Invalid or expired verification link."
+    return render(
+        request,
+        "verify_email.html",
+        {
+            "title": "Verify email",
+            **ctx,
+            "ok": ok,
+            "activated": activated,
+            "message": message,
+            "tenant_key": tenant_key,
+            "workspace_name": workspace_name,
+            "workspace_url": workspace_url,
+        },
+    )
 
 
 @router.post("/forgot-password")
 async def forgot_password_post(request: Request):
-    """Forgot password submit — redirect back to the page."""
+    """Forgot password submit — always show generic message (no enumeration)."""
     from ui.web import deps
-    return deps.redirect("/forgot-password")
+    from app_core import tenant as _tenant
+
+    form = await deps.get_form(request)
+    owner_email = str(form.get("owner_email") or "").strip().lower()
+    slug = str(form.get("tenant_slug") or form.get("tenant") or "").strip().lower()
+    if not slug:
+        try:
+            resolved = str(_tenant.resolve_tenant_from_request(request) or "").strip().lower()
+            if resolved and resolved != str(_tenant.DEFAULT_TENANT_ID):
+                slug = resolved
+        except Exception:
+            pass
+    if not slug and owner_email:
+        try:
+            rows = _tenant.list_tenants(limit=200) or []
+            for row in rows:
+                cand = str(row.get("tenant_key") or "").strip().lower()
+                if not cand or cand == str(_tenant.DEFAULT_TENANT_ID):
+                    continue
+                meta = row.get("metadata") or {}
+                if str((meta or {}).get("owner_email") or "").strip().lower() == owner_email:
+                    slug = cand
+                    break
+        except Exception:
+            pass
+    if slug and owner_email:
+        try:
+            row = _tenant.get_tenant(slug)
+            meta = (row or {}).get("metadata") or {}
+            stored = str((meta or {}).get("owner_email") or "").strip().lower()
+            if row is not None and stored and stored == owner_email:
+                _tenant.issue_password_reset(slug)
+        except Exception:
+            pass
+    deps.add_flash(request, "If that camp and email match a registration, a reset link has been sent.", "success")
+    r = deps.redirect("/forgot-password")
+    deps.save_session(r, deps.get_session(request))
+    return r
 
 
 @router.post("/reset-password")
 async def reset_password_post(request: Request):
-    """Reset password submit — redirect back to the page."""
+    """Reset password submit."""
     from ui.web import deps
-    return deps.redirect("/reset-password")
+    from app_core import tenant as _tenant
+
+    form = await deps.get_form(request)
+    slug = str(form.get("tenant_slug") or form.get("tenant") or "").strip().lower()
+    token = str(form.get("token") or "").strip()
+    new_password = str(form.get("new_password") or "")
+    confirm = str(form.get("confirm_password") or "")
+    if not slug or not token:
+        deps.add_flash(request, "Invalid or expired reset link.", "error")
+        r = deps.redirect("/reset-password")
+        deps.save_session(r, deps.get_session(request))
+        return r
+    if new_password != confirm:
+        deps.add_flash(request, "Passwords do not match.", "error")
+        r = deps.redirect(f"/reset-password?tenant={slug}&token={token}")
+        deps.save_session(r, deps.get_session(request))
+        return r
+    try:
+        res = _tenant.reset_tenant_owner_password(slug, token, new_password)
+        codes = res.get("recovery_codes") or []
+        # Render done state directly
+        ctx = _tenant_context_for_auth(request)
+        ctx.update({"tenant_slug": slug, "token": token, "done": True, "recovery_codes": codes})
+        return render(request, "reset_password.html", {"title": "Reset password", **ctx})
+    except Exception as e:
+        deps.add_flash(request, str(e) or "Invalid or expired reset link.", "error")
+        r = deps.redirect(f"/reset-password?tenant={slug}&token={token}")
+        deps.save_session(r, deps.get_session(request))
+        return r
 
 
 @router.post("/verify-email")
 async def verify_email_post(request: Request):
     """Verify email submit — redirect back to the page."""
     from ui.web import deps
-    return deps.redirect("/verify-email")
+
+    form = await deps.get_form(request)
+    slug = str(form.get("tenant") or form.get("tenant_slug") or "").strip().lower()
+    token = str(form.get("token") or "").strip()
+    target = "/verify-email"
+    if slug or token:
+        params = []
+        if slug:
+            params.append(f"tenant={slug}")
+        if token:
+            params.append(f"token={token}")
+        target = "/verify-email?" + "&".join(params)
+    r = deps.redirect(target)
+    deps.save_session(r, deps.get_session(request))
+    return r
 
 
 @router.post("/setup")
