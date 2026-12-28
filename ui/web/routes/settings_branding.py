@@ -679,7 +679,7 @@ async def reset_password_post(request: Request):
         codes = res.get("recovery_codes") or []
         # Render done state directly
         ctx = _tenant_context_for_auth(request)
-        ctx.update({"tenant_slug": slug, "token": token, "done": True, "recovery_codes": codes})
+        ctx = {**ctx, "tenant_slug": slug, "token": token, "done": True, "recovery_codes": codes}
         return render(request, "reset_password.html", {"title": "Reset password", **ctx})
     except Exception as e:
         deps.add_flash(request, str(e) or "Invalid or expired reset link.", "error")
