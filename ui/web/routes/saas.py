@@ -46,8 +46,14 @@ async def saas_status(request: Request):
 
 @router.get("/api/saas/tenants")
 async def saas_tenants_list(request: Request, status: str | None = None, limit: int = 200):
-    """List provisioned tenants (scaffold). Protected: demo/cloud + unlock."""
+    """List provisioned tenants (scaffold). Protected: demo/cloud + unlock + plan feature gate."""
     _require_saas_admin(request, require_unlock=True)
+    from app_core import entitlements
+    # Feature gate: deny api on demo/starter plans (P3-7).
+    # We check before the tenant operation so the gate is evaluated early.
+    feature_check = entitlements.check_feature("api")
+    if not feature_check["allowed"]:
+        raise HTTPException(status_code=403, detail="feature_not_allowed")
     try:
         rows = tenant.list_tenants(limit=limit, status=status)
     except Exception as e:

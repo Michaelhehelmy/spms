@@ -40,12 +40,13 @@ def test_saas_tenants_api_denied_on_demo_plan(client, monkeypatch):
     csrf = set_session(client, unlocked=True)
     r = client.get("/api/saas/tenants", headers={"X-CSRF-Token": csrf})
     assert r.status_code == 403
-    assert r.json()["error"] == "feature_not_allowed"
+    assert r.json()["detail"] == "feature_not_allowed"
 
 
 def test_saas_tenants_list_and_provision_in_demo(client, monkeypatch):
     monkeypatch.setenv(mode.SPMS_MODE_ENV, "demo")
     _allow_api_feature(monkeypatch)
+    monkeypatch.setattr(entitlements, "check_feature", lambda feature, mode=None: {"allowed": True})
     csrf = set_session(client, unlocked=True)
     monkeypatch.setattr(tenant, "list_tenants", lambda limit=200, status=None: [{"tenant_key": "acme", "name": "Acme", "plan_name": "starter", "status": "active"}])
     r = client.get("/api/saas/tenants?limit=5", headers={"X-CSRF-Token": csrf})
@@ -99,6 +100,7 @@ def test_saas_tenant_provision_form_metadata(client, monkeypatch):
 def test_saas_admin_requires_unlock_and_tenant_errors(client, monkeypatch):
     monkeypatch.setenv(mode.SPMS_MODE_ENV, "demo")
     _allow_api_feature(monkeypatch)
+    monkeypatch.setattr(entitlements, "check_feature", lambda feature, mode=None: {"allowed": True})
     csrf = set_session(client, unlocked=False)
     r = client.get("/api/saas/tenants", headers={"X-CSRF-Token": csrf})
     assert r.status_code in (303, 403)
