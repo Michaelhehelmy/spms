@@ -31,6 +31,48 @@ from app_core import db, paths, services
 from ui.web import deps
 
 
+def _reset_test_state():
+    """Reset critical module-level state between tests to prevent isolation failures."""
+    # Clear rate-limit buckets
+    try:
+        deps._LOGIN_ATTEMPTS.clear()
+        deps._SENSITIVE_ATTEMPTS.clear()
+    except AttributeError:
+        pass
+    # Reset session state
+    try:
+        services._session.clear()
+    except (AttributeError, TypeError):
+        pass
+    # Reset language to default
+    try:
+        services.set_language("en")
+    except Exception:
+        pass
+    # Clear any setting changes that might leak between tests
+    try:
+        current_branding = services.get_setting("business_name", "")
+        if current_branding and current_branding != "Test Property":
+            services.set_setting("business_name", "Test Property")
+    except (sqlite3.Error, AttributeError):
+        pass
+    # Reset any tenant state that might leak
+    try:
+        from app_core import tenant
+        if hasattr(tenant, "_tenant_cache"):
+            tenant._tenant_cache = {}
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _test_isolation(request):
+    """Reset module-level state before each test to prevent isolation failures."""
+    _reset_test_state()
+    yield
+    _reset_test_state()
+
+
 def _serializer():
     return URLSafeSerializer(os.environ["PM_WEB_SECRET_KEY"], salt="pm-session")
 
