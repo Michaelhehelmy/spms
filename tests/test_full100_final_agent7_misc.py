@@ -32,21 +32,15 @@ def test_reset_demo_db_tolerates_db_import_failure(tmp_path, monkeypatch):
     assert res["seed_path"] == str(seed.resolve())
 
 
-def test_candidate_manifest_paths_includes_repo_manifest_json(tmp_path, monkeypatch):
-    # covers bundles.py line 196 (repo assistant_bundles */manifest.json candidate)
+def test_candidate_manifest_paths_includes_package_bundle_manifest(monkeypatch, tmp_path):
+    # covers bundles.py in-package bundle candidate
     from app_core.assistant import bundles
 
-    repo = tmp_path / "repo"
-    manifest = repo / "assistant_bundles" / "demo" / "manifest.json"
-    manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text('{"id":"demo","name":"Demo","version":"0.0.1"}', encoding="utf-8")
-
-    monkeypatch.setattr(bundles, "PROJECT_ROOT", repo)
     monkeypatch.setattr(bundles, "PULLED_MODELS_DIR", tmp_path / "pulled_none")
     monkeypatch.setattr(bundles, "BUNDLES_DIR", tmp_path / "bundles_none")
 
     paths = bundles._candidate_manifest_paths()
-    assert (manifest, "builtin") in paths
+    assert any(str(p).endswith("src/app_core/assistant/bundle/bundle.json") for p, _src in paths)
 
 
 def test_validate_tool_args_rejects_wrong_integer_type():

@@ -163,7 +163,7 @@ def bundle_from_manifest(
 def _builtin_default_bundle() -> Bundle:
     from .brain import BRAIN_PATH
 
-    manifest_path = PROJECT_ROOT / "assistant_bundles" / "spms_default" / "bundle.json"
+    manifest_path = Path(__file__).resolve().parent / "bundle" / "bundle.json"
     if manifest_path.exists():
         manifest = load_manifest(manifest_path)
         if isinstance(manifest, dict):
@@ -187,13 +187,10 @@ def _builtin_default_bundle() -> Bundle:
 
 def _candidate_manifest_paths() -> list[tuple[Path, str]]:
     candidates: list[tuple[Path, str]] = []
-    # in-repo canonical bundles (SPMS default, etc.)
-    repo_bundles = PROJECT_ROOT / "assistant_bundles"
-    if repo_bundles.exists():
-        for p in sorted(repo_bundles.glob("*/bundle.json")):
-            candidates.append((p, "builtin"))
-        for p in sorted(repo_bundles.glob("*/manifest.json")):
-            candidates.append((p, "builtin"))
+    # in-package default bundle (merged Co-Camp + SPMS assistant)
+    package_bundle = Path(__file__).resolve().parent / "bundle" / "bundle.json"
+    if package_bundle.exists():
+        candidates.append((package_bundle, "builtin"))
     # Co-Camp bundle is merged into the default bundle; no separate local bundle.
     # pulled bundles
     if PULLED_MODELS_DIR.exists():
