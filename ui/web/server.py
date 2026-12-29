@@ -1341,7 +1341,9 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             if _name == "Content-Security-Policy":
                 _nonce = getattr(request.state, "csp_nonce", None)
                 if _nonce:
-                    _value = _value.replace("'unsafe-inline'", "'nonce-" + _nonce + "'")
+                    # Only nonce script-src; keep style-src 'unsafe-inline' (templates use inline styles).
+                    if "'nonce-" + _nonce + "'" not in _value:
+                        _value = _value.replace("script-src 'self'", "script-src 'self' 'nonce-" + _nonce + "'", 1)
             _set_once(_name, _value)
 
         # CSP reporting endpoint mapping (group name == collector URI for
