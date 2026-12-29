@@ -1396,7 +1396,7 @@ async def room_add(request: Request):
         rid = services.add_room(
             str(form.get("room_number") or ""),
             str(form.get("room_type") or ""),
-            form.get("base_price") or 0,
+            float(form.get("base_price") or 0),
             form_str(form, "housekeeping_status", "Clean"),
             capacity_guests=form_optional_int(form, "capacity_guests"),
             included_guests=form_optional_int(form, "included_guests"),

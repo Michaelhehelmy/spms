@@ -11903,7 +11903,7 @@ def import_seed_config(filepath, password, confirm_text):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def add_room(room_number, room_type="", base_price=0, housekeeping_status="Clean", *, capacity_guests=None, included_guests=None, extra_guest_price=None, type_id=None, room_type_id=None):
+def add_room(room_number, room_type="", base_price=0.0, housekeeping_status="Clean", *, capacity_guests=None, included_guests=None, extra_guest_price=None, type_id=None, room_type_id=None):
     rn = str(room_number or "").strip()
     tid = type_id if type_id is not None else room_type_id
     rt = str(room_type or "").strip()
