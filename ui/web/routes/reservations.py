@@ -239,7 +239,7 @@ async def create(request: Request):
         params = {"tab": "create"}
         for k in ("guest_name", "source", "source_detail", "market_segment", "room_id", "rate_plan_id", "check_in", "check_out", "rate", "deposit", "booking_notes"):
             v = form.get(k)
-            if v not in (None, ""):
+            if isinstance(v, str) and v not in ("",):
                 params[k] = v
         url = "/reservations?" + urlencode(params)
         return flash_redirect(request, url, str(e), "error")

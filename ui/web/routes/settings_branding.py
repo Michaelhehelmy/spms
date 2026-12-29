@@ -1394,14 +1394,14 @@ async def room_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
         rid = services.add_room(
-            form.get("room_number", ""),
-            form.get("room_type", ""),
-            form.get("base_price", 0),
+            str(form.get("room_number") or ""),
+            str(form.get("room_type") or ""),
+            form.get("base_price") or 0,
             form_str(form, "housekeeping_status", "Clean"),
             capacity_guests=form_optional_int(form, "capacity_guests"),
             included_guests=form_optional_int(form, "included_guests"),
             extra_guest_price=form_optional_float(form, "extra_guest_price"),
-            type_id=form.get("room_type_id") or form.get("type_id"),
+            type_id=str(form.get("room_type_id") or form.get("type_id") or ""),
         )
         deps.add_flash(request, f"Room added (#{rid}).", "success")
         r = deps.redirect("/settings?tab=rooms")
