@@ -76,7 +76,7 @@ def test_csrf_token_generate_and_reuse():
         deps.verify_csrf(req3, None)
 
 
-def test_unlock_lock_require_unlock(monkeypatch):
+def test_unlock_lock_require_unlock(clean_db, monkeypatch):
     req = _make_request(path="/secret/page")
     assert deps.is_unlocked(req) is False
     with pytest.raises(HTTPException) as ei:

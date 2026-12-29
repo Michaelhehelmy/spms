@@ -427,6 +427,7 @@ def settings(request: Request, tab: str = "general"):
             # assistant_llm_api_key or other secrets in the HTML source.
             "values": values,
             "rooms": rooms,
+            "room_types": services.get_room_types(active_only=True),
             "demo_presets": demo_presets,
             "update_local": update_local,
             "update_check": update_check,
@@ -1334,7 +1335,7 @@ async def seed_import(request: Request):
             tmp.write(data)
             tmp_path = tmp.name
         try:
-            res = services.import_seed_config(tmp_path, deps.service_password(request, form), form_str(form, "confirm"))
+            res = services.import_seed_config(tmp_path, deps.service_password(request, form, allow_session_sentinel=False), form_str(form, "confirm"))
             msg_kind = "Inventory CSV seed" if lower.endswith(".csv") else "Seed config"
             _summary = res.get("summary") or {}
             if _summary.get("mode") == "merge":
@@ -1374,6 +1375,20 @@ async def seed_export_inventory_csv(request: Request):
     return r
 
 
+@router.post("/settings/public-page/toggle")
+async def public_page_toggle(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        cur = str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
+        services.set_setting("public_page_enabled", "false" if cur else "true")
+        deps.add_flash(request, f"Public page {'disabled' if cur else 'enabled'}.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect(request.headers.get("referer") or "/settings?tab=general")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.post("/settings/rooms/add")
 async def room_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
@@ -1386,6 +1401,7 @@ async def room_add(request: Request):
             capacity_guests=form_optional_int(form, "capacity_guests"),
             included_guests=form_optional_int(form, "included_guests"),
             extra_guest_price=form_optional_float(form, "extra_guest_price"),
+            type_id=form.get("room_type_id") or form.get("type_id"),
         )
         deps.add_flash(request, f"Room added (#{rid}).", "success")
         r = deps.redirect("/settings?tab=rooms")

@@ -43,9 +43,9 @@
           <input type="hidden" name="product_id" value="{{ product.id }}"/>
           <label class="field">Quantity
             <div class="stepper">
-              <button type="button" onclick="var i=this.parentNode.querySelector('input');i.stepDown()">−</button>
+              <button type="button" data-step="down">−</button>
               <input type="number" name="qty" value="1" min="1" max="99"/>
-              <button type="button" onclick="var i=this.parentNode.querySelector('input');i.stepUp()">+</button>
+              <button type="button" data-step="up">+</button>
             </div>
           </label>
           <button class="ok">Add to cart</button>

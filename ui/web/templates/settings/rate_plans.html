@@ -14,7 +14,9 @@
     </form>
   </div>
   <div class="panel"><h3>Existing plans</h3>
-    <table>
+    {% from "partials/empty_state.html" import empty_state %}
+  {% if not plans %}{{ empty_state("No rate plans yet.", "/settings/rate-plans", "Add your first rate plan") }}{% endif %}
+  <div class="table-scroll"><table>
       <tr><th>ID</th><th>Name</th><th>Modifier</th><th>Usage</th><th>Actions</th></tr>
       {% for p in plans %}
       <tr>
@@ -29,7 +31,7 @@
               <input type="password" name="password" placeholder="Super password" required/>
               <button type="submit">Save</button>
             </form>
-            <form method="post" action="/settings/rate-plans/{{ p.id }}/delete" onsubmit="return confirm('Delete rate plan {{ p.name }}?');">
+            <form method="post" action="/settings/rate-plans/{{ p.id }}/delete" data-confirm="Delete rate plan {{ p.name }}?">
               <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
               <input type="password" name="password" placeholder="Super password" required/>
               <button type="submit" class="danger" {% if p.usage_count and p.usage_count > 0 %}disabled title="In use by reservations"{% endif %}>Delete</button>
@@ -38,7 +40,7 @@
         </td>
       </tr>
       {% else %}<tr><td colspan="5" class="muted">No rate plans.</td></tr>{% endfor %}
-    </table>
+    </table></div>
   </div>
 </div>
 
@@ -56,7 +58,7 @@
       <button type="submit">Add rule</button>
     </form>
   </details>
-  <div class="table-wrap" style="margin-top:10px"><table>
+  <div class="table-wrap" style="margin-top:10px"><div class="table-scroll"><table>
     <tr><th>ID</th><th>Name</th><th>Scope</th><th>Dates/Nights</th><th>Adjustment</th><th>Pri</th><th>Active</th><th>Edit</th></tr>
     {% for r in rules %}<tr>
       <td>{{r.id}}</td><td>{{r.name}}</td>
@@ -83,7 +85,7 @@
         </form>
       </details></td>
     </tr>{% else %}<tr><td colspan="8" class="muted">No pricing rules.</td></tr>{% endfor %}
-  </table></div>
+  </table></div></div>
 </div>
 <p style="margin-top:12px"><a href="/settings">← Back to Settings</a></p>
 {% endblock %}

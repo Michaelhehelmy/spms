@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% from "partials/breadcrumbs.html" import breadcrumbs %}{{ breadcrumbs([('Guests', '/guests'), ('Portfolio', '')]) }}
 <h2>Guest portfolio: {{ g.get('canonical_name') or g.get('name') }} <span class="muted">(#{{ g.get('id') }})</span></h2>
 <p class="muted">360° view: profile, trips/reservations, POS/activity, payments, invoices, and totals — all grounded in real app data.</p>
 <details class="help-box"><summary>How to use this portfolio</summary><ul><li><strong>Summary cards:</strong> lifetime stays/nights, charges, paid, outstanding, and POS/activities totals.</li><li><strong>Trips/Reservations:</strong> expand a stay to see folio (accommodation/POS/activities), itemized orders, payments, and invoice files. Click a reservation ID to manage it.</li><li><strong>POS & Payments:</strong> aggregated activity and payment history across all stays.</li><li><strong>Invoices:</strong> saved invoice files per stay (download when available).</li><li><strong>Edit profile:</strong> update name/contact/notes (requires unlock + super password).</li></ul></details>
@@ -15,7 +16,7 @@
 <div class="grid grid-2">
   <div class="panel">
     <h3>Profile & contact</h3>
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>Name</th><td>{{ g.get('canonical_name') or g.get('name') }}</td></tr>
       <tr><th>Phone</th><td>{{ g.get('phone') or '—' }}</td></tr>
       <tr><th>Email</th><td>{{ g.get('email') or '—' }}</td></tr>
@@ -23,7 +24,7 @@
       <tr><th>Last visit</th><td>{{ s.last_visit or '—' }}</td></tr>
       <tr><th>Favorite room</th><td>{{ s.favorite_room or '—' }}</td></tr>
       <tr><th>Notes</th><td style="white-space:pre-wrap">{{ g.get('notes') or '—' }}</td></tr>
-    </table>
+    </table></div>
     {% if p.top_items_overall %}
     <h4 style="margin-top:12px;">Top items overall (POS)</h4>
     <ul style="margin:6px 0 0 18px;">
@@ -59,17 +60,17 @@
       <div class="grid grid-3" style="margin-top:8px; gap:10px;">
         <div>
           <h4>Folio</h4>
-          <table>
+          <div class="table-scroll"><table>
             <tr><th>Total charges</th><td>{{ '%.2f'|format((t.balance.total_charges if t.balance else 0) or 0) }}</td></tr>
             <tr><th>Accommodation</th><td>{{ '%.2f'|format((t.balance.accommodation_gross if t.balance else 0) or 0) }}</td></tr>
             <tr><th>POS/Extras</th><td>{{ '%.2f'|format((t.balance.pos_gross if t.balance else 0) or 0) }}</td></tr>
             <tr><th>Total paid</th><td>{{ '%.2f'|format((t.balance.total_paid if t.balance else 0) or 0) }}</td></tr>
             <tr><th>Balance due</th><td><strong>{{ '%.2f'|format((t.balance.balance_due if t.balance else 0) or 0) }}</strong></td></tr>
-          </table>
+          </table></div>
         </div>
         <div>
           <h4>POS / Activity ({{ (t.pos_active or [])|length }} active)</h4>
-          <div class="table-wrap"><table><tr><th>Item</th><th>Batch / Lot trace</th><th>Qty</th><th>Price</th><th>Tax</th></tr>
+          <div class="table-wrap"><div class="table-scroll"><table><tr><th>Item</th><th>Batch / Lot trace</th><th>Qty</th><th>Price</th><th>Tax</th></tr>
           {% for i in (t.pos_items or []) %}<tr {% if i.voided_at %}class="muted" style="text-decoration:line-through"{% endif %}>
             <td>{{ i.item_description }}</td>
             <td>
@@ -81,13 +82,13 @@
               </span>{% endif %}
             </td>
             <td>{{ i.quantity }}</td><td>{{ '%.2f'|format(i.unit_price or 0) }}</td><td>{{ '%.2f'|format(i.tax_amount or 0) }}</td></tr>
-          {% else %}<tr><td colspan="5" class="muted">No POS items</td></tr>{% endfor %}</table></div>
+          {% else %}<tr><td colspan="5" class="muted">No POS items</td></tr>{% endfor %}</table></div></div>
         </div>
         <div>
           <h4>Payments</h4>
-          <table><tr><th>When</th><th>Method</th><th>Type</th><th>Amount</th></tr>
+          <div class="table-scroll"><table><tr><th>When</th><th>Method</th><th>Type</th><th>Amount</th></tr>
           {% for pay in (t.payments or []) %}<tr {% if pay.voided_at %}class="muted" style="text-decoration:line-through"{% endif %}><td>{{ pay.at }}</td><td>{{ pay.method }}</td><td>{{ pay.payment_type }}</td><td>{{ '%.2f'|format(pay.amount or 0) }}</td></tr>
-          {% else %}<tr><td colspan="4" class="muted">No payments</td></tr>{% endfor %}</table>
+          {% else %}<tr><td colspan="4" class="muted">No payments</td></tr>{% endfor %}</table></div>
           <h4 style="margin-top:8px;">Invoices</h4>
           {% if t.invoices %}
             <ul style="margin:4px 0 0 18px;">
@@ -106,7 +107,7 @@
 <div class="grid grid-2" style="margin-top:12px;">
   <div class="panel">
     <h3>All POS / activity ({{ p.all_pos|length }})</h3>
-    <div class="table-wrap"><table><tr><th>When</th><th>Res</th><th>Room</th><th>Item</th><th>Batch / Lot trace</th><th>Qty</th><th>Price</th></tr>
+    <div class="table-wrap"><div class="table-scroll"><table><tr><th>When</th><th>Res</th><th>Room</th><th>Item</th><th>Batch / Lot trace</th><th>Qty</th><th>Price</th></tr>
     {% for i in p.all_pos[:80] %}<tr>
       <td>{{ i.created_at }}</td><td><a href="/reservations/{{ i.reservation_id }}">#{{ i.reservation_id }}</a></td><td>{{ i.room_number or '' }}</td><td>{{ i.item_description }}</td>
       <td>
@@ -118,14 +119,14 @@
         </span>{% endif %}
       </td>
       <td>{{ i.quantity }}</td><td>{{ '%.2f'|format(i.unit_price or 0) }}</td></tr>
-    {% else %}<tr><td colspan="7" class="muted">No POS activity</td></tr>{% endfor %}</table></div>
+    {% else %}<tr><td colspan="7" class="muted">No POS activity</td></tr>{% endfor %}</table></div></div>
     {% if p.all_pos|length > 80 %}<div class="muted">Showing latest 80 of {{ p.all_pos|length }}.</div>{% endif %}
   </div>
   <div class="panel">
     <h3>All payments ({{ p.all_payments|length }})</h3>
-    <table><tr><th>When</th><th>Res</th><th>Room</th><th>Method</th><th>Type</th><th>Amount</th></tr>
+    <div class="table-scroll"><table><tr><th>When</th><th>Res</th><th>Room</th><th>Method</th><th>Type</th><th>Amount</th></tr>
     {% for pay in p.all_payments[:80] %}<tr><td>{{ pay.at }}</td><td><a href="/reservations/{{ pay.reservation_id }}">#{{ pay.reservation_id }}</a></td><td>{{ pay.room_number or '' }}</td><td>{{ pay.method }}</td><td>{{ pay.payment_type }}</td><td>{{ '%.2f'|format(pay.amount or 0) }}</td></tr>
-    {% else %}<tr><td colspan="6" class="muted">No payments</td></tr>{% endfor %}</table>
+    {% else %}<tr><td colspan="6" class="muted">No payments</td></tr>{% endfor %}</table></div>
     {% if p.all_payments|length > 80 %}<div class="muted">Showing latest 80 of {{ p.all_payments|length }}.</div>{% endif %}
   </div>
 </div>

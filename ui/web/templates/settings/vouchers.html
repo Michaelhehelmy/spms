@@ -25,7 +25,7 @@
 </div>
 
 <div class="panel" style="margin-top:16px"><h3>Vouchers</h3>
-  <div class="table-wrap"><table>
+  <div class="table-wrap"><div class="table-scroll"><table>
     <tr><th>ID</th><th>Code</th><th>Type</th><th>Value</th><th>Uses</th><th>Validity</th><th>Active</th><th>Edit</th></tr>
     {% for v in items %}<tr>
       <td>{{v.id}}</td>
@@ -49,7 +49,7 @@
         </details>
       </td>
     </tr>{% else %}<tr><td colspan="8" class="muted">No vouchers yet.</td></tr>{% endfor %}
-  </table></div>
+  </table></div></div>
 </div>
 
 <p style="margin-top:12px"><a href="/settings">← Back to Settings</a></p>

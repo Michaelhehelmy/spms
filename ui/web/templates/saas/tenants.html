@@ -103,7 +103,7 @@
         <h3>Usage snapshot</h3>
         {% if u.get('warning') %}<p class="muted">⚠ {{ u.get('warning') }}</p>{% endif %}
         <div class="table-wrap">
-          <table>
+          <div class="table-scroll"><table>
             <tr><th>Resource</th><th>Used</th><th>Limit</th><th>State</th></tr>
             {% for resource, limit in (u.get('limits') or {}).items() %}
             {% set used = (u.get('usage') or {}).get(resource) %}
@@ -118,7 +118,7 @@
               </td>
             </tr>
             {% endfor %}
-          </table>
+          </table></div>
         </div>
         <p class="muted" style="margin:6px 0 0">Snapshot at {{ u.get('generated_at') or 'request time' }} ({{ u.get('mode') or 'mode unknown' }}). “?” means the count could not be read; “unlimited” means the plan sets no cap.</p>
       </div>

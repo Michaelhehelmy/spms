@@ -238,7 +238,7 @@ def test_action_validation_resolvers_and_previews(monkeypatch):
     assert p["ok"] is True and p["preview"]["estimated_total"] == 4.0
 
 
-def test_actions_proposal_execute_and_cancel(monkeypatch):
+def test_actions_proposal_execute_and_cancel(clean_db, monkeypatch):
     # create proposal invalid type
     bad = actions.create_proposal("nope", {})
     assert bad["ok"] is False and bad["status"] == "invalid"

@@ -30,12 +30,7 @@ Thumbs.db
 __pycache__/
 build/
 
-# Co-camp package (tracked in SPMS as separate package; ignore large/local artifacts)
-co-camp/.git/
-co-camp/.venv/
-co-camp/checkpoints/
-co-camp/**/__pycache__/
-co-camp/model/*.gguf
+
 
 
 coverage.json
@@ -96,3 +91,6 @@ oracle.key
 
 # Model weights are never committed (downloaded/pulled at runtime)
 *.gguf
+
+# Node dependencies
+node_modules/

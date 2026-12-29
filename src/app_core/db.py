@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 41
+SCHEMA_VERSION = 42
 
 
 class TenantResolutionError(RuntimeError):
@@ -2770,6 +2770,58 @@ def _migrate_to_41(conn):
     """)
 
 
+def _migrate_to_42(conn):
+    """v42: room_types entity (per-tenant); rooms gain room_type_id FK + backfill."""
+    _exec_script_atomic(conn, """
+    CREATE TABLE IF NOT EXISTS room_types (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1,
+        tenant_id TEXT NOT NULL DEFAULT 'local-default',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_room_types_name ON room_types(name);
+    """)
+    # Add room_type_id column to rooms if missing.
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if "rooms" not in tables:
+        return
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(rooms)").fetchall()]
+    if "room_type_id" not in cols:
+        conn.execute("ALTER TABLE rooms ADD COLUMN room_type_id INTEGER")
+    # Backfill room_types from distinct existing room_type strings.
+    try:
+        distinct = [r[0] for r in conn.execute(
+            "SELECT DISTINCT room_type FROM rooms WHERE COALESCE(room_type,'') <> ''"
+        ).fetchall()]
+    except Exception:
+        distinct = []
+    for name in distinct:
+        nm = str(name or "").strip()
+        if not nm:
+            continue
+        try:
+            conn.execute(
+                "INSERT OR IGNORE INTO room_types (name, active) VALUES (?, 1)", (nm,)
+            )
+        except Exception:
+            pass
+    # Link rooms to their room_type row.
+    try:
+        rows = conn.execute("SELECT id, room_type FROM rooms").fetchall()
+        for rid, rtype in rows:
+            nm = str(rtype or "").strip()
+            if not nm:
+                continue
+            tr = conn.execute("SELECT id FROM room_types WHERE name=?", (nm,)).fetchone()
+            if tr:
+                conn.execute("UPDATE rooms SET room_type_id=? WHERE id=? AND room_type_id IS NULL", (tr[0], rid))
+    except Exception:
+        pass
+
+
 def _snapshot_is_restorable(result: dict) -> bool:
     """True when a failed snapshot result still produced a usable backup copy.
 
@@ -2871,6 +2923,7 @@ def migrate():
                     _migrate_to_39(conn)
                     _migrate_to_40(conn)
                     _migrate_to_41(conn)
+                    _migrate_to_42(conn)
                     conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                     ensure_runtime_indexes(conn)
                     _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)

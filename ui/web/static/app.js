@@ -70,6 +70,15 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') closeNav();
     });
+    document.addEventListener('keydown', function (e) {
+      var modal = document.querySelector('[role="dialog"]:not([hidden])');
+      if (!modal || e.key !== 'Tab') return;
+      var focusable = modal.querySelectorAll('a,button,input,select,textarea,[tabindex]:not([tabindex="-1"])');
+      if (!focusable.length) return;
+      var first = focusable[0], last = focusable[focusable.length-1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
     window.addEventListener('resize', function () {
       if (window.innerWidth > 900) closeNav();
     });
@@ -91,6 +100,11 @@
   document.body.addEventListener('htmx:afterSwap', function (e) {
     markLoading(false);
     runTypewriter(e.target);
+    var t = e.target;
+    if (t && t.id === 'assistant-messages') {
+      t.setAttribute('tabindex', '-1');
+      try { t.focus(); } catch (err) {}
+    }
   });
   document.body.addEventListener('htmx:afterRequest', function () { markLoading(false); });
   document.body.addEventListener('htmx:responseError', function () { markLoading(false); });
@@ -151,4 +165,60 @@
     if (mq.addEventListener) mq.addEventListener('change', function () { if (pref() === 'system') apply(); });
     apply();
   })();
+
+  // Delegated confirm dialogs (CSP-friendly: no inline onsubmit/onclick handlers).
+  document.addEventListener('submit', function (e) {
+    const form = e.target;
+    if (!form || !form.getAttribute) return;
+    const msg = form.getAttribute('data-confirm');
+    if (msg && !window.confirm(msg)) e.preventDefault();
+  }, true);
+  document.addEventListener('click', function (e) {
+    const el = e.target && e.target.closest ? e.target.closest('[data-confirm-click]') : null;
+    if (!el) return;
+    if (!window.confirm(el.getAttribute('data-confirm-click'))) e.preventDefault();
+  }, true);
+
+  // Setup wizard attribution name updater (moved from inline script).
+  document.addEventListener('DOMContentLoaded', function () {
+    var n = document.querySelector('input[name="display_name"]');
+    var t = document.getElementById('setup_attr_name');
+    if (!n || !t) return;
+    function u() { var v = (n.value || '').trim(); t.textContent = v || 'your property name'; }
+    n.addEventListener('input', u); u();
+  });
+
+  // Delegated handlers for former inline onclick (CSP-friendly).
+  document.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest ? e.target.closest('[data-pay-full],[data-action="reload-page"],[data-step]') : null;
+    if (!el) return;
+    if (el.hasAttribute('data-pay-full')) {
+      var inp = document.getElementById('pay_amount');
+      if (inp) { inp.value = el.getAttribute('data-pay-full'); inp.focus(); }
+      return;
+    }
+    if (el.getAttribute('data-action') === 'reload-page') { location.reload(); return; }
+    if (el.hasAttribute('data-step')) {
+      var i = el.parentNode && el.parentNode.querySelector ? el.parentNode.querySelector('input') : null;
+      if (i) { if (el.getAttribute('data-step') === 'down') i.stepDown(); else i.stepUp(); }
+      return;
+    }
+  }, true);
+
+  // Delegated handlers for remaining former inline handlers.
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t && t.getAttribute && t.getAttribute('data-auto-submit')) {
+      if (t.form) t.form.submit();
+    }
+  }, true);
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (!f || !f.getAttribute) return;
+    if (f.getAttribute('data-no-submit') === '1') { e.preventDefault(); return; }
+    var tmpl = f.getAttribute('data-action-template');
+    if (tmpl && f.group_id && f.group_id.value) {
+      f.action = tmpl.replace('{group_id}', f.group_id.value);
+    }
+  }, true);
 })();

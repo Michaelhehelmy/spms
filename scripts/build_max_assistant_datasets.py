@@ -4,7 +4,7 @@
 Generates/refreshes:
 - data/assistant_nlu/intents_seed.jsonl          (expanded, all intents)
 - data/assistant_nlu/feedback.jsonl              (curated bootstrap + preserved real)
-- co-camp/co_camp/data/persona_examples.jsonl    (expanded persona/app/business)
+- data/assistant_nlu/persona_examples.jsonl    (expanded persona/app/business)
 - data/datasets/manifest.json                    (versioned registry)
 - data/datasets/README.md                        (dataset system docs)
 - data/datasets/curated/*.jsonl                  (business/app/ops/history/feedback)
@@ -33,7 +33,6 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-CO_CAMP = ROOT / "co-camp"
 DATA = ROOT / "data"
 NLU = DATA / "assistant_nlu"
 DATASETS = DATA / "datasets"
@@ -45,7 +44,7 @@ SNAPSHOTS = DATASETS / "snapshots"
 
 SEED_PATH = NLU / "intents_seed.jsonl"
 FEEDBACK_PATH = NLU / "feedback.jsonl"
-PERSONA_OUT = CO_CAMP / "co_camp" / "data" / "persona_examples.jsonl"
+PERSONA_OUT = NLU / "persona_examples.jsonl"
 BRAIN_PATH = DATA / "assistant_knowledge" / "agent_brain.json"
 
 RNG = random.Random(42)
@@ -1111,7 +1110,7 @@ def write_manifest(intent_rows, feedback_rows, persona_rows, history_rows, ops_r
         "datasets": [
             {"id": "spms_intent_seed", "path": "data/assistant_nlu/intents_seed.jsonl", "type": "intent_seed", "enabled": True, "rows": len(intent_rows), "notes": "Expanded intent seed covering all SPMS intents."},
             {"id": "spms_feedback", "path": "data/assistant_nlu/feedback.jsonl", "type": "feedback", "enabled": True, "rows": len(feedback_rows), "notes": "Real + curated bootstrap feedback/corrections; sanitize before external sharing."},
-            {"id": "cocamp_persona", "path": "co-camp/co_camp/data/persona_examples.jsonl", "type": "persona_intent", "enabled": True, "rows": len(persona_rows), "notes": "Co-Camp persona, app how-to, business history, ops playbooks, safety boundaries."},
+            {"id": "cocamp_persona", "path": "data/assistant_nlu/persona_examples.jsonl", "type": "persona_intent", "enabled": True, "rows": len(persona_rows), "notes": "Co-Camp persona, app how-to, business history, ops playbooks, safety boundaries."},
             {"id": "curated_business_history", "path": "data/datasets/curated/business_history.jsonl", "type": "history_knowledge", "enabled": True, "rows": len(history_rows), "notes": "Synthetic/anonymized business-history snapshots and grounded QA for trend awareness."},
             {"id": "curated_ops_knowledge", "path": "data/datasets/curated/app_operations_knowledge.jsonl", "type": "app_ops_knowledge", "enabled": True, "rows": len(ops_rows), "notes": "SPMS app modules, SOPs, and operational playbooks."},
             {"id": "curated_feedback_bootstrap", "path": "data/datasets/curated/feedback_bootstrap.jsonl", "type": "feedback_curated", "enabled": True, "notes": "Curated feedback examples for bootstrap training; merged into assistant_nlu/feedback.jsonl with provenance."},
@@ -1157,7 +1156,7 @@ data/datasets/
 
 - `data/assistant_nlu/intents_seed.jsonl` - intent routing examples covering all SPMS intents.
 - `data/assistant_nlu/feedback.jsonl` - real feedback/corrections + curated bootstrap; **sanitize PII before sharing**.
-- `co-camp/co_camp/data/persona_examples.jsonl` - Co-Camp persona, app how-to, ops/business/history awareness.
+- `data/assistant_nlu/persona_examples.jsonl` - Co-Camp persona, app how-to, ops/business/history awareness.
 - `data/assistant_knowledge/agent_brain.json` - curated app knowledge/tools/workflows/boundaries.
 
 ## Grounded chat format

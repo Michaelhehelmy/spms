@@ -536,7 +536,7 @@ def test_llm_route_with_local_polish(monkeypatch):
 # ── chat entrypoint ──────────────────────────────────────────────────────────
 
 
-def test_chat_empty_and_touch_exception(monkeypatch):
+def test_chat_empty_and_touch_exception(clean_db, monkeypatch):
     r0 = assistant.chat("   ")
     assert r0["ok"] is False
     orig = services.touch_session
@@ -548,7 +548,7 @@ def test_chat_empty_and_touch_exception(monkeypatch):
         services.touch_session = orig
 
 
-def test_chat_full_llm_mode_local(monkeypatch):
+def test_chat_full_llm_mode_local(clean_db, monkeypatch):
     monkeypatch.setattr(
         assistant,
         "_llm_config",
@@ -566,7 +566,7 @@ def test_chat_full_llm_mode_local(monkeypatch):
     assert r.get("response_mode") in ("full_llm_local", "full_llm")
 
 
-def test_chat_core_and_talking_modes(monkeypatch):
+def test_chat_core_and_talking_modes(clean_db, monkeypatch):
     # core mode: deterministic grounded answer
     monkeypatch.setattr(
         assistant,

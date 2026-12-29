@@ -197,7 +197,7 @@ SETTINGS_CATALOG = {
         "str",
         "https://github.com/Michaelhehelmy/spms-co-camp-models",
         "system",
-        "Repo (manifest.json + files) used to pull assistant model artifacts for the active/Co-Camp bundle",
+        "Repo (manifest.json + files) used to pull assistant model artifacts for the default bundle",
     ),
     "assistant_models_auto_pull": (
         "Assistant Models Auto-Pull",

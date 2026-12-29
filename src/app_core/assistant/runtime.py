@@ -169,9 +169,10 @@ def _llm_config():
             model_path = str(b.gguf_path)
         if not model_path:
             for candidate in [
-                PROJECT_ROOT / "models" / "assistant-smollm2-360m-q4_k_m.gguf",
-                PROJECT_ROOT / "models" / "smollm2-360m-instruct-q4_k_m.gguf",
-                PROJECT_ROOT / "data" / "models" / "assistant-smollm2-360m-q4_k_m.gguf",
+                PROJECT_ROOT / "models" / "assistant-smollm2-135m-q4_k_m.gguf",
+                PROJECT_ROOT / "models" / "smollm2-135m-instruct-q4_k_m.gguf",
+                PROJECT_ROOT / "assistant_bundles" / "spms_default" / "model" / "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+                PROJECT_ROOT / "data" / "assistant_models" / "model" / "SmolLM2-135M-Instruct-IQ3_M.gguf",
             ]:
                 if candidate.exists():
                     model_path = str(candidate)

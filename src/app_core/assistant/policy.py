@@ -142,11 +142,18 @@ def load_property_rules() -> list[dict[str, Any]]:
 
 
 def load_policy_rules() -> list[dict[str, Any]]:
-    raw = services.get_setting("assistant_action_policy_json", "[]") or "[]"
+    try:
+        raw = services.get_setting("assistant_action_policy_json", "[]") or "[]"
+    except Exception:
+        raw = "[]"
     parsed = _json_loads(raw, [])
     rules = [r for r in parsed if isinstance(r, dict)] if isinstance(parsed, list) else []
+    try:
+        property_rules = load_property_rules()
+    except Exception:
+        property_rules = []
     # layered: safety defaults + property rules + configured action policy (last match wins among non-safety? No: last match wins overall, but sensitive confirmation floor applied after)
-    return list(DEFAULT_SAFETY_RULES) + load_property_rules() + rules
+    return list(DEFAULT_SAFETY_RULES) + property_rules + rules
 
 
 def evaluate(

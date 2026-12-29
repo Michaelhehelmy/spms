@@ -1,0 +1,5 @@
+{% macro breadcrumbs(items) -%}
+<nav aria-label="Breadcrumb" style="font-size:var(--fs-xs);margin-bottom:8px">
+  {% for label, href in items %}{% if not loop.first %} / {% endif %}{% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}{{ label }}{% endif %}{% endfor %}
+</nav>
+{%- endmacro %}

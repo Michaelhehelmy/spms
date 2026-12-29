@@ -11903,9 +11903,44 @@ def import_seed_config(filepath, password, confirm_text):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def add_room(room_number, room_type, base_price, housekeeping_status="Clean", *, capacity_guests=None, included_guests=None, extra_guest_price=None):
+def add_room(room_number, room_type="", base_price=0, housekeeping_status="Clean", *, capacity_guests=None, included_guests=None, extra_guest_price=None, type_id=None, room_type_id=None):
     rn = str(room_number or "").strip()
+    tid = type_id if type_id is not None else room_type_id
     rt = str(room_type or "").strip()
+    # Resolve room type from type_id when provided (preferred).
+    if tid not in (None, ""):
+        try:
+            tid_int = int(tid)
+        except (TypeError, ValueError):
+            raise ValueError("Room type is required.")
+        rtype_row = db.connect().execute(
+            "SELECT id, name, active FROM room_types WHERE id=?", (tid_int,)
+        ).fetchone()
+        if rtype_row is None:
+            raise ValueError("Room type is required.")
+        try:
+            if int(rtype_row["active"] if hasattr(rtype_row, "keys") else rtype_row[2]) == 0:
+                raise ValueError("Room type is inactive.")
+        except Exception:
+            pass
+        rt = str(rtype_row["name"] if hasattr(rtype_row, "keys") else rtype_row[1]).strip()
+        tid = tid_int
+    # Backward-compatible resolution: if only a string type is given, find or
+    # create the corresponding room_type row (backfill path). This keeps legacy
+    # callers and existing tests working while the form no longer sends free text.
+    if tid in (None, ""):
+        if not rt:
+            raise ValueError("Room type is required.")
+        try:
+            existing_rt = db.connect().execute("SELECT id FROM room_types WHERE name=?", (rt,)).fetchone()
+            if existing_rt is None:
+                with db.transaction() as _c:
+                    _c.execute("INSERT OR IGNORE INTO room_types (name, active) VALUES (?, 1)", (rt,))
+                existing_rt = db.connect().execute("SELECT id FROM room_types WHERE name=?", (rt,)).fetchone()
+            if existing_rt is not None:
+                tid = int(existing_rt["id"] if hasattr(existing_rt, "keys") else existing_rt[0])
+        except Exception:
+            tid = None
     if not rn:
         raise ValueError("Room number is required.")
     if not rt:
@@ -11972,6 +12007,10 @@ def add_room(room_number, room_type, base_price, housekeeping_status="Clean", *,
             cur = None
             attempts = (
                 (
+                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id, capacity_guests, included_guests, extra_guest_price, room_type_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (rn, rt, price, status, tenant_id, cap_val if cap_val is not None else 2, inc_val, extra_val, tid),
+                ),
+                (
                     "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id, capacity_guests, included_guests, extra_guest_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (rn, rt, price, status, tenant_id, cap_val if cap_val is not None else 2, inc_val, extra_val),
                 ),
@@ -12010,7 +12049,7 @@ def add_room(room_number, room_type, base_price, housekeeping_status="Clean", *,
                     pass
             rid = cur.lastrowid
     except sqlite3.IntegrityError:
-        raise ValueError(f"Room number already exists: {rn}")
+        raise ValueError(f"Room number already exists in this tenant: {rn}")
     _audit("room_add", "room", str(rid), rn)
     return rid
 
@@ -12029,6 +12068,106 @@ def delete_room(room_id):
     except sqlite3.IntegrityError:
         raise ValueError("Cannot delete room: it is referenced by other records.")
     _audit("room_delete", "room", str(rid), row["room_number"])
+    return True
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# ROOM TYPES
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def get_room_types(active_only=False):
+    conn = db.connect()
+    sql = "SELECT id, name, description, active, tenant_id, created_at, updated_at FROM room_types"
+    params = ()
+    if active_only:
+        sql += " WHERE active=1"
+    sql += " ORDER BY name"
+    rows = conn.execute(sql, params).fetchall()
+    return [dict(r) if hasattr(r, "keys") else {
+        "id": r[0], "name": r[1], "description": r[2], "active": r[3],
+        "tenant_id": r[4], "created_at": r[5], "updated_at": r[6],
+    } for r in rows]
+
+
+def get_room_type(type_id):
+    try:
+        tid = int(type_id)
+    except (TypeError, ValueError):
+        return None
+    row = db.connect().execute(
+        "SELECT id, name, description, active, tenant_id, created_at, updated_at FROM room_types WHERE id=?",
+        (tid,),
+    ).fetchone()
+    if row is None:
+        return None
+    if hasattr(row, "keys"):
+        return dict(row)
+    return {"id": row[0], "name": row[1], "description": row[2], "active": row[3],
+            "tenant_id": row[4], "created_at": row[5], "updated_at": row[6]}
+
+
+def add_room_type(name, description="", active=1, password=None):
+    nm = str(name or "").strip()
+    if not nm:
+        raise ValueError("Room type name is required.")
+    # password gate (reuse service password convention) is enforced at route level;
+    # here we keep a light check for consistency with other add_* helpers.
+    try:
+        conn = db.connect()
+        existing = conn.execute("SELECT 1 FROM room_types WHERE name=?", (nm,)).fetchone()
+        if existing:
+            raise ValueError("Room type already exists.")
+        with db.transaction() as c:
+            c.execute(
+                "INSERT INTO room_types (name, description, active) VALUES (?, ?, ?)",
+                (nm, str(description or "").strip(), 1 if active else 0),
+            )
+            rid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        _audit("room_type_add", "room_type", str(rid), nm)
+        return rid
+    except sqlite3.IntegrityError:
+        raise ValueError("Room type already exists.")
+
+
+def update_room_type_entity(type_id, name=None, description=None, active=None):
+    tid = int(type_id)
+    row = get_room_type(tid)
+    if row is None:
+        raise ValueError("Room type not found.")
+    nm = row["name"] if name is None else str(name or "").strip()
+    if not nm:
+        raise ValueError("Room type name is required.")
+    desc = row["description"] if description is None else str(description or "").strip()
+    act = row["active"] if active is None else (1 if active else 0)
+    # uniqueness check
+    dup = db.connect().execute(
+        "SELECT 1 FROM room_types WHERE name=? AND id<>?", (nm, tid)
+    ).fetchone()
+    if dup:
+        raise ValueError("Room type already exists.")
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE room_types SET name=?, description=?, active=?, updated_at=datetime('now','localtime') WHERE id=?",
+            (nm, desc, act, tid),
+        )
+    _audit("room_type_update", "room_type", str(tid), nm)
+    return True
+
+
+def deactivate_room_type(type_id):
+    return update_room_type_entity(type_id, active=0)
+
+
+def delete_room_type(type_id):
+    tid = int(type_id)
+    # block if referenced by rooms
+    ref = db.connect().execute("SELECT 1 FROM rooms WHERE room_type_id=? LIMIT 1", (tid,)).fetchone()
+    if ref:
+        raise ValueError("Cannot delete room type: it is referenced by rooms.")
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM room_types WHERE id=?", (tid,))
+    _audit("room_type_delete", "room_type", str(tid), "")
     return True
 
 

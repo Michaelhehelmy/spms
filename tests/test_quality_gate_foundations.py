@@ -171,6 +171,7 @@ def test_csrf_session_helper_behavior_without_full_web_stack(tmp_path, monkeypat
     monkeypatch.setattr(services, "unlock_session", lambda pw: True)
     monkeypatch.setattr(services, "lock_session", lambda: None)
     monkeypatch.setattr(services, "touch_session", lambda: None)
+    monkeypatch.setattr("app_core.mfa.is_enabled", lambda: False)
     assert deps.is_unlocked(req) is False
     assert deps.unlock(req, "testpass") is True
     assert deps.is_unlocked(req) is True

@@ -30,7 +30,7 @@
 
 <div class="panel" style="margin-bottom:16px;">
   <div class="panel-header"><h3>Front-desk exceptions</h3></div>
-  <div class="table-wrap"><table>
+  <div class="table-wrap"><div class="table-scroll"><table>
     <tr><th>Reservation</th><th>Guest</th><th>Room</th><th>Status</th><th>Balance</th><th>Issues</th></tr>
     {% for r in ops.exceptions or [] %}
     <tr>
@@ -44,13 +44,13 @@
     {% else %}
     <tr><td colspan="6" class="muted">No front-desk exceptions for this date.</td></tr>
     {% endfor %}
-  </table></div>
+  </table></div></div>
 </div>
 
 <div class="grid grid-2">
   <div class="panel">
     <div class="panel-header"><h3>Arrivals ({{ ops.counts.arrivals if ops and ops.counts else arrivals|length }})</h3></div>
-    <div class="table-wrap"><table><tr><th>ID</th><th>Guest</th><th>Room / HK</th><th>Status</th><th>Balance</th><th>Notes</th></tr>
+    <div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>Guest</th><th>Room / HK</th><th>Status</th><th>Balance</th><th>Notes</th></tr>
     {% for r in arrivals %}<tr>
       <td><a href="/reservations/{{ r.id }}">#{{ r.id }}</a></td>
       <td>{{ r.guest_name }}</td>
@@ -58,11 +58,11 @@
       <td><span class="badge muted">{{ r.status }}</span></td>
       <td>{% if r.balance_due and r.balance_due > 0 %}{{ '%.2f'|format(r.balance_due) }}{% else %}<span class="muted">0.00</span>{% endif %}</td>
       <td>{% if r.not_checked_in %}<span class="badge muted">Not checked in</span>{% endif %} {% for ex in r.exceptions or [] %}{% if ex != 'Not checked in' %}<span class="badge muted">{{ ex }}</span>{% endif %}{% endfor %}</td>
-    </tr>{% else %}<tr><td colspan="6" class="muted">No arrivals for this date.</td></tr>{% endfor %}</table></div>
+    </tr>{% else %}<tr><td colspan="6" class="muted">No arrivals for this date.</td></tr>{% endfor %}</table></div></div>
   </div>
   <div class="panel">
     <div class="panel-header"><h3>Departures ({{ ops.counts.departures if ops and ops.counts else departures|length }})</h3></div>
-    <div class="table-wrap"><table><tr><th>ID</th><th>Guest</th><th>Room / HK</th><th>Status</th><th>Balance</th><th>Notes</th></tr>
+    <div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>Guest</th><th>Room / HK</th><th>Status</th><th>Balance</th><th>Notes</th></tr>
     {% for r in departures %}<tr>
       <td><a href="/reservations/{{ r.id }}">#{{ r.id }}</a></td>
       <td>{{ r.guest_name }}</td>
@@ -70,13 +70,13 @@
       <td><span class="badge muted">{{ r.status }}</span></td>
       <td>{% if r.balance_due and r.balance_due > 0 %}{{ '%.2f'|format(r.balance_due) }}{% else %}<span class="muted">0.00</span>{% endif %}</td>
       <td>{% if r.not_checked_out %}<span class="badge muted">Not checked out</span>{% endif %} {% for ex in r.exceptions or [] %}{% if ex != 'Not checked out' %}<span class="badge muted">{{ ex }}</span>{% endif %}{% endfor %}</td>
-    </tr>{% else %}<tr><td colspan="6" class="muted">No departures for this date.</td></tr>{% endfor %}</table></div>
+    </tr>{% else %}<tr><td colspan="6" class="muted">No departures for this date.</td></tr>{% endfor %}</table></div></div>
   </div>
 </div>
 
 <div class="panel" style="margin-top:16px;">
   <div class="panel-header"><h3>In-house / Stayovers ({{ ops.counts.in_house if ops and ops.counts else in_house|length }})</h3></div>
-  <div class="table-wrap"><table><tr><th>ID</th><th>Guest</th><th>Room / HK</th><th>Dates</th><th>Status</th><th>Balance</th><th>Notes</th></tr>
+  <div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>Guest</th><th>Room / HK</th><th>Dates</th><th>Status</th><th>Balance</th><th>Notes</th></tr>
   {% for r in in_house %}<tr>
     <td><a href="/reservations/{{ r.id }}">#{{ r.id }}</a></td>
     <td>{{ r.guest_name }}</td>
@@ -85,7 +85,7 @@
     <td><span class="badge muted">{{ r.status }}</span></td>
     <td>{% if r.balance_due and r.balance_due > 0 %}{{ '%.2f'|format(r.balance_due) }}{% else %}<span class="muted">0.00</span>{% endif %}</td>
     <td>{% if r.stayover %}<span class="badge muted">Stayover</span>{% endif %} {% for ex in r.exceptions or [] %}<span class="badge muted">{{ ex }}</span>{% endfor %}</td>
-  </tr>{% else %}<tr><td colspan="7" class="muted">No in-house guests for this date.</td></tr>{% endfor %}</table></div>
+  </tr>{% else %}<tr><td colspan="7" class="muted">No in-house guests for this date.</td></tr>{% endfor %}</table></div></div>
 </div>
 
 <div class="panel" style="margin-top:16px;">

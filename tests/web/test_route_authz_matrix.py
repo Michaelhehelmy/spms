@@ -267,6 +267,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/settings/save"): "unlock+permission:settings.manage",
     ("POST", "/settings/backup"): "unlock+permission:settings.manage",
     ("POST", "/settings/assistant-bundle/select"): "unlock+permission:settings.manage",
+    ("POST", "/settings/public-page/toggle"): "unlock+permission:settings.manage",
     ("POST", "/settings/training-share/consent"): "unlock+permission:settings.manage",
     ("POST", "/settings/training-share/upload-now"): "unlock+permission:settings.manage",
     ("POST", "/settings/demo-preset"): "unlock+permission:settings.manage",

@@ -37,7 +37,9 @@
     </form>
 
     <h4>Items</h4>
-    <table><tr><th>#</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Taxable</th><th>Source</th><th></th></tr>
+    {% from "partials/empty_state.html" import empty_state %}
+  {% if not packages %}{{ empty_state("No packages yet.", "/settings/packages", "Create your first package") }}{% endif %}
+  <div class="table-scroll"><table><tr><th>#</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Taxable</th><th>Source</th><th></th></tr>
     {% for it in (p['items'] if p['items'] is defined else []) %}
       <tr>
         <td>{{it.sort_order}}</td>
@@ -49,7 +51,7 @@
         <td><form method="post" action="/settings/packages/items/{{it.id}}/delete" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="password" value=""/><label class="muted" style="font-size:12px">Super pwd <input type="password" name="password" required style="width:120px"/></label><button class="small danger" type="submit">Remove</button></form></td>
       </tr>
     {% else %}<tr><td colspan="7" class="muted">No items</td></tr>{% endfor %}
-    </table>
+    </table></div>
 
     <details style="margin-top:8px"><summary>Add item</summary>
       <form method="post" action="/settings/packages/{{p.id}}/items/add"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>

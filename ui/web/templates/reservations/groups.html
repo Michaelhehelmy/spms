@@ -19,7 +19,7 @@
     </form>
   </div>
   <div class="panel"><h3>Add reservation to group</h3>
-    <form method="post" id="add-group-form" action="/reservations/groups/0/add" onsubmit="this.action='/reservations/groups/'+this.group_id.value+'/add'"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+    <form method="post" id="add-group-form" action="/reservations/groups/0/add" data-action-template="/reservations/groups/{group_id}/add"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
       <label>Group<select name="group_id" required>{% for g in groups %}<option value="{{g.id}}">#{{g.id}} — {{g.name}} ({{g.status}})</option>{% else %}<option value="">No groups yet</option>{% endfor %}</select></label>
       <label>Reservation<select name="reservation_id" required>{% for r in recent_reservations %}<option value="{{r['id']}}">#{{r['id']}} — {{r['guest_name']}} ({{r['status']}})</option>{% endfor %}</select></label>
       <div class="row"><label>Role<input name="role" value="member"/></label><label>Notes<input name="notes"/></label></div>
@@ -70,7 +70,7 @@
           <button type="submit">Save group</button>
         </form>
       </details>
-      <table><tr><th>Res</th><th>Guest</th><th>Room</th><th>Dates</th><th>Status</th><th>Charges</th><th>Paid</th><th>Balance</th><th>Role</th><th></th></tr>
+      <div class="table-scroll"><table><tr><th>Res</th><th>Guest</th><th>Room</th><th>Dates</th><th>Status</th><th>Charges</th><th>Paid</th><th>Balance</th><th>Role</th><th></th></tr>
       {% for m in g.members %}<tr{% if (m.balance_due or 0)|float > 0 %} style="background:#fff7ed"{% endif %}>
         <td><a href="/reservations/{{m.reservation_id}}">#{{m.reservation_id}}</a></td><td>{{m.guest_name}}</td><td>{{m.room_number or ''}}</td>
         <td>{{m.check_in_date}} → {{m.check_out_date}}</td><td>{{m.reservation_status}}</td>
@@ -80,7 +80,7 @@
           <a class="button-like small" href="/reservations/{{m.reservation_id}}#services" title="Open services/packages/discounts">Services</a>
           <form method="post" action="/reservations/groups/{{g.id}}/remove/{{m.reservation_id}}" style="display:inline;margin:0"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="small danger" type="submit">Remove</button></form>
         </td>
-      </tr>{% else %}<tr><td colspan="10" class="muted">No members</td></tr>{% endfor %}</table>
+      </tr>{% else %}<tr><td colspan="10" class="muted">No members</td></tr>{% endfor %}</table></div>
     </details>
   {% else %}
     <p class="muted">No reservation groups yet.</p>

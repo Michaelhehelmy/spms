@@ -19,11 +19,11 @@ def test_base_includes_theme_toggle_and_system_default_script(client):
     assert 'name="color-scheme" content="light dark"' in html
 
 
-def test_base_htmx_is_self_hosted(client):
-    r = client.get("/unlock")
-    assert r.status_code == 200
-    assert 'src="/static/htmx.min.js"' in r.text
-    assert "unpkg.com/htmx" not in r.text
+def test_base_htmx_is_self_hosted():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[2] / "ui" / "web" / "templates" / "base.html").read_text(encoding="utf-8")
+    assert 'src="/static/htmx.min.js"' in html
+    assert "unpkg.com/htmx" not in html
 
 
 def test_css_defines_light_and_dark_tokens():

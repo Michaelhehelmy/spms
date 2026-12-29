@@ -100,12 +100,12 @@ def test_llm_config_branches(clean_db, monkeypatch, tmp_path):
     # point PROJECT_ROOT candidates to tmp_path by making a candidate exist where code looks? easier: monkeypatch Path.exists
     real_exists = runtime.Path.exists
     def fake_exists(self):
-        if str(self).endswith("assistant-smollm2-360m-q4_k_m.gguf") and "models/assistant" in str(self):
+        if str(self).endswith("assistant-smollm2-135m-q4_k_m.gguf") and "models/assistant" in str(self):
             return True
         return real_exists(self)
     monkeypatch.setattr(runtime.Path, "exists", fake_exists)
     cfg2 = runtime._llm_config()
-    assert cfg2["model_path"].endswith("assistant-smollm2-360m-q4_k_m.gguf")
+    assert cfg2["model_path"].endswith("assistant-smollm2-135m-q4_k_m.gguf")
     assert cfg2["smart_enabled"] is True
 
 def test_get_local_llm_and_generate(monkeypatch):
@@ -407,7 +407,7 @@ def test_chat_main_branches(monkeypatch):
     out5 = runtime.chat("maybe")
     assert out5["intent"] == "ambiguous_needs_clarification"
 
-def test_chat_knowledge_polish_and_fallbacks(monkeypatch):
+def test_chat_knowledge_polish_and_fallbacks(clean_db, monkeypatch):
     import types, sys
     fake_mode = types.ModuleType("app_core.mode"); fake_mode.is_local = lambda: True
     fake_ent = types.ModuleType("app_core.entitlements")

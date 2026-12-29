@@ -17,12 +17,12 @@
   </div>
   <div class="panel">
     <h3>Items</h3>
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>Item</th><th>Type</th><th>Qty</th><th>Unit</th><th>Tax</th><th>Total</th></tr>
       {% for it in order['items'] %}
       <tr><td>{{ it.item_name }}</td><td>{{ it.item_type }}</td><td>{{ it.quantity }}</td><td>{{ "%.2f"|format(it.unit_price or 0) }}</td><td>{{ "%.2f"|format(it.tax or 0) }}</td><td>{{ "%.2f"|format((it.unit_price or 0) * (it.quantity or 1)) }}</td></tr>
       {% endfor %}
-    </table>
+    </table></div>
     <dl class="receipt-lines">
       <div><dt>Subtotal</dt><dd>{{ "%.2f"|format(order.subtotal or 0) }} {{ order.currency }}</dd></div>
       <div><dt>Tax</dt><dd>{{ "%.2f"|format(order.tax_total or 0) }} {{ order.currency }}</dd></div>

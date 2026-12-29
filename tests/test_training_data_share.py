@@ -99,10 +99,10 @@ def test_build_package_and_size(monkeypatch, tmp_path):
     root = tmp_path
     (root / "data/assistant_nlu").mkdir(parents=True)
     (root / "data/datasets/curated").mkdir(parents=True)
-    (root / "co-camp/co_camp/data").mkdir(parents=True)
+    (root / "data/assistant_nlu").mkdir(parents=True, exist_ok=True)
     (root / "data/assistant_nlu/feedback.jsonl").write_text('{"message":"hi a@b.com","rating":1}\n', encoding="utf-8")
     (root / "data/assistant_nlu/intents_seed.jsonl").write_text('{"text":"book room","label":"book"}\n', encoding="utf-8")
-    (root / "co-camp/co_camp/data/persona_examples.jsonl").write_text('{"text":"hello","target_answer":"world"}\n', encoding="utf-8")
+    (root / "data/assistant_nlu/persona_examples.jsonl").write_text('{"text":"hello","target_answer":"world"}\n', encoding="utf-8")
     (root / "data/datasets/curated/business_history.jsonl").write_text('{"question":"q","answer":"a"}\n', encoding="utf-8")
     (root / "data/datasets/curated/app_operations_knowledge.jsonl").write_text('{"text":"ops"}\n', encoding="utf-8")
     (root / "data/datasets/manifest.json").write_text('{"version":1}', encoding="utf-8")

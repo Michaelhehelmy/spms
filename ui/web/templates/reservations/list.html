@@ -58,7 +58,7 @@
   <input name="source" value="{{source or ''}}" aria-label="Filter by source" placeholder="Source" style="max-width:160px"/>
   <input name="segment" value="{{segment or ''}}" aria-label="Filter by market segment" placeholder="Segment" style="max-width:160px"/>
   <div class="row-action"><button type="submit">Search</button></div></form></div>
-<div class="panel"><table>
+<div class="panel"><div class="table-scroll"><table>
   <tr><th>ID</th><th>Guest</th><th>Room</th><th>Dates</th><th>Status</th><th>Source / Segment</th><th>Plan</th></tr>
 {% for r in rows %}<tr>
   <td><a href="/reservations/{{r['id']}}">#{{r['id']}}</a></td><td>{{r['guest_name']}}</td><td>{{r['room_number'] or r['room_id']}}</td>
@@ -66,6 +66,6 @@
   <td>{{r['source']}}{% if r['source_detail'] %} <span class="muted">({{r['source_detail']}})</span>{% endif %}{% if r['market_segment'] %}<div class="muted">{{r['market_segment']}}</div>{% endif %}</td>
   <td>{{r['rate_plan_name'] or ''}}</td>
 </tr>{% else %}<tr><td colspan="7" class="muted">No reservations</td></tr>{% endfor %}
-</table></div>
+</table></div></div>
 {% endif %}
 {% endblock %}

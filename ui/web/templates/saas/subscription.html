@@ -15,14 +15,14 @@
 <div class="panel">
   <h3>Current plan</h3>
   <div class="table-wrap">
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>Workspace</th><td><code>{{ tenant_key }}</code></td></tr>
       <tr><th>Plan</th><td><strong>{{ plan.get('label') or p.get('plan_name') or 'unknown' }}</strong> <code>{{ p.get('plan_name') or '' }}</code>{% if plan.get('unlimited') %} <span class="badge ok">unlimited</span>{% endif %}{% if p and not p.get('plan_known', true) %} <span class="badge warn">unknown plan</span>{% endif %}</td></tr>
       <tr><th>Subscription</th><td><span class="badge {% if sub.get('status') in ('past_due', 'canceled') %}warn{% else %}ok{% endif %}">{{ sub.get('status') or 'active' }}</span></td></tr>
       <tr><th>Billing email</th><td>{{ sub.get('billing_email') or '—' }}</td></tr>
       <tr><th>Trial ends</th><td>{{ sub.get('trial_ends_at') or '—' }}</td></tr>
       <tr><th>Last updated</th><td class="muted">{{ sub.get('updated_at') or '—' }}{% if sub.get('updated_by') %} by {{ sub.get('updated_by') }}{% endif %}</td></tr>
-    </table>
+    </table></div>
   </div>
 </div>
 
@@ -43,7 +43,7 @@
   {% if u.get('warning') %}<p class="muted">⚠ {{ u.get('warning') }}</p>{% endif %}
   {% if u.get('over_limit') %}<p class="err"><strong>Over limit:</strong> {{ u.get('over_limit') | join(', ') }}</p>{% endif %}
   <div class="table-wrap">
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>Resource</th><th>Used</th><th>Limit</th><th>State</th></tr>
       {% for resource, limit in (u.get('limits') or {}).items() %}
       {% set used = (u.get('usage') or {}).get(resource) %}
@@ -58,7 +58,7 @@
         </td>
       </tr>
       {% endfor %}
-    </table>
+    </table></div>
   </div>
   <p class="muted" style="margin:6px 0 0">“?” means the count could not be read; “unlimited” means your plan sets no cap.</p>
 </div>
@@ -80,10 +80,10 @@
   <h3>Paymob checkout &amp; upgrade status</h3>
   <p class="muted">Secure checkout and plan upgrades are powered by Paymob. Status updates appear here after a Paymob confirmation is received.</p>
   <div class="table-wrap">
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>Paymob checkout</th><td><span class="badge {% if sub.get('status') in ('past_due', 'canceled') %}warn{% else %}ok{% endif %}">{{ sub.get('payment_status') or sub.get('status') or 'ready' }}</span></td></tr>
       <tr><th>Upgrade status</th><td>{{ sub.get('upgrade_status') or 'none recorded' }}</td></tr>
-    </table>
+    </table></div>
   </div>
   <p style="margin-top:8px"><button type="button" class="ok" disabled>Open Paymob checkout (placeholder)</button></p>
   <p class="muted" style="margin:6px 0 0">No card is charged until an operator confirms the upgrade.</p>
@@ -93,7 +93,7 @@
   <h3>Plan bundles</h3>
   <p class="muted">Compare available Paymob-powered bundles. Basic includes a per-transaction commission.</p>
   <div class="table-wrap">
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>Feature</th><th>Free</th><th>Starter</th><th>Basic</th><th>Pro</th><th>Enterprise</th></tr>
       <tr><td>Rooms</td><td>Limited</td><td>20</td><td>50</td><td>100</td><td>Unlimited</td></tr>
       <tr><td>Users</td><td>Limited</td><td>5</td><td>15</td><td>25</td><td>Unlimited</td></tr>
@@ -101,7 +101,7 @@
       <tr><td>Storage</td><td>Limited</td><td>2 GB</td><td>5 GB</td><td>10 GB</td><td>Unlimited</td></tr>
       <tr><td>API / MCP</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
       <tr><td>Commission</td><td>None</td><td>None</td><td>Paymob transaction commission applies</td><td>None</td><td>None</td></tr>
-    </table>
+    </table></div>
   </div>
   <p class="muted" style="margin:6px 0 0"><strong>Commission note:</strong> the Basic bundle charges a commission on transactions processed via Paymob.</p>
 </div>

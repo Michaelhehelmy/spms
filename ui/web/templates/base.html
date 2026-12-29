@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
   <meta name="color-scheme" content="light dark"/>
-  <script>(function(){try{var p=localStorage.getItem('spms-theme');if(['light','dark','system'].indexOf(p)<0)p='system';var r=p==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePref=p;}catch(e){document.documentElement.dataset.theme='dark';document.documentElement.dataset.themePref='system';}})();</script>
+  <script nonce="{{ request.state.csp_nonce }}">(function(){try{var p=localStorage.getItem('spms-theme');if(['light','dark','system'].indexOf(p)<0)p='system';var r=p==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePref=p;}catch(e){document.documentElement.dataset.theme='dark';document.documentElement.dataset.themePref='system';}})();</script>
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f6fc"/>
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121a33"/>
   <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -22,12 +22,20 @@
   {% endif %}
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png"/>
   <link rel="stylesheet" href="/static/app.css"/>
-  <script src="/static/htmx.min.js" integrity="sha384-ujb1lZYygJmzgSwoxRggbCHcjc0rB2XoQrxeTUQyRjrOnlCoYta87iKBWq3EsdM2" crossorigin="anonymous"></script>
-  <script src="/static/app.js" defer></script>
-  <script src="/static/assistant_widget.js" defer></script>
+  <script nonce="{{ request.state.csp_nonce }}" src="/static/app.js" defer></script>
+  {% if request.url.path.startswith('/assistant') %}
+  <script nonce="{{ request.state.csp_nonce }}" src="/static/htmx.min.js" integrity="sha384-ujb1lZYygJmzgSwoxRggbCHcjc0rB2XoQrxeTUQyRjrOnlCoYta87iKBWq3EsdM2" crossorigin="anonymous"></script>
+  <script nonce="{{ request.state.csp_nonce }}" src="/static/assistant_widget.js" defer></script>
+  {% endif %}
 </head>
 <body>
 <div id="top-progress" aria-hidden="true"></div>
+{% if not admin_console and unlocked %}
+<form method="post" action="/settings/public-page/toggle" style="position:fixed;top:8px;right:8px;z-index:9999">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+  <button type="submit" class="ghost" title="Toggle public page">{{ '🟢 Public page ON' if services.get_setting('public_page_enabled','false')|lower == 'true' else '⚪ Enable public page' }}</button>
+</form>
+{% endif %}
 <div class="layout">
   <div class="sidebar-overlay" id="sidebar-overlay" aria-hidden="true"></div>
   <nav class="sidebar" id="sidebar" aria-label="Primary navigation">
@@ -59,7 +67,8 @@
     <a class="nav-link" href="/accounting" title="Accounting & expenses: record/void expenses, view ledger-related entries"><span class="nav-dot"></span>Accounting</a>
     <a class="nav-link" href="/reports" title="Reports & analytics: P&L, cash flow, VAT, payments, occupancy, daily ops, comparisons"><span class="nav-dot"></span>Reports & Analytics</a>
     <a class="nav-link" href="/assistant" title="AI manager assistant: ask questions in plain English, get grounded answers from real app data"><span class="nav-dot"></span>Manager Assistant</a>
-    <a class="nav-link" href="/settings" title="Settings, branding, seed config export/import, demo data presets, rooms, rate plans, backups and health"><span class="nav-dot"></span>Settings / Branding</a>
+    <a class="nav-link" href="/settings?tab=rooms" title="Rooms: manage room types and rooms"><span class="nav-dot"></span>Rooms</a>
+    <a class="nav-link" href="/settings" title="Settings, branding, seed config export/import, demo data presets, rate plans, backups and health"><span class="nav-dot"></span>Settings / Branding</a>
     <a class="nav-link" href="/settings/subscription" title="Subscription: plan, usage, billing email and upgrade requests"><span class="nav-dot"></span>Subscription</a>
     {# Tenant registrations are platform-only and live on admin.spmsos.com. #}
     <a class="nav-link" href="/support/report" title="Report an issue with sanitized diagnostics (opens GitHub issue form)"><span class="nav-dot"></span>Report issue</a>
@@ -68,7 +77,8 @@
     <div class="nav-footer">
       <button type="button" class="ghost" id="theme-toggle" title="Theme: Auto (system) — click to cycle system / light / dark"><span aria-hidden="true">🎨</span> Theme: <span id="theme-toggle-label">Auto (system)</span></button>
       {% if unlocked %}
-      <form method="post" action="/lock" class="inline" title="Lock protected actions (super-password actions will require unlock again)"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="warn" type="submit" title="Lock protected actions">🔒 Lock session</button></form>
+      <span class="muted" style="font-size:11px">Unlocked until {{ unlock_until }}</span>
+      <form method="post" action="/lock" class="inline" title="Lock protected actions (super-password actions will require unlock again)"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="warn" type="submit" title="Lock protected actions">🔒 Lock</button></form>
       {% else %}
       <a class="btn ghost" href="/unlock" title="Unlock to perform protected actions (settings, refunds/voids, seed apply, etc.)">🔓 Unlock protected actions</a>
       {% endif %}
@@ -134,7 +144,7 @@
           </div>
         </div>
       </div>
-      <script>
+      <script nonce="{{ request.state.csp_nonce }}">
         (function () {
           var backdrop = document.getElementById('update-modal-backdrop');
           var closeBtn = document.getElementById('update-modal-close');
@@ -174,9 +184,9 @@
 {% if shift_modal_required %}{% include "partials/shift_modal.html" %}{% endif %}
 {% if turnstile_enabled and turnstile_site_key %}
 <!-- Pinned self-hosted Turnstile loader; integrity computed from ui/web/static/turnstile-api.js. -->
-<script src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>
+<script nonce="{{ request.state.csp_nonce }}" src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>
 {% endif %}
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 // Public-page media uploads: file input -> /settings/public-media/upload -> target image_path field.
 document.querySelectorAll('input[type="file"].js-media-upload').forEach(function(inp){
   inp.addEventListener('change', async function(){

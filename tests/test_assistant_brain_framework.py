@@ -73,7 +73,7 @@ def test_normalize_brain_and_filters():
         "workflows": {"x": [1]},
     }
     n = normalize_brain(data, tools={})
-    assert n["agent"]["name"] == "Manager Assistant"
+    assert n["agent"]["name"] == "Co-Camp"
     assert [t["id"] for t in n["tools"]] == ["t1"]
     assert [s["id"] for s in n["skills"]] == ["s1"]
     assert [k["id"] for k in n["knowledge"]] == ["k1"]
@@ -104,7 +104,7 @@ def test_save_and_load_brain(tmp_path, monkeypatch):
     # invalid file falls back
     p.write_text("{bad", encoding="utf-8")
     fallback = load_brain(path=p, tools=tools, force=True)
-    assert fallback.name == "Manager Assistant"
+    assert fallback.name == "Co-Camp"
 
 
 def test_sync_tools_into_brain(tmp_path):
@@ -259,7 +259,7 @@ def test_brain_validation_and_normalize_branches():
     assert any("uses_tools must be list[str]" in e for e in errs2)
 
     n = normalize_brain([], tools={})
-    assert n["agent"]["name"] == "Manager Assistant"
+    assert n["agent"]["name"] == "Co-Camp"
     n2 = normalize_brain({"version": 1, "agent": {"name": "X"}, "tools": [{"id": "x", "type": "knowledge"}]}, tools={})
     assert n2["tools"][0]["type"] == "knowledge"
 
@@ -272,7 +272,7 @@ def test_brain_save_invalid_and_get(tmp_path, monkeypatch):
     b = build_default_brain({})
     save_brain(b, path=p)
     got = brain_mod.get_brain(force=True)
-    assert got.name == "Manager Assistant"
+    assert got.name == "Co-Camp"
 
 
 def test_executor_edge_cases(tmp_path, monkeypatch):

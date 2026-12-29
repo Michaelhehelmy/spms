@@ -27,7 +27,7 @@ data/datasets/
 
 - `data/assistant_nlu/intents_seed.jsonl` - intent routing examples covering all SPMS intents.
 - `data/assistant_nlu/feedback.jsonl` - real feedback/corrections + curated bootstrap; **sanitize PII before sharing**.
-- `co-camp/co_camp/data/persona_examples.jsonl` - Co-Camp persona, app how-to, ops/business/history awareness.
+- `data/assistant_nlu/persona_examples.jsonl` - Co-Camp persona, app how-to, ops/business/history awareness.
 - `data/assistant_knowledge/agent_brain.json` - curated app knowledge/tools/workflows/boundaries.
 
 ## Grounded chat format

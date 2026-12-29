@@ -49,7 +49,7 @@ def test_build_sanitized_dataset_model_ops_failure_is_swallowed(tmp_path, monkey
 from app_core.assistant import runtime
 
 
-def test_runtime_chat_core_mode_sets_source_without_talking(monkeypatch):
+def test_runtime_chat_core_mode_sets_source_without_talking(clean_db, monkeypatch):
     # Covers lines 877-878: kg is None, mode is core -> source falls back to core_source.
     monkeypatch.setattr(runtime, "_ui_guidance", lambda *a, **k: None)
     monkeypatch.setattr(runtime, "extract_slots", lambda *a, **k: {})

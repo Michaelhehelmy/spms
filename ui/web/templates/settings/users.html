@@ -30,14 +30,14 @@
     </form>
   </div>
   <div class="panel"><h3>Roles (seeded/defaults)</h3>
-    <table><tr><th>Name</th><th>Description</th><th>Permissions</th></tr>
+    <div class="table-scroll"><table><tr><th>Name</th><th>Description</th><th>Permissions</th></tr>
     {% for r in roles %}<tr><td>{{r.name}}</td><td>{{r.description}}</td><td><code>{{r.permissions_json}}</code></td></tr>
-    {% else %}<tr><td colspan="3" class="muted">No roles found</td></tr>{% endfor %}</table>
+    {% else %}<tr><td colspan="3" class="muted">No roles found</td></tr>{% endfor %}</table></div>
   </div>
 </div>
 
 <div class="panel" style="margin-top:16px"><h3>Users</h3>
-  <table><tr><th>ID</th><th>Username</th><th>Display name</th><th>Role</th><th>Active</th><th>Edit</th></tr>
+  <div class="table-scroll"><table><tr><th>ID</th><th>Username</th><th>Display name</th><th>Role</th><th>Active</th><th>Edit</th></tr>
   {% for u in users %}<tr>
     <td>{{u.id}}</td><td>{{u.username}}</td><td>{{u.display_name}}</td><td>{{u.role}}</td><td>{{'yes' if u.active else 'no'}}</td>
     <td><details><summary>Edit</summary>
@@ -50,7 +50,7 @@
         <button type="submit">Save</button>
       </form>
     </details></td>
-  </tr>{% else %}<tr><td colspan="6" class="muted">No users yet</td></tr>{% endfor %}</table>
+  </tr>{% else %}<tr><td colspan="6" class="muted">No users yet</td></tr>{% endfor %}</table></div>
 </div>
 <p style="margin-top:12px"><a href="/settings/approvals">Approvals (workflow foundation)</a> · <a href="/settings">← Back to Settings</a></p>
 {% endblock %}

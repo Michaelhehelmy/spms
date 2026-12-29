@@ -1,0 +1,6 @@
+{% macro empty_state(title, cta_href, cta_label) -%}
+<div class="panel" style="text-align:center;padding:24px">
+  <p class="muted">{{ title }}</p>
+  {% if cta_href and cta_label %}<a class="button primary" href="{{ cta_href }}">{{ cta_label }}</a>{% endif %}
+</div>
+{%- endmacro %}

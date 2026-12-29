@@ -14,18 +14,18 @@
   {% if hero_image %}<meta property="og:image" content="{{ canonical_base }}/media/{{ hero_image }}"/>{% endif %}
   <meta name="twitter:card" content="summary_large_image"/>
   <link rel="stylesheet" href="/static/app.css"/>
-  <script type="application/ld+json">
+  <script nonce="{{ request.state.csp_nonce }}" type="application/ld+json">
   {"@context":"https://schema.org","@type":"LodgingBusiness","name":{{ property.name|tojson }},"telephone":{{ property.phone|tojson }},"email":{{ property.email|tojson }},"address":{{ property.address|tojson }}}
   </script>
   {% if property.faq_items %}
-  <script type="application/ld+json">
+  <script nonce="{{ request.state.csp_nonce }}" type="application/ld+json">
   {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{% for f in property.faq_items %}{"@type":"Question","name":{{ f.q|tojson }},"acceptedAnswer":{"@type":"Answer","text":{{ f.a|tojson }}}}{% if not loop.last %},{% endif %}{% endfor %}]}
   </script>
   {% endif %}
   {% include "public/_style.html" %}
 {% if property.ga_id %}
-  <script async src="https://www.googletagmanager.com/gtag/js?id={{ property.ga_id }}"></script>
-  <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','{{ property.ga_id }}',{anonymize_ip:true});</script>
+  <script nonce="{{ request.state.csp_nonce }}" async src="https://www.googletagmanager.com/gtag/js?id={{ property.ga_id }}"></script>
+  <script nonce="{{ request.state.csp_nonce }}">window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','{{ property.ga_id }}',{anonymize_ip:true});</script>
   {% endif %}
 </head>
 <body>{% include "public/_flash.html" %}
@@ -296,9 +296,9 @@
 </div>
 
 {% if turnstile_enabled and turnstile_site_key %}
-<script src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>
+<script nonce="{{ request.state.csp_nonce }}" src="/static/turnstile-api.js" integrity="sha384-scXvmLXqTNvuwq/mHQmUrO8/lPdb2nsLgCyra17XSNuWJSXZNB03F12NWm37tgUb" crossorigin="anonymous" async defer></script>
 {% endif %}
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 (function(){
   // Sensible defaults: today + tomorrow, min = today.
   function iso(d){ return d.toISOString().slice(0,10); }

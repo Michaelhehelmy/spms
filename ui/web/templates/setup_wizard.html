@@ -15,8 +15,8 @@
     </label>
     <label>Loading animation
       <select name="animation">
-        {% for val,label in [('reveal','Reveal letters'),('typewriter','Typewriter'),('wave','Wave'),('pulse','Pulse'),('none','No animation')] %}
-          <option value="{{ val }}" {% if (brand.animation or 'reveal')==val %}selected{% endif %}>{{ label }}</option>
+        {% for val,label in [('wave','Wave'),('pulse','Pulse'),('none','No animation')] %}
+          <option value="{{ val }}" {% if (brand.animation or 'wave')==val %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
     </label>
@@ -43,13 +43,5 @@
     </div>
   </form>
 </div>
-<script>
-(function(){
-  var n=document.querySelector('input[name="display_name"]');
-  var t=document.getElementById('setup_attr_name');
-  if(!n||!t) return;
-  function u(){ var v=(n.value||'').trim(); t.textContent=v||'your property name'; }
-  n.addEventListener('input',u); u();
-})();
-</script>
+{# attribution updater moved to app.js (CSP: no inline scripts) #}
 {% endblock %}

@@ -33,7 +33,7 @@
 </div>
 
 <div class="panel" style="margin-top:16px"><h3>Approval requests</h3>
-  <div class="table-wrap"><table>
+  <div class="table-wrap"><div class="table-scroll"><table>
     <tr><th>ID</th><th>Status</th><th>Action</th><th>Entity</th><th>Requested</th><th>Decided</th><th>Details</th><th>Decision</th></tr>
     {% for a in approvals %}<tr>
       <td>{{a.id}}</td>
@@ -63,7 +63,7 @@
         {% else %}<span class="muted">—</span>{% endif %}
       </td>
     </tr>{% else %}<tr><td colspan="8" class="muted">No approval requests found.</td></tr>{% endfor %}
-  </table></div>
+  </table></div></div>
 </div>
 
 <p style="margin-top:12px"><a href="/settings/users">Users &amp; Roles</a> · <a href="/settings">Settings</a></p>

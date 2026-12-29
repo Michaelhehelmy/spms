@@ -68,7 +68,7 @@ def test_nlu_rule_refinements_branches():
 # ---------------- runtime ----------------
 
 
-def test_runtime_talking_rephrase_data_str_exception_and_chat_paths(monkeypatch):
+def test_runtime_talking_rephrase_data_str_exception_and_chat_paths(clean_db, monkeypatch):
     # lines 89-90: json.dumps of data fails -> str(data)
     monkeypatch.setattr(
         runtime, "_llm_config", lambda: {"enabled": True, "local_available": True, "response_mode": "talking"}

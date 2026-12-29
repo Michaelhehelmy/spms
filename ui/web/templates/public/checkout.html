@@ -39,9 +39,9 @@
       </form>
       <div class="panel">
         <h3>Review</h3>
-        <table>
+        <div class="table-scroll"><table>
           {% for l in lines %}<tr><td>{{ l.name }} × {{ l.qty }}</td><td style="text-align:right">{{ "%.2f"|format(l.gross) }}</td></tr>{% endfor %}
-        </table>
+        </table></div>
         <dl class="receipt-lines">
           <div><dt>Subtotal</dt><dd>{{ "%.2f"|format(totals.subtotal) }} {{ property.currency }}</dd></div>
           <div><dt>Tax</dt><dd>{{ "%.2f"|format(totals.tax_total) }} {{ property.currency }}</dd></div>

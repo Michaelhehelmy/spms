@@ -62,14 +62,15 @@ def test_discover_bundles_paths(tmp_path, monkeypatch):
     assert bundles.COCAMP_BUNDLE_ID in found
 
 
-def test_discover_bundles_local_cocamp_dir(tmp_path, monkeypatch):
+def test_discover_bundles_no_separate_local_cocamp_dir(tmp_path, monkeypatch):
     (tmp_path / "co-camp").mkdir()
     monkeypatch.setattr(bundles, "PULLED_MODELS_DIR", tmp_path / "none1")
     monkeypatch.setattr(bundles, "BUNDLES_DIR", tmp_path / "none2")
     monkeypatch.setattr(bundles, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(bundles.services, "get_setting", lambda k, d="": d)
     found = bundles.discover_bundles()
-    assert bundles.COCAMP_BUNDLE_ID in found
+    assert bundles.DEFAULT_BUNDLE_ID in found
+    assert bundles.COCAMP_BUNDLE_ID not in found
 
 
 # --- support route ---

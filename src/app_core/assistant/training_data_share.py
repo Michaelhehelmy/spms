@@ -199,7 +199,7 @@ def build_training_share_package() -> dict[str, Any]:
         pass
     feedback = _sanitize_feedback(_load_jsonl(PROJECT_ROOT / "data" / "assistant_nlu" / "feedback.jsonl"))
     intent_seed = _load_jsonl(PROJECT_ROOT / "data" / "assistant_nlu" / "intents_seed.jsonl")
-    persona = _load_jsonl(PROJECT_ROOT / "co-camp" / "co_camp" / "data" / "persona_examples.jsonl")
+    persona = _load_jsonl(PROJECT_ROOT / "data" / "assistant_nlu" / "persona_examples.jsonl")
     curated_history = _load_jsonl(PROJECT_ROOT / "data" / "datasets" / "curated" / "business_history.jsonl")
     curated_ops = _load_jsonl(PROJECT_ROOT / "data" / "datasets" / "curated" / "app_operations_knowledge.jsonl")
     grounded_chat = _load_jsonl(PROJECT_ROOT / "data" / "datasets" / "processed" / "grounded_chat.jsonl")

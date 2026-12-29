@@ -6,8 +6,23 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 
+import time as _time
+
 from app_core import mode, paths, services
 from ui.web import deps
+
+
+def _unlock_until_str(request: Request) -> str:
+    try:
+        sess = deps.get_session(request)
+        last = sess.get(deps._WEB_UNLOCK_LAST) if hasattr(deps, "_WEB_UNLOCK_LAST") else sess.get("web_unlock_last")
+        if not last:
+            return ""
+        timeout_min = deps._session_timeout_minutes() if hasattr(deps, "_session_timeout_minutes") else 30
+        until = int(last) + int(timeout_min) * 60
+        return _time.strftime("%H:%M", _time.localtime(until))
+    except Exception:
+        return ""
 
 try:
     from app_core import cloudflare as _cloudflare
@@ -191,6 +206,7 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
         "csrf_token": deps.csrf_token(request),
         "flashes": deps.pop_flashes(request),
         "unlocked": deps.is_unlocked(request),
+        "unlock_until": _unlock_until_str(request),
         # The operator console is platform-branded: never a tenant's name/logo.
         "brand_name": "SPMS Admin" if admin_console else services.get_app_display_name(),
         "brand_logo": "" if admin_console else _brand_media_url("property_logo"),

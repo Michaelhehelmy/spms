@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import secrets
 import sys
 import time
 import uuid
@@ -153,7 +154,7 @@ def _demo_guard_response(request: Request, action: str):
                 from urllib.parse import urlsplit
 
                 parts = urlsplit(ref)
-                if parts.scheme in ("", "http", "https") and parts.netloc in ("", str(request.url.netloc)):
+                if parts.scheme in ("", "http", "https") and parts.netloc in ("", str(request.headers.get("host"))):
                     cand = (parts.path or "/") + (("?" + parts.query) if parts.query else "")
                     if cand.startswith("/") and not cand.startswith("//"):
                         target = cand
@@ -385,7 +386,7 @@ def _plan_feature_response(request: Request, feature: str):
                 from urllib.parse import urlsplit
 
                 parts = urlsplit(ref)
-                if parts.scheme in ("", "http", "https") and parts.netloc in ("", str(request.url.netloc)):
+                if parts.scheme in ("", "http", "https") and parts.netloc in ("", str(request.headers.get("host"))):
                     cand = (parts.path or "/") + (("?" + parts.query) if parts.query else "")
                     if cand.startswith("/") and not cand.startswith("//"):
                         target = cand
@@ -597,6 +598,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         start = time.monotonic()
         request_id = str(request.headers.get("x-request-id") or uuid.uuid4().hex[:16])
         request.state.request_id = request_id
+        request.state.csp_nonce = secrets.token_urlsafe(16)
         from app_core import tracing as _tracing
 
         _trace_ctx, _trace_token = _tracing.start_span(request.headers.get(_tracing.TRACEPARENT_HEADER))
@@ -793,13 +795,25 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             # Canonical routing: /spms (and /spms/*) is the app entry point.
             # Rewrite internally so the app routers (mounted at root) handle it,
             # while keeping the browser URL as /spms.
-            if _path == "/spms" or _path.startswith("/spms/"):
+            _lower = _path.lower()
+            if _lower == "/spms" or _lower.startswith("/spms/"):
+                if _lower != _path:
+                    request.scope["path"] = _lower
+                    _path = _lower
                 request.state.spms_entry = True
                 _rewritten = _path[len("/spms"):]
                 if not _rewritten:
                     _rewritten = "/"
                 request.scope["path"] = _rewritten
                 _path = _rewritten
+            # Tenant slug hosts: when public page is enabled, serve the
+            # storefront at the root and keep the app under /spms.
+            try:
+                if _path == "/" and tenant.resolve_tenant_from_host(request.headers.get("host")) is not None:
+                    if str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true":
+                        return RedirectResponse(url="/public", status_code=303)
+            except Exception:
+                pass
             if is_admin_console_host(_host):
                 # The platform operator console manages every tenant, so the
                 # hosted capability gate does not apply on this host (each
@@ -1237,7 +1251,7 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
     _paymob_script_src = "https://*.paymob.com https://*.paymobsolutions.com https://accept.paymob.com"
     _csp = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://static.cloudflareinsights.com "
+        "script-src 'self' https://www.googletagmanager.com https://static.cloudflareinsights.com "
         + _paymob_script_src
         + "; "
         "style-src 'self' 'unsafe-inline'; "
@@ -1291,15 +1305,11 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             if _is_hashed_static_asset(path, request):
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
             elif path == "/" or path.startswith("/public") or path.startswith("/public/"):
-                # Public HTML surfaces may be shared-cached (s-maxage), unless the
-                # route explicitly asked for no-store/private (CSRF-bearing pages).
-                _existing_cc = str(response.headers.get("cache-control") or "").lower()
-                if "no-store" in _existing_cc or "private" in _existing_cc:
-                    pass
-                else:
-                    ct = str(response.headers.get("content-type") or "").lower()
-                    if "text/html" in ct or path == "/" or path.startswith("/public"):
-                        response.headers["Cache-Control"] = "public, s-maxage=300"
+                # Public HTML surfaces carry a per-request CSP nonce, so they
+                # must not be shared-cached (a cached page would ship a stale
+                # nonce and break inline scripts). Keep them private no-store.
+                response.headers["Cache-Control"] = "private, no-store"
+                response.headers["Pragma"] = "no-cache"
             elif (
                 path == "/spms"
                 or path.startswith("/spms/")
@@ -1328,6 +1338,10 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 pass
 
         for _name, _value in _SECURITY_HEADERS.items():
+            if _name == "Content-Security-Policy":
+                _nonce = getattr(request.state, "csp_nonce", None)
+                if _nonce:
+                    _value = _value.replace("'unsafe-inline'", "'nonce-" + _nonce + "'")
             _set_once(_name, _value)
 
         # CSP reporting endpoint mapping (group name == collector URI for

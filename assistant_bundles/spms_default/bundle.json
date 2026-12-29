@@ -16,7 +16,7 @@
       "sklearn_joblib": "models/assistant_intent_sklearn.joblib"
     },
     "gguf": {
-      "path": "models/assistant.gguf"
+      "path": "model/SmolLM2-135M-Instruct-Q4_K_M.gguf"
     }
   },
   "training": {
@@ -28,12 +28,13 @@
       "data/datasets/processed/intent_examples.jsonl",
       "data/datasets/curated/business_history.jsonl",
       "data/datasets/curated/app_operations_knowledge.jsonl"
-    ]
+    ],
+    "persona_examples": "data/assistant_nlu/persona_examples.jsonl"
   },
   "capabilities": {
     "deterministic_tools": true,
     "local_nlu": true,
     "local_gguf_rephrase": true,
-    "training_share": false
+    "training_share": true
   }
 }

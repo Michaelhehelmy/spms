@@ -24,7 +24,7 @@
 <div class="grid two-col">
   <section class="card">
     <h3>What went wrong?</h3>
-    <form id="issue-form" onsubmit="return false;">
+    <form id="issue-form" data-no-submit="1">
       <label>Title <input id="f-title" type="text" placeholder="Short summary (e.g. Error when saving reservation)" maxlength="120" value="{{ prefill.title if prefill else '' }}"/></label>
       <div class="row" style="gap:12px; flex-wrap:wrap;">
         <label style="flex:1; min-width:180px;">Category
@@ -99,8 +99,8 @@
   <textarea id="report-preview" rows="14" readonly style="width:100%; font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size:12px;" placeholder="Click “Generate report” to create the report."></textarea>
 </section>
 
-<script type="application/json" id="diag-data">{{ diagnostics_json | safe }}</script>
-<script>
+<script nonce="{{ request.state.csp_nonce }}" type="application/json" id="diag-data">{{ diagnostics_json | safe }}</script>
+<script nonce="{{ request.state.csp_nonce }}">
 (function(){
   const repo = {{ github_repo | tojson }};
   let serverDiagnostics = {};
@@ -365,7 +365,7 @@
   <p class="muted small">Sanitized reports you recorded/sent from this app. Retention: {{ support_report_retention_days }} day(s) (0 disables auto-cleanup). Configure in Settings: <code>support_report_retention_days</code>.</p>
   {% if recorded_reports %}
   <div style="overflow:auto">
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>File</th><th>Modified (UTC)</th><th>Size</th><th>Action</th></tr>
       {% for r in recorded_reports %}
       <tr>
@@ -381,7 +381,7 @@
         </td>
       </tr>
       {% endfor %}
-    </table>
+    </table></div>
   </div>
   <form method="post" action="/support/report/clear" style="margin-top:10px">
     <input type="hidden" name="csrf" value="{{ csrf_token }}"/>

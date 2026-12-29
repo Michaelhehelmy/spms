@@ -4,7 +4,7 @@
 Builds processed datasets from local SPMS sources:
 - data/assistant_nlu/feedback.jsonl
 - data/assistant_nlu/intents_seed.jsonl
-- co-camp/co_camp/data/persona_examples.jsonl
+- data/assistant_nlu/persona_examples.jsonl
 - data/assistant_knowledge/agent_brain.json
 - data/datasets/curated/business_history.jsonl
 - data/datasets/curated/app_operations_knowledge.jsonl
@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FEEDBACK = ROOT / "data/assistant_nlu/feedback.jsonl"
 SEED = ROOT / "data/assistant_nlu/intents_seed.jsonl"
-PERSONA = ROOT / "co-camp/co_camp/data/persona_examples.jsonl"
+PERSONA = ROOT / "data/assistant_nlu/persona_examples.jsonl"
 BRAIN = ROOT / "data/assistant_knowledge/agent_brain.json"
 CURATED_HISTORY = ROOT / "data/datasets/curated/business_history.jsonl"
 CURATED_OPS = ROOT / "data/datasets/curated/app_operations_knowledge.jsonl"

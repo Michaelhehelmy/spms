@@ -566,6 +566,8 @@ async def assistant_ask(request: Request):
                 ),
                 media_type="application/json",
             )
+        if request.headers.get("HX-Request"):
+            return Response(content="<div class='flash error'>Unlock required to use Manager Assistant.</div>", media_type="text/html", status_code=403)
         return guarded_unlock_redirect(request, "/unlock?next=/assistant", "Unlock required to use Manager Assistant (sensitive data)."
         )
 

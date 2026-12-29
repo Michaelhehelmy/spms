@@ -24,8 +24,8 @@ BRAIN_VERSION = 1
 
 def _default_agent() -> dict[str, Any]:
     return {
-        "name": "Manager Assistant",
-        "character": "Warm, clear, professional property-management business partner for SPMS.",
+        "name": "Co-Camp",
+        "character": "Co-Camp is the warm, clear, professional Manager Assistant for SPMS (Super Property Management System), developed by Michael Helmy.",
         "tone": ["friendly", "concise", "answer-first", "grounded"],
         "boundaries": [
             "Use only grounded app data/tools and curated knowledge in this file.",
@@ -260,7 +260,7 @@ def normalize_brain(data: dict[str, Any], tools: dict[str, dict[str, Any]] | Non
         out["playbooks"] = []
     # Ensure name fallback
     if not str(out.get("agent", {}).get("name") or "").strip():
-        out["agent"]["name"] = "Manager Assistant"
+        out["agent"]["name"] = "Co-Camp"
     return out
 
 
@@ -276,7 +276,7 @@ class Brain:
 
     @property
     def name(self) -> str:
-        return str(self.agent.get("name") or "Manager Assistant")
+        return str(self.agent.get("name") or "Co-Camp")
 
     @property
     def boundaries(self) -> list[str]:

@@ -28,8 +28,8 @@
   {% if scan_result %}
     {% if scan_result.type == 'batch' %}
       <div class="ok" style="margin-top:8px"><strong>Batch/Lot found:</strong> {{scan_result.batch.lot_code}} — {{scan_result.item.item_name if scan_result.item else ''}} (item #{{scan_result.batch.item_id}})</div>
-      <table style="margin-top:6px"><tr><th>Lot</th><th>Received (bought)</th><th>Expiry</th><th>Remaining</th><th>Unit cost</th><th>Supplier</th><th>Status</th></tr>
-        <tr><td><code>{{scan_result.batch.lot_code}}</code></td><td>{{scan_result.batch.received_at}}</td><td>{{scan_result.batch.expiry_date or '—'}} {% if scan_result.batch.expiry_state=='expired' %}<span class="err">EXPIRED</span>{% elif scan_result.batch.expiry_state=='expiring' %}<span class="warn">expiring</span>{% endif %}</td><td>{{scan_result.batch.quantity_remaining}}</td><td>{{"%.2f"|format(scan_result.batch.unit_cost or 0)}}</td><td>{{scan_result.batch.supplier}}</td><td>{{scan_result.batch.status}}</td></tr></table>
+      <div class="table-scroll"><table style="margin-top:6px"><tr><th>Lot</th><th>Received (bought)</th><th>Expiry</th><th>Remaining</th><th>Unit cost</th><th>Supplier</th><th>Status</th></tr>
+        <tr><td><code>{{scan_result.batch.lot_code}}</code></td><td>{{scan_result.batch.received_at}}</td><td>{{scan_result.batch.expiry_date or '—'}} {% if scan_result.batch.expiry_state=='expired' %}<span class="err">EXPIRED</span>{% elif scan_result.batch.expiry_state=='expiring' %}<span class="warn">expiring</span>{% endif %}</td><td>{{scan_result.batch.quantity_remaining}}</td><td>{{"%.2f"|format(scan_result.batch.unit_cost or 0)}}</td><td>{{scan_result.batch.supplier}}</td><td>{{scan_result.batch.status}}</td></tr></table></div>
       <div class="row" style="margin-top:6px">
         <form method="post" action="/pos/cart/add" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="desc" value="{{(scan_result.item.item_name if scan_result.item else 'Item')}} [{{scan_result.batch.lot_code}}]"/><input type="hidden" name="price" value="{{(scan_result.item.selling_price if scan_result.item else 0) or 0}}"/><input type="hidden" name="inv_id" value="{{scan_result.batch.item_id}}"/><input type="hidden" name="batch_id" value="{{scan_result.batch.id}}"/><input type="hidden" name="lot_code" value="{{scan_result.batch.lot_code}}"/><input name="qty" type="number" value="1" min="1" aria-label="Quantity" style="width:70px;display:inline-block"/><button type="submit">Add batch to walk-in cart</button></form>
         <form method="post" action="/inventory/label/batch/{{scan_result.batch.id}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/pos?tab=sell&scan={{scan|urlencode}}"/><button type="submit">Print batch label</button></form>
@@ -74,7 +74,7 @@
   </div>
 
   <div class="panel"><h3 id="cart-heading">Walk-in cart ({{ cart|length }} items)</h3>
-    <div class="table-wrap"><table id="cart-table">
+    <div class="table-wrap"><div class="table-scroll"><table id="cart-table">
       <tr><th>Item</th><th>Lot/Batch trace</th><th>Qty</th><th>Unit</th><th>Tax</th><th>Gross</th><th></th></tr>
       {% for it in cart %}
       <tr>
@@ -97,7 +97,7 @@
       <tr><td colspan="7" class="muted">Cart is empty. Add items below.</td></tr>
       {% endfor %}
       <tr><th colspan="5">TOTAL</th><th colspan="2">{{"%.2f"|format(cart_total)}} EGP</th></tr>
-    </table></div>
+    </table></div></div>
     <div class="row" style="margin-top:8px">
       <form method="post" action="/pos/cart/clear" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="warn" type="submit">Clear cart</button></form>
     </div>
@@ -121,7 +121,7 @@
   <div class="panel"><h3>Quick add from inventory</h3>
     <p class="muted">Search and add to cart quickly. Full item management is in <a href="/pos?tab=inventory">Inventory</a>; specific lots in <a href="/pos?tab=batches">Batches</a>.</p>
     <form method="get" class="row"><input type="hidden" name="tab" value="sell"/><input name="q" value="{{q}}" aria-label="Search inventory" placeholder="Search inventory"/><div class="row-action"><button>Search</button></div></form>
-    <table><tr><th>ID</th><th>Name</th><th>Sell</th><th>Stock</th><th></th></tr>
+    <div class="table-scroll"><table><tr><th>ID</th><th>Name</th><th>Sell</th><th>Stock</th><th></th></tr>
     {% for i in inv %}
     <tr>
       <td>{{i['id']}}</td>
@@ -138,12 +138,12 @@
         <a class="button-like" href="/pos?tab=batches&batch_item={{i['id']}}">Batches</a>
       </td>
     </tr>
-    {% else %}<tr><td colspan="5" class="muted">No items</td></tr>{% endfor %}</table>
+    {% else %}<tr><td colspan="5" class="muted">No items</td></tr>{% endfor %}</table></div>
   </div>
 </div>
 
 
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 (function(){
   var scanInput = document.getElementById('pos-scan-input');
   var feedback = document.getElementById('scan-feedback');
@@ -258,7 +258,7 @@
 <div class="panel"><h3>Inventory items</h3>
   <form method="get" class="row"><input type="hidden" name="tab" value="inventory"/><input name="q" value="{{q}}" aria-label="Search inventory by name/SKU/barcode" placeholder="Search inventory by name/SKU/barcode"/><div class="row-action"><button>Search</button></div></form>
   <p class="muted">Quick sale actions go to Sell tab; select Batches to manage/choose specific lots.</p>
-  <table><tr><th>ID</th><th>Name / Barcode</th><th>Sell</th><th>Stock</th><th>Next expiry</th><th>Recipe</th><th>Actions</th></tr>
+  <div class="table-scroll"><table><tr><th>ID</th><th>Name / Barcode</th><th>Sell</th><th>Stock</th><th>Next expiry</th><th>Recipe</th><th>Actions</th></tr>
   {% for i in inv %}
   <tr>
     <td>{{i['id']}}</td>
@@ -278,7 +278,7 @@
       <form method="post" action="/inventory/label/item/{{i['id']}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/pos?tab=inventory"/><button type="submit">Label</button></form>
     </td>
   </tr>
-  {% else %}<tr><td colspan="7" class="muted">No items</td></tr>{% endfor %}</table>
+  {% else %}<tr><td colspan="7" class="muted">No items</td></tr>{% endfor %}</table></div>
 </div>
 
 <div class="grid grid-2">
@@ -314,11 +314,11 @@
 
 <div class="panel"><h3>Expiring / expired batches</h3>
   <p class="muted">Active batches with remaining stock near/after expiry. “Received” = time bought/received.</p>
-  <table><tr><th>Item</th><th>Lot</th><th>Received</th><th>Expiry</th><th>Remaining</th><th>State</th><th></th></tr>
+  <div class="table-scroll"><table><tr><th>Item</th><th>Lot</th><th>Received</th><th>Expiry</th><th>Remaining</th><th>State</th><th></th></tr>
   {% for b in expiring_batches or [] %}
     <tr><td>{{b.item_name}} <span class="muted">#{{b.item_id}}</span></td><td><code>{{b.lot_code}}</code></td><td>{{b.received_at}}</td><td>{{b.expiry_date or '—'}}</td><td>{{b.quantity_remaining}}</td><td>{% if b.expiry_state=='expired' %}<span class="err">EXPIRED ({{b.days_to_expiry}}d)</span>{% elif b.expiry_state=='expiring' %}<span class="warn">Expiring ({{b.days_to_expiry}}d)</span>{% else %}{{b.expiry_state}}{% endif %}</td><td><form method="post" action="/inventory/label/batch/{{b.id}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/pos?tab=batches{% if batch_item %}&batch_item={{batch_item}}{% endif %}"/><button>Label</button></form></td></tr>
   {% else %}<tr><td colspan="7" class="muted">No expiring/expired batches.</td></tr>{% endfor %}
-  </table>
+  </table></div>
 </div>
 
 <div class="grid grid-2">
@@ -341,7 +341,7 @@
 </div>
 
 <div class="panel"><h3>Active batches / lots {% if batch_item %}(item #{{batch_item}}){% endif %}</h3>
-  <table><tr><th>ID</th><th>Item</th><th>Lot</th><th>Received</th><th>Expiry</th><th>Rem/Recv</th><th>Cost</th><th>Actions</th></tr>
+  <div class="table-scroll"><table><tr><th>ID</th><th>Item</th><th>Lot</th><th>Received</th><th>Expiry</th><th>Rem/Recv</th><th>Cost</th><th>Actions</th></tr>
   {% for b in batches or [] %}
     <tr>
       <td>{{b.id}}</td>
@@ -360,7 +360,7 @@
       </td>
     </tr>
   {% else %}<tr><td colspan="8" class="muted">No batches shown (receive a batch or choose an item filter).</td></tr>{% endfor %}
-  </table>
+  </table></div>
 </div>
 
 {% elif active_tab == 'meals' %}
@@ -385,7 +385,7 @@
       <input type="password" name="password" placeholder="Super password"/><button class="ok">Save meal</button>
     </form>
   </details>
-  <table><tr><th>Meal</th><th>POS ID</th><th>Price</th><th>Ingredients</th><th>Preparation</th><th>Action</th></tr>
+  <div class="table-scroll"><table><tr><th>Meal</th><th>POS ID</th><th>Price</th><th>Ingredients</th><th>Preparation</th><th>Action</th></tr>
   {% for m in meals or [] %}
   <tr>
     <td><strong>{{m['name']}}</strong><div class="muted">{{m.get('description') or ''}}</div></td>
@@ -395,7 +395,7 @@
     <td class="muted" style="max-width:260px">{{(m.get('preparation') or '')[:120]}}{% if (m.get('preparation') or '')|length > 120 %}…{% endif %}</td>
     <td><form method="post" action="/meals/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="meal_id" value="{{m['id']}}"/><input type="password" name="password" placeholder="Pwd" style="width:90px;display:inline-block"/><button class="err">Delete</button></form></td>
   </tr>
-  {% else %}<tr><td colspan="6" class="muted">No meals registered yet.</td></tr>{% endfor %}</table>
+  {% else %}<tr><td colspan="6" class="muted">No meals registered yet.</td></tr>{% endfor %}</table></div>
 </div>
 
 <div class="panel"><h3>Recipe / auto ingredient deduction by inventory ID (password)</h3>
@@ -435,22 +435,22 @@
     </form>
   </div>
   <div class="panel"><h3>Booking statistics (real data)</h3>
-    <table><tr><th>Activity</th><th>Cat</th><th>Active</th><th>Bookings</th><th>Qty</th><th>Revenue</th></tr>
+    <div class="table-scroll"><table><tr><th>Activity</th><th>Cat</th><th>Active</th><th>Bookings</th><th>Qty</th><th>Revenue</th></tr>
     {% for s in (activity_stats or []) %}
     <tr><td>{{s.activity_name}} <span class="muted">#{{s.activity_id}}</span></td><td>{{s.category}}</td><td>{{'Yes' if s.active else 'No'}}</td><td>{{s.bookings}}</td><td>{{s.total_qty}}</td><td>{{"%.2f"|format(s.gross_revenue or 0)}}</td></tr>
     {% else %}<tr><td colspan="6" class="muted">No activity bookings/stats yet.</td></tr>{% endfor %}
-    </table>
+    </table></div>
   </div>
 </div>
 
 <div class="panel"><h3>Registered activities</h3>
-  <table><tr><th>ID</th><th>Name</th><th>Category</th><th>Price</th><th>Active</th><th>Description</th><th></th></tr>
+  <div class="table-scroll"><table><tr><th>ID</th><th>Name</th><th>Category</th><th>Price</th><th>Active</th><th>Description</th><th></th></tr>
   {% for a in (activities or []) %}
   <tr><td>{{a.id}}</td><td>{{a.name}}</td><td>{{a.category}}</td><td>{{"%.2f"|format(a.unit_price or 0)}}</td><td>{{'Yes' if a.active else 'No'}}</td><td>{{a.description}}</td>
     <td><form method="post" action="/activities/{{a.id}}/toggle" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="{{'warn' if a.active else 'ok'}}" type="submit">{{'Deactivate' if a.active else 'Activate'}}</button></form></td>
   </tr>
   {% else %}<tr><td colspan="7" class="muted">No activities registered yet.</td></tr>{% endfor %}
-  </table>
+  </table></div>
 </div>
 
 {% elif active_tab == 'history' %}
@@ -458,7 +458,7 @@
 
 <div class="grid grid-2">
   <div class="panel"><h3>Recent walk-in POS lines (no reservation)</h3>
-    <div class="table-wrap"><table><tr><th>ID</th><th>At</th><th>Item</th><th>Batch / Lot trace</th><th>Qty</th><th>Gross-ish</th><th>Action</th></tr>
+    <div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>At</th><th>Item</th><th>Batch / Lot trace</th><th>Qty</th><th>Gross-ish</th><th>Action</th></tr>
     {% for p in walkin_pos %}{% if not p['voided_at'] %}
     <tr>
       <td>{{p['id']}}</td><td class="muted">{{p['created_at']}}</td><td>{{p['item_description']}}</td>
@@ -476,13 +476,13 @@
         <form method="post" action="/pos/void/{{p['id']}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/pos?tab=history"/><input type="password" name="password" placeholder="Pwd" style="width:90px;display:inline-block"/><button class="err">Void</button></form>
       </td>
     </tr>
-    {% endif %}{% else %}<tr><td colspan="7" class="muted">None</td></tr>{% endfor %}</table></div>
+    {% endif %}{% else %}<tr><td colspan="7" class="muted">None</td></tr>{% endfor %}</table></div></div>
   </div>
   <div class="panel"><h3>Recent walk-in payments</h3>
-    <div class="table-wrap"><table><tr><th>ID</th><th>At</th><th>Amount</th><th>Method</th><th>Notes</th></tr>
+    <div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>At</th><th>Amount</th><th>Method</th><th>Notes</th></tr>
     {% for p in walkin_payments %}{% if not p['voided_at'] %}
     <tr><td>{{p['id']}}</td><td class="muted">{{p['at']}}</td><td>{{"%.2f"|format(p['amount'])}}</td><td>{{p['method']}}</td><td>{{p['notes']}}</td></tr>
-    {% endif %}{% else %}<tr><td colspan="5" class="muted">None</td></tr>{% endfor %}</table></div>
+    {% endif %}{% else %}<tr><td colspan="5" class="muted">None</td></tr>{% endfor %}</table></div></div>
   </div>
 </div>
 

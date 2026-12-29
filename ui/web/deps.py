@@ -401,6 +401,24 @@ async def require_unlocked_form(request: Request, permission: str | None = None)
     return form
 
 
+HIGH_RISK_ACTIONS = frozenset({
+    "change_admin_email",
+    "delete_tenant",
+    "change_payout_account",
+    "delete_admin_user",
+    "rotate_api_key",
+    "change_subscription_plan",
+    "delete_all_data",
+    "seed_import_overwrite",
+})
+
+
+def require_high_risk_unlock(request: Request) -> None:
+    """High-risk actions always require the password, even when unlocked."""
+    require_unlock(request)
+    # Reject session sentinel: handled at call site via service_password(allow_session_sentinel=False).
+
+
 def service_password(request: Request, form, *, allow_session_sentinel: bool = False) -> str:
     """Resolve password/proof for app_core service calls.
 

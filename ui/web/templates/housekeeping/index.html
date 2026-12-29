@@ -17,7 +17,7 @@
       </select>
       <div class="row-action"><button type="submit">Filter</button></div>
     </form>
-    <div class="table-wrap"><table>
+    <div class="table-wrap"><div class="table-scroll"><table>
       <tr><th>ID</th><th>Room</th><th>Type</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Due</th><th>Notes</th><th>Actions</th></tr>
       {% for t in tasks %}<tr{% if t.get('is_overdue') %} style="background:#fff7ed"{% endif %}>
         <td>{{t['id']}}</td>
@@ -41,7 +41,7 @@
           </details>
         </td>
       </tr>{% else %}<tr><td colspan="9" class="muted">No tasks</td></tr>{% endfor %}
-    </table></div>
+    </table></div></div>
     <details style="margin-top:10px"><summary><strong>Create task</strong></summary>
       <form method="post" action="/housekeeping/tasks/create"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
         <label>Room<select name="room_id" required>{% for r in rooms %}<option value="{{r['id']}}">{{r['room_number']}} — {{r['room_type']}} ({{r['housekeeping_status']}})</option>{% endfor %}</select></label>
@@ -70,14 +70,14 @@
       <div class="row-action"><button type="submit">Filter blocks</button></div>
     </form>
     <p class="muted">Active blocks prevent room availability for overlapping dates. Resolved blocks are kept for history.</p>
-    <div class="table-wrap"><table>
+    <div class="table-wrap"><div class="table-scroll"><table>
       <tr><th>ID</th><th>Room</th><th>Type</th><th>Dates</th><th>Status</th><th>Reason</th><th>Action</th></tr>
       {% for b in blocks %}<tr>
         <td>{{b['id']}}</td><td>{{b['room_number'] or b['room_id']}}</td><td>{{b['block_type']}}</td>
         <td>{{b['start_date']}} → {{b['end_date']}}</td><td>{{b['status']}}</td><td>{{b['reason'] or b['notes'] or ''}}</td>
         <td>{% if b['status'] == 'active' %}<form method="post" action="/housekeeping/blocks/{{b['id']}}/resolve" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Pwd" style="width:90px;display:inline-block"/><button class="ok" title="Resolve/unblock (requires unlock)">Resolve</button></form>{% else %}<span class="muted">Resolved {{b['resolved_at'] or ''}}</span>{% endif %}</td>
       </tr>{% else %}<tr><td colspan="7" class="muted">No blocks for selected filter</td></tr>{% endfor %}
-    </table></div>
+    </table></div></div>
     <details style="margin-top:10px"><summary><strong>Create room block</strong> (requires unlock + password)</summary>
       <form method="post" action="/housekeeping/blocks/create"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
         <label>Room<select name="room_id" required>{% for r in rooms %}<option value="{{r['id']}}">{{r['room_number']}} — {{r['room_type']}}</option>{% endfor %}</select></label>

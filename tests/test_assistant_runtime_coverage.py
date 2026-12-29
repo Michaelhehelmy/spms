@@ -183,7 +183,7 @@ def test_runtime_routes_and_ui_guidance(monkeypatch):
     assert runtime._ui_guidance("hello there", {"path": "/"}) is None
 
 
-def test_runtime_chat_branches(monkeypatch):
+def test_runtime_chat_branches(clean_db, monkeypatch):
     monkeypatch.setattr(services, "touch_session", lambda: (_ for _ in ()).throw(RuntimeError("ignore")), raising=False)
     monkeypatch.setattr(runtime, "_get_pending_from_ui", lambda ui_context: None)
     monkeypatch.setattr(

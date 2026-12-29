@@ -29,7 +29,7 @@
     },
     {
       "id": "cocamp_persona",
-      "path": "co-camp/co_camp/data/persona_examples.jsonl",
+      "path": "data/assistant_nlu/persona_examples.jsonl",
       "type": "persona_intent",
       "enabled": true,
       "rows": 754,

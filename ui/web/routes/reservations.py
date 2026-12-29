@@ -235,7 +235,14 @@ async def create(request: Request):
         rid = outcome.unwrap()
         return flash_redirect(request, "/reservations?tab=list", f"Reservation #{rid} created", "success")
     except Exception as e:
-        return flash_redirect(request, "/reservations?tab=create", str(e), "error")
+        from urllib.parse import urlencode
+        params = {"tab": "create"}
+        for k in ("guest_name", "source", "source_detail", "market_segment", "room_id", "rate_plan_id", "check_in", "check_out", "rate", "deposit", "booking_notes"):
+            v = form.get(k)
+            if v not in (None, ""):
+                params[k] = v
+        url = "/reservations?" + urlencode(params)
+        return flash_redirect(request, url, str(e), "error")
 
 
 # --- Reservation groups (P5 foundation) ---

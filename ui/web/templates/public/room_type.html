@@ -14,7 +14,7 @@
   {% if hero_image %}<meta property="og:image" content="{{ canonical_base }}/media/{{ hero_image }}"/>{% endif %}
   <meta name="twitter:card" content="summary_large_image"/>
   <link rel="stylesheet" href="/static/app.css"/>
-  <script type="application/ld+json">
+  <script nonce="{{ request.state.csp_nonce }}" type="application/ld+json">
   {"@context":"https://schema.org","@type":"Room","name":{{ room_type.room_type|tojson }},"description":{{ (room_type.description or '')|tojson }},"occupancy":{"@type":"QuantitativeValue","minValue":1,"maxValue":{{ room_type.capacity_per_room or 1 }}}}
   </script>
   {% include "public/_style.html" %}
@@ -62,7 +62,7 @@
   {% if property.whatsapp %}{% set wa_text = "Hello " ~ property.name ~ ", I would like to book: " ~ room_type.room_type %}<a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}?text={{ wa_text|urlencode }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>{% endif %}
   <a class="btn ok" href="/public?guests={{ room_type.capacity_per_room }}&room_type={{ room_type.room_type|urlencode }}#book">Book</a>
 </div>
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 if('IntersectionObserver' in window){
   var io = new IntersectionObserver(function(es){ es.forEach(function(en){ if(en.isIntersecting){ en.target.classList.add('in'); io.unobserve(en.target); } }); }, {threshold: 0.12});
   document.querySelectorAll('.reveal').forEach(function(el){ io.observe(el); });

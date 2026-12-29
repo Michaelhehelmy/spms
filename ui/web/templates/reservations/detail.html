@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% from "partials/breadcrumbs.html" import breadcrumbs %}{{ breadcrumbs([('Reservations', '/reservations'), ('#' ~ r['id'], '')]) }}
 <h2>Reservation #{{ r['id'] }} — {{ r['guest_name'] }}</h2>
 <p class="muted">Manage this stay: status, folio, payments, POS/activities, invoice, and policy actions. <span title="Hover buttons and fields for tips">ⓘ</span></p>
 <details class="help-box"><summary>How to use this reservation</summary><ul><li><strong>Status:</strong> Check in / Check out (override may require password if unpaid per policy).</li><li><strong>Modify:</strong> change room/dates/rate (subject to availability and rules).</li><li><strong>Folio & payments:</strong> record payments/refunds; refund requires unlock + super password. Generate invoice from folio data.</li><li><strong>POS / Activities:</strong> charges posted to the folio/invoice; book registered activities/trips to add them like POS. Voiding items requires password.</li><li><strong>Cancel/No-show/Delete:</strong> follow policy; paid/partially paid cancel/no-show requires super password, delete allowed only when permitted (no payments/POS).</li></ul></details>
@@ -52,7 +53,7 @@
     </details>
   </div>
   <div class="panel"><h3>Folio</h3>
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>Accommodation</th><td>{{ "%.2f"|format(folio.accommodation_gross or 0) }} <span class="muted">(net {{ "%.2f"|format(folio.accommodation_net or 0) }}, tax {{ "%.2f"|format(folio.accommodation_tax or 0) }})</span></td></tr>
       <tr><th>POS / Activities</th><td>{{ "%.2f"|format(folio.pos_gross or 0) }} <span class="muted">(net {{ "%.2f"|format(folio.pos_net or 0) }}, tax {{ "%.2f"|format(folio.pos_tax or 0) }})</span></td></tr>
       <tr><th>Extra services</th><td>{{ "%.2f"|format(folio.services_gross or 0) }} <span class="muted">(net {{ "%.2f"|format(folio.services_net or 0) }}, tax {{ "%.2f"|format(folio.services_tax or 0) }})</span></td></tr>
@@ -60,10 +61,10 @@
       <tr><th>Total charges</th><td>{{ "%.2f"|format(folio.total_charges or 0) }}</td></tr>
       <tr><th>Payments (net)</th><td>{{ "%.2f"|format(folio.total_paid or 0) }}{% if folio.deposits is not none or folio.refunds is not none %} <span class="muted">(deposits {{ "%.2f"|format(folio.deposits or 0) }}, refunds {{ "%.2f"|format(folio.refunds or 0) }})</span>{% endif %}</td></tr>
       <tr><th>Balance due</th><td><strong>{{ "%.2f"|format(folio.balance_due or 0) }}</strong></td></tr>
-    </table>
+    </table></div>
     <form method="post" action="/reservations/{{r['id']}}/pay" id="pay-form"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
       <div class="row"><label>Amount<input id="pay_amount" name="amount" type="number" step="0.01"/></label><label>Method<select name="method"><option>Cash</option><option>Card</option><option>OTA</option><option>Bank Transfer</option></select></label><label>Type<select name="payment_type"><option>Payment</option><option>Deposit</option></select></label></div>
-      {% if (folio.balance_due or 0)|float > 0 %}<p class="muted" style="margin:4px 0 8px 0">Balance due: <strong>{{ "%.2f"|format(folio.balance_due or 0) }}</strong> <button type="button" onclick="var el=document.getElementById('pay_amount'); if(el){el.value='{{ "%.2f"|format(folio.balance_due or 0) }}'; el.focus();}">Pay full balance</button></p>{% endif %}
+      {% if (folio.balance_due or 0)|float > 0 %}<p class="muted" style="margin:4px 0 8px 0">Balance due: <strong>{{ "%.2f"|format(folio.balance_due or 0) }}</strong> <button type="button" data-pay-full="{{ "%.2f"|format(folio.balance_due or 0) }}">Pay full balance</button></p>{% endif %}
       <div class="row"><label>Reference<input name="reference" placeholder="Receipt/txn ref (optional)"/></label><label>Notes<input name="notes" placeholder="Notes"/></label></div>
       <details style="margin-top:6px"><summary class="muted">Allocation (optional, advanced)</summary>
         <label>Idempotency key (optional)<input name="idempotency_key" placeholder="Optional unique key to prevent duplicate submissions"/></label>
@@ -91,7 +92,7 @@
 <div class="grid grid-2">
   <div class="panel"><h3>POS / Charges / Activities</h3>
     <p class="muted">Traceability shown per line when available (lot/batch, received/bought time, expiry). Generated invoices/receipts should reflect these charge details; missing fields are omitted gracefully.</p>
-    <div class="table-wrap"><table><tr><th>ID</th><th>Desc</th><th>Batch / Lot trace</th><th>Type</th><th>Qty</th><th>Unit</th><th>Action</th></tr>
+    <div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>Desc</th><th>Batch / Lot trace</th><th>Type</th><th>Qty</th><th>Unit</th><th>Action</th></tr>
   {% for p in pos %}{% if not p['voided_at'] %}<tr><td>{{p['id']}}</td><td>{{p['item_description']}}</td>
     <td>
       <code>{{ p.get('lot_code') or p.get('batch_lot_code') or ('#' ~ p.get('batch_id') if p.get('batch_id') else '—') }}</code>
@@ -103,7 +104,7 @@
     </td>
     <td>{% if p['activity_id'] %}<span class="ok">Activity/Trip</span>{% elif p['inventory_item_id'] %}POS/Inventory{% else %}Charge{% endif %}</td><td>{{p['quantity']}}</td><td>{{"%.2f"|format(p['unit_price'] or 0)}}</td>
   <td><form method="post" action="/pos/void/{{p['id']}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/reservations/{{r['id']}}"/><input type="password" name="password" placeholder="Pwd" style="width:90px;display:inline-block"/><button class="err" title="Void this POS/charge (requires super password; reverses its effect)">Void</button></form></td></tr>{% endif %}
-  {% else %}<tr><td colspan="7" class="muted">None</td></tr>{% endfor %}</table></div>
+  {% else %}<tr><td colspan="7" class="muted">None</td></tr>{% endfor %}</table></div></div>
 
     <details style="margin-top:10px"><summary><strong>Add POS / inventory charge</strong> (to folio, batch-aware)</summary>
       <p class="muted">Traceable charge: select inventory item and optionally a specific batch/lot (shows received/bought time & expiry) or leave on <strong>Auto FEFO</strong>. For barcode/lot lookup use <a href="/pos?scan=" target="_blank">POS scan</a>.</p>
@@ -148,14 +149,14 @@
     </details>
   </div>
 
-  <div class="panel"><h3>Payments</h3><div class="table-wrap"><table><tr><th>ID</th><th>At</th><th>Type</th><th>Amount</th><th>Method</th><th>Reference</th><th>Notes</th><th>Status</th><th>Action</th></tr>
+  <div class="panel"><h3>Payments</h3><div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>At</th><th>Type</th><th>Amount</th><th>Method</th><th>Reference</th><th>Notes</th><th>Status</th><th>Action</th></tr>
   {% for p in pays %}<tr{% if p['voided_at'] %} style="opacity:0.7"{% endif %}>
     <td>{{p['id']}}</td><td>{{p['at'] or ''}}</td><td>{{p['payment_type']}}</td><td>{{"%.2f"|format(p['amount'] or 0)}}</td><td>{{p['method']}}</td>
     <td>{{p['reference'] or ''}}</td>
     <td>{{p['notes'] or ''}}{% if p['allocation_json'] %}<details style="margin-top:4px"><summary class="muted">Allocation</summary><pre style="white-space:pre-wrap;font-size:11px;margin:4px 0">{{p['allocation_json']}}</pre></details>{% endif %}</td>
     <td>{% if p['voided_at'] %}voided{% else %}active{% endif %}</td>
     <td>{% if not p['voided_at'] %}<form method="post" action="/reservations/{{r['id']}}/payments/{{p['id']}}/void" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Pwd" style="width:90px;display:inline-block"/><button class="err" title="Void/correct this payment or refund (reverses ledger impact; requires super password)">Void</button></form>{% else %}—{% endif %}</td>
-  </tr>{% else %}<tr><td colspan="9" class="muted">None</td></tr>{% endfor %}</table></div>
+  </tr>{% else %}<tr><td colspan="9" class="muted">None</td></tr>{% endfor %}</table></div></div>
   <p class="muted">Net paid: {{ "%.2f"|format(folio.total_paid or 0) }}{% if folio.deposits is not none or folio.refunds is not none %} (deposits {{ "%.2f"|format(folio.deposits or 0) }}, refunds {{ "%.2f"|format(folio.refunds or 0) }}){% endif %}. Cash payments/refunds may be auto-linked to the open cash shift when applicable.</p>
   {% if folio.allocation_summary and folio.allocation_summary.payments_with_allocation %}
   <details style="margin-top:6px"><summary class="muted">Explicit payment allocations ({{folio.allocation_summary.payments_with_allocation}} payment{{'s' if folio.allocation_summary.payments_with_allocation != 1 else ''}})</summary>
@@ -166,13 +167,13 @@
 </div>
 <div class="panel" style="margin-top:16px" id="services"><h3>Extra services / add-ons</h3>
   <p class="muted">Stay extras posted to the reservation folio (separate from POS inventory sales and activities). Voiding requires unlock + super password.</p>
-  <div class="table-wrap"><table><tr><th>ID</th><th>Description</th><th>Qty</th><th>Unit</th><th>Tax</th><th>Gross</th><th>Status</th><th>Action</th></tr>
+  <div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>Description</th><th>Qty</th><th>Unit</th><th>Tax</th><th>Gross</th><th>Status</th><th>Action</th></tr>
   {% for s in reservation_services or [] %}<tr>
     <td>{{s['id']}}</td><td>{{s['description']}}{% if s['catalog_category'] %} <span class="muted">({{s['catalog_category']}})</span>{% endif %}</td>
     <td>{{s['quantity']}}</td><td>{{"%.2f"|format(s['unit_price'] or 0)}}</td><td>{{"%.2f"|format(s['tax_amount'] or 0)}}</td><td>{{"%.2f"|format(s['gross_amount'] or 0)}}</td>
     <td>{{s['status']}}</td>
     <td>{% if s['status']=='posted' and not s['voided_at'] %}<form method="post" action="/reservations/{{r['id']}}/services/{{s['id']}}/void" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Pwd" style="width:90px;display:inline-block"/><button class="err" title="Void this extra service (requires super password)">Void</button></form>{% else %}—{% endif %}</td>
-  </tr>{% else %}<tr><td colspan="8" class="muted">No extra services</td></tr>{% endfor %}</table></div>
+  </tr>{% else %}<tr><td colspan="8" class="muted">No extra services</td></tr>{% endfor %}</table></div></div>
   <details style="margin-top:10px"><summary><strong>Add extra service</strong></summary>
     <form method="post" action="/reservations/{{r['id']}}/services/add"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
       <label>From catalog (optional)<select name="service_id"><option value="">— Custom / manual —</option>{% for c in service_catalog or [] %}<option value="{{c['id']}}" data-price="{{'%.2f'|format(c['unit_price'] or 0)}}" data-name="{{c['name']|e}}">{{c['name']}} ({{c['category']}}) — {{'%.2f'|format(c['unit_price'] or 0)}}{% if not c['taxable'] %} [non-taxable]{% endif %}</option>{% endfor %}</select></label>
@@ -187,12 +188,12 @@
 
 <div class="panel" style="margin-top:16px" id="discounts"><h3>Discounts / vouchers</h3>
   <p class="muted">Discount adjustments reduce the folio balance (posted as ledger adjustments). Voiding requires unlock + super password.</p>
-  <div class="table-wrap"><table><tr><th>ID</th><th>Description</th><th>Type</th><th>Value</th><th>Amount</th><th>Status</th><th>Action</th></tr>
+  <div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>Description</th><th>Type</th><th>Value</th><th>Amount</th><th>Status</th><th>Action</th></tr>
   {% for d in reservation_discounts or [] %}<tr>
     <td>{{d['id']}}</td><td>{{d['description']}}{% if d['voucher_code'] %} <span class="muted">({{d['voucher_code']}})</span>{% endif %}</td>
     <td>{{d['discount_type']}}</td><td>{{d['value']}}</td><td>{{"%.2f"|format(d['amount'] or 0)}}</td><td>{{d['status']}}</td>
     <td>{% if d['status']=='applied' and not d['voided_at'] %}<form method="post" action="/reservations/{{r['id']}}/discounts/{{d['id']}}/void" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Pwd" style="width:90px;display:inline-block"/><button class="err" title="Void discount (requires super password)">Void</button></form>{% else %}—{% endif %}</td>
-  </tr>{% else %}<tr><td colspan="7" class="muted">No discounts applied</td></tr>{% endfor %}</table></div>
+  </tr>{% else %}<tr><td colspan="7" class="muted">No discounts applied</td></tr>{% endfor %}</table></div></div>
   <details style="margin-top:10px"><summary><strong>Apply discount / voucher</strong></summary>
     <form method="post" action="/reservations/{{r['id']}}/discounts/apply"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
       <label>Voucher code (optional)<input name="voucher_code" placeholder="Code (if using a voucher)"/></label>
@@ -207,7 +208,7 @@
 
 <div class="panel" style="margin-top:16px" id="packages"><h3>Packages / bundles</h3>
   <p class="muted">Apply predefined packages to post bundled service/folio lines with allocation snapshots. Voiding an applied package reverses its posted service lines (requires unlock + super password).</p>
-  <div class="table-wrap"><table><tr><th>ID</th><th>Package</th><th>Gross (net/tax)</th><th>Status</th><th>Applied</th><th>Action</th></tr>
+  <div class="table-wrap"><div class="table-scroll"><table><tr><th>ID</th><th>Package</th><th>Gross (net/tax)</th><th>Status</th><th>Applied</th><th>Action</th></tr>
   {% for rp in reservation_packages or [] %}<tr>
     <td>{{rp['id']}}</td>
     <td>
@@ -226,7 +227,7 @@
             <td>{% if ln.service_voided_at %}voided{% else %}{{ln.service_status or ''}}{% endif %}</td>
           </tr>
         {% endfor %}
-        </table>
+        </table></div>
       </details>
       {% endif %}
       {% if rp['snapshot_json'] %}<details style="margin-top:4px"><summary class="muted">Snapshot (raw)</summary><pre style="white-space:pre-wrap;font-size:11px;margin:4px 0">{{rp['snapshot_json']}}</pre></details>{% endif %}

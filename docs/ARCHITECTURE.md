@@ -83,7 +83,7 @@ Design intent: keep business rules and data access centralized in `app_core` so 
 
 - **`server.py`:** FastAPI app factory, middleware (sessions, CSRF enforcement for state-changing methods, request logging/error handling), static/templates mounting, router registration, health/readiness endpoints.
 - **`deps.py`:** session/cookie handling, CSRF token/verification, unlock state, auth/rate-limit helpers, flash/session utilities, secure cookie/secret configuration (`PM_WEB_SECRET_KEY`, cookie flags).
-- **`routes/`:** endpoint groups (dashboard, reservations, guests, POS/inventory, accounting, reports/analytics, assistant, settings/branding, files, etc.).
+- **`routes/`:** endpoint groups (dashboard, reservations, guests, POS/inventory, accounting, reports/analytics, assistant, settings/branding, files, etc.). ~260 route decorators across 16 modules (distinct paths fewer).
 - **`route_utils.py` / helpers:** shared route utilities (e.g. safe local redirects/paths, flash redirects).
 - **`rendering.py`:** template context assembly (brand, flashes, CSRF, unlock state, update notice banner, etc.).
 - **`templates/` & `static/`:** Jinja2/HTMX UI, shared partials/components, CSS/JS assets.

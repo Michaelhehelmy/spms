@@ -2,6 +2,7 @@
 {% from "partials/ui.html" import page_header, subtabs, subtab_help %}
 {% block content %}
 {{ page_header('Settings / Branding', 'Configure property, branding, master data, maintenance, and updates. Protected actions require unlock/super password.') }}
+{% from "partials/breadcrumbs.html" import breadcrumbs %}{{ breadcrumbs([('Settings', '/settings')]) }}
 {% if admin_console %}<div class="flash info" style="margin-bottom:12px"><strong>Platform settings</strong> — these settings manage the entire SPMS app for all tenants. Changes here affect every tenant.</div>{% endif %}
 {% if admin_console %}
 {{ subtabs([
@@ -11,7 +12,6 @@
 {{ subtabs([
   {'key':'general','href':'/settings?tab=general','label':'General'},
   {'key':'data','href':'/settings?tab=data','label':'Seed & Data'},
-  {'key':'rooms','href':'/settings?tab=rooms','label':'Rooms & Plans'},
   {'key':'updates','href':'/settings?tab=updates','label':'Updates & Health'}
 ], active_tab, 'Settings sections') }}
 {% endif %}
@@ -24,13 +24,13 @@
 <div class="panel" style="margin:14px 0">
   <h3>App updates (preserves your data)</h3>
   <p class="muted">Checks GitHub for newer versions and can fast-forward update installed source code. Runtime data is preserved (database, exports, invoices, configured data directory).</p>
-  <table>
+  <div class="table-scroll"><table>
     <tr><th>App version</th><td>{{ (update_local.app_version or '—') }}</td></tr>
     <tr><th>Installed commit</th><td><code>{{ (update_local.commit_short or '—') }}</code> {% if update_local.commit_subject %}— {{ update_local.commit_subject }}{% endif %} {% if update_local.commit_date %}<span class="muted">({{ update_local.commit_date }})</span>{% endif %}</td></tr>
     <tr><th>Branch</th><td>{{ update_local.branch or '—' }} {% if update_local.dirty %}<span class="warn">(local changes present)</span>{% endif %}</td></tr>
     <tr><th>Install</th><td class="muted">{{ update_local.project_root or '' }}</td></tr>
     <tr><th>Data (preserved)</th><td class="muted">{{ update_local.data_dir or '' }}</td></tr>
-  </table>
+  </table></div>
   <form method="post" action="/settings/updates/check" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit">Check for updates</button></form>
 
   {% if update_check %}
@@ -129,7 +129,7 @@
       <button class="warn" type="submit">Upload &amp; apply seed (CSV/JSON)</button>
     </form>
     {% endif %}
-    <script>
+    <script nonce="{{ request.state.csp_nonce }}">
     (function(){
       var inp = document.getElementById('seed-file-input');
       var nameEl = document.getElementById('seed-file-name');
@@ -185,7 +185,15 @@
   <form method="post" action="/settings/rooms/add" style="margin-bottom:12px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
     <div class="grid grid-4">
       <label>Room number<input name="room_number" required/></label>
-      <label>Type<input name="room_type" value="Standard Room" required/></label>
+      <label>Room type
+        {% if room_types %}
+        <select name="room_type_id" required>
+          {% for rt in room_types %}<option value="{{ rt.id }}">{{ rt.name }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <span class="muted">No room types yet — <a href="/settings?tab=rooms">create one first</a>.</span>
+        {% endif %}
+      </label>
       <label>Base price<input name="base_price" type="number" step="0.01" min="0" value="0"/></label>
       <label>Housekeeping<select name="housekeeping_status"><option>Clean</option><option>Dirty</option><option>Inspected</option><option>Out of Order</option></select></label>
       <label>Capacity (guests)<input name="capacity_guests" type="number" min="1" placeholder="2 (default)"/></label>
@@ -195,10 +203,12 @@
     <p class="muted">Extra-guest pricing: base price includes guests up to “included” (blank = room capacity). Each guest beyond that adds the extra-guest price per night.</p>
     <button type="submit">Add room</button>
   </form>
-  <table><tr><th>ID</th><th>Number</th><th>Type</th><th>Base price</th><th>HK</th><th>Action</th></tr>
+  {% from "partials/empty_state.html" import empty_state %}
+  {% if not rooms %}{{ empty_state("No rooms yet.", "/settings?tab=rooms", "Add your first room") }}{% endif %}
+  <div class="table-scroll"><table><tr><th>ID</th><th>Number</th><th>Type</th><th>Base price</th><th>HK</th><th>Action</th></tr>
   {% for r in rooms %}
     <tr><td>{{r.id}}</td><td>{{r.room_number}}</td><td>{{r.room_type}}</td><td>{{"%.2f"|format(r.base_price or 0)}}</td><td>{{r.housekeeping_status}}</td>
-    <td><form method="post" action="/settings/rooms/{{r.id}}/delete" onsubmit="return confirm('Delete room {{r.room_number}}? This fails if referenced by reservations.');"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="danger" type="submit">Delete</button></form>
+    <td><form method="post" action="/settings/rooms/{{r.id}}/delete" data-confirm="Delete room {{r.room_number}}? This fails if referenced by reservations."><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="danger" type="submit">Delete</button></form>
     <form method="post" action="/settings/rooms/{{r.id}}/public" style="margin-top:6px">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
       <label class="writes-toggle"><input type="checkbox" name="is_public" value="1" {% if r.is_public %}checked{% endif %}/> Public listing</label>
@@ -216,7 +226,7 @@
     </form></td></tr>
   {% else %}
     <tr><td colspan="6" class="muted">No rooms.</td></tr>
-  {% endfor %}</table>
+  {% endfor %}</table></div>
 </div>
 
 {% elif not admin_console %}{# general #}
@@ -252,7 +262,7 @@
       <select id="printer-select" style="width:auto;display:inline-block"><option value="">— detected printers —</option></select>
       <span class="muted" id="printer-source"></span>
     </div>
-    <script>
+    <script nonce="{{ request.state.csp_nonce }}">
     (function(){
       var btn = document.getElementById('detect-printers'); if(!btn) return;
       btn.addEventListener('click', async function(){
@@ -317,12 +327,12 @@
 {% if 'assistant_bundles' in capabilities %}
 <div class="panel" style="margin-top:14px"><h3>Assistant Brain Bundle</h3>
   <p class="muted">Select which assistant brain/package SPMS OS uses. Bundles can provide persona, brain config, and optional local model artifacts.</p>
-  <table>
+  <div class="table-scroll"><table>
     <tr><th>Active bundle</th><td><strong>{{ active_assistant_bundle }}</strong></td></tr>
-  </table>
+  </table></div>
   {% if assistant_bundles %}
   <div style="overflow:auto; margin-top:8px">
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>Bundle</th><th>Version</th><th>Source</th><th>Brain</th><th>Models</th><th>Status</th></tr>
       {% for b in assistant_bundles %}
       <tr>
@@ -336,7 +346,7 @@
         {% endif %}</td>
       </tr>
       {% endfor %}
-    </table>
+    </table></div>
   </div>
   {% endif %}
   <p class="muted" style="margin-top:8px">You can also set <code>assistant_active_bundle</code> in the settings catalog. Model path overrides still take precedence when set.</p>
@@ -347,7 +357,7 @@
   <p class="muted">Deterministic engine is source of truth. Smart mode is opt-in; when OFF, assistant uses deterministic/template behavior. Sensitive actions always require explicit confirmation.</p>
   {% set sm = assistant_smart or {} %}
   {% if 'model_ops' in capabilities %}
-  <table>
+  <div class="table-scroll"><table>
     <tr><th>Smart enabled</th><td>{% if sm.enabled %}<span class="ok"><strong>ON</strong></span>{% else %}<span class="muted"><strong>OFF (default)</strong></span>{% endif %} <span class="muted">(set <code>assistant_smart_enabled</code> in catalog)</span></td></tr>
     <tr><th>Active model</th><td><code>{{ sm.active_model or 'deterministic-core' }}</code></td></tr>
     <tr><th>Eval gate</th><td>{% if sm.eval_gate_enabled %}<span class="ok">enabled</span>{% else %}<span class="warn">disabled</span>{% endif %}{% if sm.eval_threshold is not none %} <span class="muted">(threshold {{ sm.eval_threshold }})</span>{% endif %}</td></tr>
@@ -361,10 +371,10 @@
       {% endfor %}
       {% if ns.failed %}<span class="err">{{ ns.failed }} recent job failure(s)</span><div class="muted">{{ ns.last_err }}</div>{% else %}<span class="ok">No recent job failures</span>{% endif %}
     </td></tr>
-  </table>
+  </table></div>
   {% if sm.catalog %}
   <div style="overflow:auto; margin-top:8px">
-    <table>
+    <div class="table-scroll"><table>
       <tr><th>Model</th><th>Provider / Method</th><th>Size</th><th>Installed</th><th>Eval</th><th>Status</th><th>Actions</th></tr>
       {% for m in sm.catalog %}
       {% set reason = m.availability_reason or '' %}
@@ -415,7 +425,7 @@
         </td>
       </tr>
       {% endfor %}
-    </table>
+    </table></div>
   </div>
   {% endif %}
   <details style="margin-top:8px"><summary>Install/register model (explicit operator action)</summary>
@@ -439,14 +449,14 @@
     <form method="post" action="/assistant/models/rollback" class="inline sm-model-form" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit" class="ghost">Rollback model</button></form>
     <form method="post" action="/assistant/models/pull-bundle" class="inline sm-model-form" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit" class="ghost">Pull active bundle models</button></form>
     <form method="post" action="/assistant/models/pull-bundle-job" class="inline sm-model-form" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button type="submit" class="ghost">Pull in background job</button></form>
-    <button type="button" class="ghost" onclick="location.reload()">Refresh status/jobs</button>
+    <button type="button" class="ghost" data-action="reload-page">Refresh status/jobs</button>
     <a class="button-like ghost" href="/assistant/smart/status" target="_blank">Smart status JSON</a>
     <a class="button-like ghost" href="/assistant/policy/audit" target="_blank">Policy audit JSON</a>
     <a class="button-like ghost" href="/assistant/models/jobs" target="_blank">Model jobs JSON</a>
   </div>
   {% if sm.jobs %}
   <details style="margin-top:10px" open><summary>Recent model jobs ({{ sm.jobs|length }})</summary>
-    <div style="overflow:auto"><table>
+    <div style="overflow:auto"><div class="table-scroll"><table>
       <tr><th>ID</th><th>Type</th><th>Status</th><th>Model</th><th>Dataset/Lineage</th><th>Artifacts</th><th>At</th><th>Actions</th></tr>
     {% for j in sm.jobs[:10] %}
       {% set jstatus = (j.status or '')|lower %}
@@ -468,7 +478,7 @@
         </td>
       </tr>
     {% endfor %}
-    </table></div>
+    </table></div></div>
   </details>
   {% endif %}
   <details style="margin-top:10px" open><summary>Sanitized datasets &amp; fine-tune jobs ({{ (sm.training_datasets or [])|length }} datasets)</summary>
@@ -479,7 +489,7 @@
       <span class="muted small">Creates versioned JSONL + manifest under data/datasets/processed.</span>
     </form>
     <div style="overflow:auto;margin-top:6px">
-      <table>
+      <div class="table-scroll"><table>
         <tr><th>Dataset</th><th>Status</th><th>Records</th><th>Size</th><th>Fingerprint</th><th>Created</th></tr>
         {% for ds in (sm.training_datasets or [])[:10] %}
         <tr>
@@ -493,7 +503,7 @@
         {% else %}
         <tr><td colspan="6" class="muted">No sanitized datasets yet. Build one before fine-tuning/eval dataset lineage workflows.</td></tr>
         {% endfor %}
-      </table>
+      </table></div>
     </div>
     <hr style="margin:10px 0;border:none;border-top:1px solid #ddd"/>
     <form method="post" action="/assistant/models/finetune" class="sm-model-form" style="display:grid;gap:6px;max-width:720px">
@@ -528,11 +538,11 @@
   </details>
   {% if sm.policy_audit %}
   <details style="margin-top:10px"><summary>Recent policy audit ({{ sm.policy_audit|length }})</summary>
-    <div style="overflow:auto"><table><tr><th>At</th><th>Effect</th><th>Intent/Action</th><th>Rule</th><th>Reason</th></tr>
+    <div style="overflow:auto"><div class="table-scroll"><table><tr><th>At</th><th>Effect</th><th>Intent/Action</th><th>Rule</th><th>Reason</th></tr>
     {% for a in sm.policy_audit[:20] %}
       <tr><td class="muted">{{ a.at }}</td><td>{{ a.effect }}</td><td class="muted">{{ a.intent }} {{ a.action_type }}</td><td class="muted">{{ a.matched_rule_id }}</td><td class="muted">{{ a.reason }}</td></tr>
     {% endfor %}
-    </table></div>
+    </table></div></div>
   </details>
   {% endif %}
   {% endif %}
@@ -547,10 +557,10 @@
         <button type="button" class="ghost" id="sm-policy-load-json">Load JSON → builder</button>
       </div>
       <div style="overflow:auto">
-        <table id="sm-policy-builder" style="width:100%;font-size:12px">
+        <div class="table-scroll"><table id="sm-policy-builder" style="width:100%;font-size:12px">
           <thead><tr><th>Effect</th><th>Action types (comma)</th><th>Intent patterns (comma)</th><th>Reason</th><th></th></tr></thead>
           <tbody></tbody>
-        </table>
+        </table></div>
       </div>
       <p class="muted small" style="margin-top:4px">Use <code>*</code> for wildcards. Last match wins; sensitive actions are still elevated to confirmation.</p>
     </div>
@@ -571,7 +581,7 @@
   <p class="muted" style="margin-top:8px">Advanced settings: <code>assistant_smart_enabled</code>, <code>assistant_model_catalog_json</code>, <code>assistant_action_policy_json</code>, <code>assistant_property_rules</code>, <code>assistant_eval_gate_enabled</code>.</p>
   {% endif %}
 </div>
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 (function(){
   var pv=document.getElementById('sm-policy-validate');
   if(pv){pv.addEventListener('click', async function(){
@@ -665,13 +675,13 @@
 {% if 'training_data_share' in capabilities %}
 <div class="panel" style="margin-top:14px"><h3>Assistant training data sharing (opt-in)</h3>
   <p class="muted">Improve Co-Camp with <strong>sanitized training data only</strong>. Default is <strong>OFF</strong>. No raw guest PII/secrets intended. No silent upload: data is sent only after your explicit consent and only when the package is above the size gate.</p>
-  <table>
+  <div class="table-scroll"><table>
     <tr><th>Status</th><td>{% if training_share.enabled %}<span class="ok"><strong>Enabled</strong></span>{% if training_share.consent_at %} <span class="muted">(consent {{ training_share.consent_at }})</span>{% endif %}{% else %}<span class="muted"><strong>Disabled (default)</strong></span>{% endif %}</td></tr>
     <tr><th>Sanitized package size</th><td>{{ training_share.package_size_mb }} MB ({{ training_share.package_size_bytes }} bytes) · gate {{ training_share.min_mb }} MB · {% if training_share.ready %}<span class="ok">ready</span>{% else %}<span class="muted">below gate</span>{% endif %}</td></tr>
     <tr><th>Upload destination</th><td><code>{{ training_share.upload_url or '—' }}</code> → repo <code>{{ training_share.repo or '—' }}</code></td></tr>
     <tr><th>Last upload</th><td>{{ training_share.last_upload_at or '—' }} <span class="muted">{{ training_share.last_status or '' }}</span></td></tr>
     <tr><th>Next auto-upload</th><td class="muted">{% if training_share.enabled %}{% if training_share.should_upload_now %}Eligible now (background check on startup/online).{% else %}{{ training_share.reason }}{% endif %}{% else %}Enable opt-in first.{% endif %}</td></tr>
-  </table>
+  </table></div>
 
   <form method="post" action="/settings/training-share/consent" style="margin-top:10px;padding:10px;border:1px solid #ddd;border-radius:8px">
     <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
@@ -704,19 +714,19 @@
   <form method="post" action="/settings/save"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
   {% for sec_key, sec_label in [('property','Property & public page'),('reservations','Reservations'),('inventory','Inventory'),('financial','Financial & taxes'),('system','System & devices')] %}
     <h4 style="margin:16px 0 6px">{{ sec_label }}</h4>
-    <div class="table-wrap"><table class="data-table"><tr><th>Key</th><th>Label</th><th>Value</th></tr>
+    <div class="table-wrap"><div class="table-scroll"><table class="data-table"><tr><th>Key</th><th>Label</th><th>Value</th></tr>
     {% for k, spec in catalog.items() %}
       {% if spec[3] == sec_key and spec[1] != 'internal' and k not in advanced_setting_keys %}{{ setting_row(k, spec) }}{% endif %}
     {% endfor %}
-    </table></div>
+    </table></div></div>
   {% endfor %}
   <details style="margin-top:16px">
     <summary><strong>Advanced settings</strong> <span class="muted">(model paths, API endpoints, policy JSON, internal tuning — rarely changed)</span></summary>
-    <div class="table-wrap" style="margin-top:8px"><table class="data-table"><tr><th>Key</th><th>Label</th><th>Value</th></tr>
+    <div class="table-wrap" style="margin-top:8px"><div class="table-scroll"><table class="data-table"><tr><th>Key</th><th>Label</th><th>Value</th></tr>
     {% for k, spec in catalog.items() %}
       {% if k in advanced_setting_keys and spec[1] != 'internal' %}{{ setting_row(k, spec) }}{% endif %}
     {% endfor %}
-    </table></div>
+    </table></div></div>
   </details>
     <label>Super password (required to save)<input type="password" name="password"/></label>
     <button type="submit">Save settings</button>

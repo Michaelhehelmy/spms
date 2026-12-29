@@ -58,7 +58,7 @@
       <form method="post" action="/public/booking/{{ booking.reference }}/cancel" style="margin:0">
         <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
         <input type="hidden" name="phone" value="{{ booking.guest_phone }}"/>
-        <button class="btn warn-ghost" type="submit" onclick="return confirm('Cancel this booking request?')">Cancel request</button>
+        <button class="btn warn-ghost" type="submit" data-confirm-click="Cancel this booking request?">Cancel request</button>
       </form>
       {% endif %}
     </div>

@@ -185,3 +185,20 @@ def test_count_reservations_using_plan_nonzero(clean_db):
     pid = services.get_all_rate_plans()[0]["id"]
     services.create_reservation("T", "Direct", 1, pid, 100, "2026-12-01", "2026-12-03")
     assert services.count_reservations_using_plan(pid) == 1
+
+
+def test_room_number_unique_per_tenant(two_tenants, tenant_switch):
+    alpha, beta = two_tenants
+    with tenant_switch(alpha):
+        rt = services.add_room_type("StandardA")
+        services.add_room("1", type_id=rt, base_price=10.0)
+    with tenant_switch(beta):
+        rt2 = services.add_room_type("StandardB")
+        services.add_room("1", type_id=rt2, base_price=10.0)
+    with tenant_switch(alpha):
+        rt3 = services.get_room_types()[0]["id"]
+        try:
+            services.add_room("1", type_id=rt3, base_price=10.0)
+            assert False, "expected ValueError"
+        except ValueError as e:
+            assert "already exists" in str(e).lower()

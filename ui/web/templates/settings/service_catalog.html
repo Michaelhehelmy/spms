@@ -27,7 +27,9 @@
 </div>
 
 <div class="panel" style="margin-top:16px"><h3>Catalog items</h3>
-  <div class="table-wrap"><table>
+  {% from "partials/empty_state.html" import empty_state %}
+  {% if not items %}{{ empty_state("No catalog items yet.", "/settings/service-catalog", "Add your first item") }}{% endif %}
+  <div class="table-wrap"><div class="table-scroll"><table>
     <tr><th>ID</th><th>Name</th><th>Category</th><th>Unit price</th><th>Taxable</th><th>Active</th><th>Edit</th></tr>
     {% for it in items %}<tr>
       <td>{{it.id}}</td>
@@ -51,7 +53,7 @@
         </details>
       </td>
     </tr>{% else %}<tr><td colspan="7" class="muted">No service catalog items yet.</td></tr>{% endfor %}
-  </table></div>
+  </table></div></div>
 </div>
 
 <p style="margin-top:12px"><a href="/settings">← Back to Settings</a></p>

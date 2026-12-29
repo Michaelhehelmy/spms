@@ -12,7 +12,7 @@
     <p class="muted">Your cart is empty. <a href="/public/catalog">Browse the catalog</a>.</p>
     {% else %}
     <div class="panel" style="overflow-x:auto">
-      <table>
+      <div class="table-scroll"><table>
         <tr><th>Item</th><th>Qty</th><th>Unit</th><th>Tax</th><th>Total</th><th></th></tr>
         {% for l in lines %}
         <tr>
@@ -37,7 +37,7 @@
           </td>
         </tr>
         {% endfor %}
-      </table>
+      </table></div>
       <dl class="receipt-lines" style="max-width:360px;margin-left:auto">
         <div><dt>Subtotal</dt><dd>{{ "%.2f"|format(totals.subtotal) }} {{ property.currency }}</dd></div>
         <div><dt>Tax</dt><dd>{{ "%.2f"|format(totals.tax_total) }} {{ property.currency }}</dd></div>

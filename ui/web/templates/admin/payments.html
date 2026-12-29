@@ -29,7 +29,7 @@
 
 <h3 class="admin-section">Commission invoices</h3>
 {% if commission_invoices %}
-<table class="table" style="width:100%">
+<div class="table-scroll"><table class="table" style="width:100%">
   <thead>
     <tr>
       <th>ID</th>
@@ -56,14 +56,14 @@
     </tr>
     {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% else %}
 <div class="muted small">No commission invoices recorded.</div>
 {% endif %}
 
 <h3 class="admin-section">Payouts</h3>
 {% if payouts %}
-<table class="table" style="width:100%">
+<div class="table-scroll"><table class="table" style="width:100%">
   <thead>
     <tr>
       <th>ID</th>
@@ -90,7 +90,7 @@
     </tr>
     {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% else %}
 <div class="muted small">No payouts recorded.</div>
 {% endif %}

@@ -284,7 +284,6 @@ def test_local_settings_html_keeps_platform_controls(client, monkeypatch):
     general = client.get("/settings?tab=general").text
     for action in (
         "/settings/backup",
-        "/settings/assistant-bundle/select",
         "/assistant/models/select",
         "/settings/training-share/consent",
     ):

@@ -11,7 +11,7 @@
 </div>
 <div class="grid grid-2">
   <div class="panel"><h3>Stats</h3>
-    <table>{% for k,v in result.stats.items() %}<tr><th>{{k}}</th><td>{{v}}</td></tr>{% else %}<tr><td class="muted">None</td></tr>{% endfor %}</table>
+    <div class="table-scroll"><table>{% for k,v in result.stats.items() %}<tr><th>{{k}}</th><td>{{v}}</td></tr>{% else %}<tr><td class="muted">None</td></tr>{% endfor %}</table></div>
   </div>
   <div class="panel"><h3>Warnings</h3>
     {% if result.warnings %}<pre>{{ result.warnings | tojson(indent=2) }}</pre>{% else %}<p class="muted">No warnings.</p>{% endif %}

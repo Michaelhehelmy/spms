@@ -18,7 +18,7 @@ DEFAULT_DATA_REL = [
     "data/datasets/curated/business_history.jsonl",
     "data/datasets/curated/app_operations_knowledge.jsonl",
 ]
-OPTIONAL_COCAMP_PERSONA_REL = "co-camp/co_camp/data/persona_examples.jsonl"
+OPTIONAL_COCAMP_PERSONA_REL = "data/assistant_nlu/persona_examples.jsonl"
 
 
 def load_intent_dataset(root: Path, extra_jsonl: str = "", include_cocamp_persona: bool = False, include_paths: list[str] | None = None) -> list[dict[str, Any]]:

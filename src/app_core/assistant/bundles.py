@@ -194,9 +194,7 @@ def _candidate_manifest_paths() -> list[tuple[Path, str]]:
             candidates.append((p, "builtin"))
         for p in sorted(repo_bundles.glob("*/manifest.json")):
             candidates.append((p, "builtin"))
-    # local dev co-camp bundle
-    candidates.append((PROJECT_ROOT / "co-camp" / "brain_bundle" / "manifest.json", "local"))
-    candidates.append((PROJECT_ROOT / "co-camp" / "manifest.json", "local"))
+    # Co-Camp bundle is merged into the default bundle; no separate local bundle.
     # pulled bundles
     if PULLED_MODELS_DIR.exists():
         for p in PULLED_MODELS_DIR.glob("*/manifest.json"):
@@ -233,24 +231,6 @@ def discover_bundles() -> dict[str, Bundle]:
         except Exception:
             logger.debug("assistant bundles: failed to load %s", mp, exc_info=True)
 
-    # if co-camp package exists but no manifest, expose it as discoverable local bundle
-    if COCAMP_BUNDLE_ID not in bundles:
-        co_camp_dir = PROJECT_ROOT / "co-camp"
-        if co_camp_dir.exists():
-            bundles[COCAMP_BUNDLE_ID] = Bundle(
-                id=COCAMP_BUNDLE_ID,
-                name="Co-Camp",
-                version="0.1.0",
-                description="Co-Camp SPMS assistant bundle (local package detected).",
-                source="local",
-                root=co_camp_dir,
-                brain_path=None,
-                setfit_dir=co_camp_dir / "models" / "assistant_intent_setfit",
-                sklearn_path=co_camp_dir / "models" / "assistant_intent_sklearn.joblib",
-                gguf_path=co_camp_dir / "model" / "SmolLM2-135M-Instruct-Q4_K_M.gguf",
-                repo_url=COCAMP_REPO_DEFAULT,
-                capabilities={"local_nlu": True, "local_gguf_rephrase": True},
-            )
     return bundles
 
 
@@ -267,8 +247,8 @@ def get_active_bundle_id() -> str:
     aliases = {
         "default": DEFAULT_BUNDLE_ID,
         "spms": DEFAULT_BUNDLE_ID,
-        "co_camp": COCAMP_BUNDLE_ID,
-        "cocamp": COCAMP_BUNDLE_ID,
+        "co_camp": DEFAULT_BUNDLE_ID,
+        "cocamp": DEFAULT_BUNDLE_ID,
     }
     return aliases.get(bid, bid)
 

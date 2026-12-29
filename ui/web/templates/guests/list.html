@@ -6,7 +6,7 @@
 {{ subtab_help('Search guests and open full 360° profiles (stays, POS/orders, payments, invoices, totals).') }}
 <details class="help-box"><summary>How to use Guests</summary><ul><li><strong>Search:</strong> type a name, phone, or email fragment and click Search.</li><li><strong>Open portfolio:</strong> view complete guest history and manage profile details (edit requires unlock + super password).</li><li><strong>Tip:</strong> ask Manager Assistant, e.g. <code>show guest #3 full portfolio</code>.</li></ul></details>
 <div class="panel"><form method="get" class="row"><input type="hidden" name="tab" value="directory"/><input name="q" value="{{q}}" placeholder="Search name/phone/email" title="Search by guest name, phone, or email"/><div class="row-action"><button type="submit">Search</button></div></form></div>
-<div class="panel"><table>
+<div class="panel"><div class="table-scroll"><table>
   <tr><th>ID</th><th>Name</th><th>Phone</th><th>Email</th><th>Stays</th><th>Last Stay</th><th>Total (est.)</th><th>Outstanding</th><th></th></tr>
 {% for r in rows %}<tr>
   <td>{{r['id']}}</td>
@@ -19,5 +19,5 @@
   <td style="color:{% if (r['outstanding'] or 0) > 0 %}var(--warn){% else %}inherit{% endif %}; font-weight:{% if (r['outstanding'] or 0) > 0 %}700{% else %}400{% endif %}">{{"%.2f"|format(r['outstanding'] or 0)}}</td>
   <td><a class="btn" href="/guests/{{r['id']}}" title="Open 360° guest portfolio">Open portfolio</a></td>
 </tr>{% else %}<tr><td colspan="9" class="muted">No guests found</td></tr>{% endfor %}
-</table></div>
+</table></div></div>
 {% endblock %}

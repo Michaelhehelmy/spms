@@ -49,11 +49,11 @@ DEFAULT_SOURCES = [
     },
     {
         "id": "cocamp_persona",
-        "label": "Co-Camp persona & app/business examples (optional overlay)",
-        "path": "co-camp/co_camp/data/persona_examples.jsonl",
+        "label": "Assistant persona & app/business examples",
+        "path": "data/assistant_nlu/persona_examples.jsonl",
         "kind": "intent+grounded",
-        "description": "Optional Co-Camp persona overlay examples. Not required for basic SPMS assistant training.",
-        "default": False,
+        "description": "Merged assistant persona/app/business examples (formerly Co-Camp overlay). Included by default.",
+        "default": True,
     },
     {
         "id": "curated_business_history",
@@ -500,7 +500,7 @@ def _iter_sanitized_dataset_records(pkg: dict[str, Any]) -> list[dict[str, Any]]
             add("intent_seed", "assistant_nlu.intents_seed", r, i)
     for i, r in enumerate(data.get("persona_examples") or []):
         if isinstance(r, dict):
-            add("persona", "co_camp.persona_examples", r, i)
+            add("persona", "assistant.persona_examples", r, i)
     for i, r in enumerate(data.get("business_history") or []):
         if isinstance(r, dict):
             add("business_history", "datasets.curated.business_history", r, i)

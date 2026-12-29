@@ -189,7 +189,7 @@ def test_nlu_rule_and_classify_branches(monkeypatch):
     assert out["intent"] == "guest_profile" and out["router"] == "sklearn"
 
 
-def test_runtime_branches(monkeypatch):
+def test_runtime_branches(clean_db, monkeypatch):
     # local llm generate non-dict path
     class LLM:
         def __call__(self, prompt, **kw):
@@ -413,7 +413,7 @@ def test_engine_execute_single_keyword_and_dispatch_branches(monkeypatch):
     assert res["intent"] == "inventory_batches"
 
 
-def test_actions_and_action_validation_direct_branches(monkeypatch):
+def test_actions_and_action_validation_direct_branches(clean_db, monkeypatch):
     # actions helpers
     assert actions._float("bad", default=1.5) == 1.5
     assert actions._int("7", default=0) == 7

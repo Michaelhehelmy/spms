@@ -17,7 +17,7 @@ This repo ships the Co-Camp model artifacts used by the SPMS app. The training/d
 The SPMS app now includes a maximal, versioned training dataset for business/app/operations/history-aware Co-Camp:
 
 - `data/assistant_nlu/intents_seed.jsonl` — **9,052** intent examples, **69/69** labels covered
-- `co-camp/co_camp/data/persona_examples.jsonl` — **754** persona/app/ops/history examples
+- `data/assistant_nlu/persona_examples.jsonl` — **754** persona/app/ops/history examples
 - `data/assistant_nlu/feedback.jsonl` — real + curated bootstrap feedback (provenanced)
 - `data/datasets/curated/` — business history snapshots, app/ops knowledge, feedback bootstrap
 - `data/datasets/manifest.json` + schemas/snapshots — versioned, reproducible dataset system
