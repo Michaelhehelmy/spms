@@ -1389,6 +1389,19 @@ async def public_page_toggle(request: Request):
     return r
 
 
+@router.post("/settings/room-types/add")
+async def room_type_add(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        services.add_room_type(form_str(form, "name", ""))
+        deps.add_flash(request, "Room type added.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings?tab=rooms")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.post("/settings/rooms/add")
 async def room_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
