@@ -15,8 +15,8 @@
     </label>
     <label>Loading animation
       <select name="animation">
-        {% for val,label in [('wave','Wave'),('pulse','Pulse'),('none','No animation')] %}
-          <option value="{{ val }}" {% if (brand.animation or 'wave')==val %}selected{% endif %}>{{ label }}</option>
+        {% for val,label in [('reveal','Reveal letters'),('typewriter','Typewriter'),('wave','Wave'),('pulse','Pulse'),('none','No animation')] %}
+          <option value="{{ val }}" {% if (brand.animation or 'reveal')==val %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
     </label>
