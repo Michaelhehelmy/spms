@@ -23,9 +23,11 @@
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png"/>
   <link rel="stylesheet" href="/static/app.css"/>
   <script nonce="{{ request.state.csp_nonce }}" src="/static/app.js" defer></script>
+  {% if not request.url.path.startswith('/public') %}
+  <script nonce="{{ request.state.csp_nonce }}" src="/static/assistant_widget.js" defer></script>
+  {% endif %}
   {% if request.url.path.startswith('/assistant') %}
   <script nonce="{{ request.state.csp_nonce }}" src="/static/htmx.min.js" integrity="sha384-ujb1lZYygJmzgSwoxRggbCHcjc0rB2XoQrxeTUQyRjrOnlCoYta87iKBWq3EsdM2" crossorigin="anonymous"></script>
-  <script nonce="{{ request.state.csp_nonce }}" src="/static/assistant_widget.js" defer></script>
   {% endif %}
 </head>
 <body>
