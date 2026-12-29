@@ -1402,6 +1402,19 @@ async def room_type_add(request: Request):
     return r
 
 
+@router.post("/settings/room-types/{type_id}/delete")
+async def room_type_delete(request: Request, type_id: int):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        services.delete_room_type(type_id)
+        deps.add_flash(request, "Room type deleted.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings?tab=rooms")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.post("/settings/rooms/add")
 async def room_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
