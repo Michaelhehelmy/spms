@@ -245,7 +245,7 @@ def test_room_add_appears_in_reservation_select_and_delete_removes(e2e_server, p
     page.fill('input[name="room_number"]', "E2E Deep Room 501")
     page.select_option('select[name="room_type_id"]', label="Deep Standard")
     page.fill('input[name="base_price"]', "66")
-    page.get_by_role("button", name="Add room").click()
+    page.get_by_role("button", name="Add room", exact=True).click()
     _wait(page)
     expect(page.get_by_text(re.compile(r"Room added \(#\d+\)")).first).to_be_visible()
 
@@ -276,7 +276,7 @@ def test_room_public_disable_removes_from_public_page(e2e_server, page, setup_ap
     page.fill('input[name="room_number"]', "E2E Public 606")
     page.select_option('select[name="room_type_id"]', label="E2E Public Type")
     page.fill('input[name="base_price"]', "80")
-    page.get_by_role("button", name="Add room").click()
+    page.get_by_role("button", name="Add room", exact=True).click()
     _wait(page)
     expect(page.get_by_text(re.compile(r"Room added \(#\d+\)")).first).to_be_visible()
 
@@ -388,7 +388,7 @@ def test_seed_import_roundtrip_restores_deleted_room(e2e_server, page, setup_app
     page.fill('input[name="room_number"]', "E2E Seed Room 909")
     page.select_option('select[name="room_type_id"]', label="Seed Type")
     page.fill('input[name="base_price"]', "70")
-    page.get_by_role("button", name="Add room").click()
+    page.get_by_role("button", name="Add room", exact=True).click()
     _wait(page)
     expect(page.get_by_text(re.compile(r"Room added \(#\d+\)")).first).to_be_visible()
 
