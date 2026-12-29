@@ -1249,10 +1249,13 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             break
 
     _paymob_script_src = "https://*.paymob.com https://*.paymobsolutions.com https://accept.paymob.com"
+    _relaxed = os.environ.get("SPMS_CSP_RELAXED", "").strip().lower() in ("1", "true", "yes", "on")
+    _script_extra = " 'unsafe-inline' 'unsafe-eval'" if _relaxed else ""
     _csp = (
         "default-src 'self'; "
         "script-src 'self' https://www.googletagmanager.com https://static.cloudflareinsights.com "
         + _paymob_script_src
+        + _script_extra
         + "; "
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: https:; "

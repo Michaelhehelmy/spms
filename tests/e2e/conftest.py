@@ -66,6 +66,7 @@ elif not E2E_DEMO:
     collect_ignore_glob.append("test_demo*")
 
 SERVER_ENV = {
+    "SPMS_CSP_RELAXED": "1",
     "PM_WEB_SECRET_KEY": "e2e-test-secret-" + "x" * 48,
     "PM_WEB_UNLOCK_RATE_LIMIT": "100",
     "PM_WEB_UNLOCK_RATE_WINDOW_SEC": "600",
