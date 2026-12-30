@@ -3,6 +3,7 @@
 <div class="page-header">
   <div>
     <h2>Housekeeping</h2>
+    {% from "partials/breadcrumbs.html" import breadcrumbs %}{{ breadcrumbs([('Housekeeping', '/housekeeping')]) }}
     <p class="page-subtitle">Manage room readiness: cleaning tasks, statuses, and out-of-order/service blocks (blocks affect availability).</p>
   </div>
 </div>
@@ -17,8 +18,8 @@
       </select>
       <div class="row-action"><button type="submit">Filter</button></div>
     </form>
-  {% from "partials/empty_state.html" import empty_state %}
-  {% if not tasks %}{{ empty_state("No housekeeping tasks yet.", "/housekeeping", "Create your first task") }}{% endif %}
+    {% from "partials/empty_state.html" import empty_state %}
+    {% if not tasks %}{{ empty_state("No housekeeping tasks yet.", "/housekeeping", "Create your first task") }}{% endif %}
     <div class="table-wrap"><div class="table-scroll"><table>
       <tr><th>ID</th><th>Room</th><th>Type</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Due</th><th>Notes</th><th>Actions</th></tr>
       {% for t in tasks %}<tr{% if t.get('is_overdue') %} style="background:#fff7ed"{% endif %}>
@@ -72,8 +73,8 @@
       <div class="row-action"><button type="submit">Filter blocks</button></div>
     </form>
     <p class="muted">Active blocks prevent room availability for overlapping dates. Resolved blocks are kept for history.</p>
-  {% from "partials/empty_state.html" import empty_state %}
-  {% if not tasks %}{{ empty_state("No housekeeping tasks yet.", "/housekeeping", "Create your first task") }}{% endif %}
+    {% from "partials/empty_state.html" import empty_state %}
+    {% if not blocks %}{{ empty_state("No room blocks yet.", "/housekeeping", "Create a block") }}{% endif %}
     <div class="table-wrap"><div class="table-scroll"><table>
       <tr><th>ID</th><th>Room</th><th>Type</th><th>Dates</th><th>Status</th><th>Reason</th><th>Action</th></tr>
       {% for b in blocks %}<tr>
