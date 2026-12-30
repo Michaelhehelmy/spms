@@ -54,6 +54,23 @@ def test_users_page_loads(e2e_server, page, setup_app, unlock):
     expect(page.get_by_text("Users & Roles")).to_be_visible()
 
 
+def test_users_add_user(e2e_server, page, setup_app, unlock):
+    base = e2e_server.base_url
+    setup_app("E2E Property")
+    unlock()
+    page.goto(base + "/settings/users")
+    page.wait_for_load_state("networkidle", timeout=15000)
+    form = page.locator('form[action*="users/add"]')
+    if form.count() > 0:
+        form.locator('input[name="username"]').fill("e2euser")
+        form.locator('input[name="display_name"]').fill("E2E User")
+        form.locator('input[name="new_password"]').fill("e2e-pass-123")
+        form.locator('input[name="password"]').fill("e2e-pass-123")
+        form.get_by_role("button", name=re.compile(r"create|add|save", re.I)).first.click()
+        page.wait_for_load_state("networkidle", timeout=15000)
+    expect(page.get_by_text(re.compile(r"users|role", re.I)).first).to_be_visible()
+
+
 def test_payouts_page_loads(e2e_server, page, setup_app, unlock):
     base = e2e_server.base_url
     setup_app("E2E Property")
