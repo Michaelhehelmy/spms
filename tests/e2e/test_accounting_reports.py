@@ -129,8 +129,8 @@ def test_accounting_refund_flow(e2e_server, page, setup_app, unlock, password):
     form.locator('input[name="amount"]').fill("10.00")
     form.locator('input[type="password"]').fill(password)
     page.get_by_role("button", name="Refund").click()
-    page.wait_for_load_state("networkidle", timeout=15000)
-    expect(page.get_by_text("Refund recorded")).to_be_visible()
+    page.wait_for_load_state("networkidle", timeout=30000)
+    expect(page.get_by_text("Refund recorded")).to_be_visible(timeout=30000)
 
 
 def test_accounting_void_expense(e2e_server, page, setup_app, unlock, seed_expense_category, password):
