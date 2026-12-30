@@ -1444,7 +1444,7 @@ async def room_add(request: Request):
 async def room_edit(request: Request, room_id: int):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
-        services.update_room_price(room_id, float(form.get("base_price") or 0), deps.service_password(request, form, allow_session_sentinel=True))
+        services.update_room_price(room_id, float(str(form.get("base_price") or 0)), deps.service_password(request, form, allow_session_sentinel=True))
         services.update_room_type(room_id, form_str(form, "room_type", ""), deps.service_password(request, form, allow_session_sentinel=True))
         deps.add_flash(request, "Room updated.", "success")
     except Exception as e:
