@@ -68,7 +68,7 @@ All rows are CSRF-protected by middleware unless stated otherwise. "Unlock" mean
 |---|---|---|---|---|
 | `accounting.py` | `POST /accounting/expense`, `/expense/{eid}/void`, `/payment`, `/refund`, `/shifts/open`, `/shifts/{shift_id}/movement`, `/shifts/{shift_id}/close`, `/night-audit/run` | Yes | Yes (`accounting.manage`) | Financial/admin operations. `void`/`refund` pass `deps.service_password(...)`; expense/payment/shift/night-audit rely on unlock+CSRF plus backend validation. |
 | `assistant.py` (chat) | `POST /assistant/writes-toggle`, `/assistant/ask`, `/assistant/feedback`, `/assistant/action/confirm`, `/assistant/action/cancel` | Yes | Conditional: assistant access gate (`assistant_require_unlock`, default on); no separate `require_unlock` | `writes-toggle` flips `assistant_writes_enabled` (proposal-only). `confirm` passes server-derived proofs (`confirmed`, `unlock`, optional password) to `execute_pending_action`, which re-validates, re-evaluates policy, and executes idempotently; `cancel` clears the pending action. |
-| `assistant.py` (training/models/policy) | `POST /assistant/training/*`, `/assistant/models/*`, `/assistant/policy/validate` | Yes (middleware; some handlers also verify explicitly) | Conditional: assistant access gate only | Mutates training datasets and model configuration. No unlock/permission gate at the route layer today; actor is recorded via `deps.current_actor`. Treat as a hardening gap for shared deployments. |
+| `assistant.py` (training/models/policy) | `POST /assistant/training/*`, `/assistant/models/*`, `/assistant/policy/validate` | Yes (middleware; some handlers also verify explicitly) | Yes — middleware requires unlock + `settings.manage` for `/assistant/training*`, `/assistant/models*`, `/assistant/smart*`, `/assistant/eval*`, `/assistant/bundles*`, `/assistant/policy*` (in addition to the assistant access gate) | Mutates training datasets and model configuration. |
 | `assistant.py` (history) | `POST /assistant/clear` | Yes | No (CSRF-only) | Clears chat history, pending action, and session memory; non-destructive to business data. |
 | `dashboard.py` | none | n/a | n/a | Read-only. |
 | `files.py` | none (downloads) | n/a | Yes (`GET /files/{kind}/{name}`) | Protected downloads confined to export/invoice dirs with traversal/symlink-escape prevention and nosniff headers. |
@@ -106,23 +106,24 @@ All rows are CSRF-protected by middleware unless stated otherwise. "Unlock" mean
 | `GET /orders`, `/orders/{order_id}` | Unlock (redirect to `/unlock?next=...`) |
 | `GET /booking-requests`, `/booking-requests/export.csv` | Unlock (redirect to `/unlock?next=...`) |
 | `GET /metrics` (`server.py`) | `SPMS_METRICS_TOKEN` bearer/`x-metrics-token` if set; otherwise unlock when auth is enforced; public on a plain local install |
-| `GET /assistant/state` and assistant training/model/policy JSON pages | Assistant access gate (`assistant_require_unlock`, default on); `GET /assistant` renders a locked state rather than redirecting |
-| `GET /settings/rate-plans`, `/settings/vouchers`, `/settings/service-catalog`, `/settings/packages`, `/settings/mfa`, `/recovery-codes` | No route-level unlock gate today (pages/JSON render without one); revisit if they expose sensitive data on shared deployments |
+| `GET /assistant/state` | Assistant access gate (`assistant_require_unlock`, default on); `GET /assistant` renders a locked state rather than redirecting |
+| `GET /assistant/training*`, `/assistant/models*`, `/assistant/smart*`, `/assistant/eval*`, `/assistant/bundles*`, `/assistant/policy*` | Middleware unlock + `settings.manage` (strict RBAC) |
+| `GET /settings/rate-plans`, `/settings/vouchers`, `/settings/service-catalog`, `/settings/packages`, `/settings/mfa`, `/recovery-codes` | Middleware unlock + `settings.manage` (strict RBAC); HTML redirects to `/unlock`, JSON gets 403 |
 
 ## Public / unauthenticated routes
 
 - Health/readiness probes: `GET /health`, `/healthz`, `/readyz`; static assets and `/favicon.ico`.
-- Bootstrap/auth pages: `/unlock`, `/unlock/recovery`, `/setup`, `/recovery-codes` (one-time session payload).
+- Bootstrap/auth pages: `/unlock`, `/unlock/recovery`, `/setup`. `/recovery-codes` is unlock-gated and shows a one-time session payload.
 - SaaS auth: `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/reset-password/done`, `GET /api/saas/status`.
 - Public booking/storefront (`public_pages.py`): `/public`, `/public/rooms/{slug}`, `/robots.txt`, `/sitemap.xml`, `/api/public/catalog`, `/api/public/calendar`, `/api/public/availability`, `POST /public/book`, `/public/booking/{reference}` (`.ics`, cancel), `/media/{key}`, `/public/catalog*`, `/api/public/products`, `/public/cart*`, `GET/POST /public/checkout`, `/public/order/{order_number}`.
 - `GET /metrics` on a plain local install (see above).
 
 ## Residual limitations
 - Accepted RISK-1: operational front-desk mutations listed above may be CSRF-only by route policy; this relies on trusted deployment, network controls, and service-layer validation/transactions. Reassess for shared/untrusted environments.
-- Assistant training/model admin endpoints are gated only by the assistant access policy plus explicit CSRF verification (no unlock/permission check at the route layer). Tighten before exposing the assistant admin surface to less-trusted users.
+- Assistant training/model/policy admin endpoints require unlock + `settings.manage` at the middleware layer (in addition to the assistant access gate and CSRF).
 - Support-report file actions (`send`/`delete`/`clear`) are CSRF-only; the upload path adds Turnstile/entitlement checks when configured.
 - Public booking/storefront writes are unauthenticated by design; CSRF is still enforced, and rate limiting/Turnstile are configuration-dependent.
-- Some settings GET pages (rate plans, vouchers, service catalog, packages, MFA, recovery codes) are readable without a route-level unlock check.
+- Settings GET pages (rate plans, vouchers, service catalog, packages, MFA, recovery codes) require unlock at the middleware layer.
 - Signed cookie sessions store state client-side; server enforces unlock expiry per request. Model remains aligned with the single-worker localhost MVP (`--workers 1`). In-process rate limiting is per-process and not shared across workers/instances.
 - Middleware parses/caches unsafe form bodies for centralized CSRF enforcement; handlers must reuse cached forms to avoid double-consume.
 - Unlock-helper style may vary (`require_unlocked_form` vs `require_unlock` + `get_form` vs `_require_folio_unlock`) in handlers; CSRF remains centrally enforced and unlock checks must be present for gated routes. Normalize incrementally if desired.

@@ -237,6 +237,7 @@ _ADMIN_HOST_PREFIXES = (
     "/readyz",
     "/saas/tenants/",
     "/settings/subscription",
+    "/settings/high-risk",
 )
 
 
@@ -914,6 +915,47 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         if _activity_path != "/assistant/state" and deps.is_unlocked(request):
             deps.touch_web_unlock(request)
             deps.sync_backend_session_if_possible()
+        # Sensitive read/admin surfaces always require unlock (and, in strict
+        # RBAC mode, settings.manage). This covers assistant model/training/
+        # policy administration and master-data settings pages that are
+        # otherwise reachable with CSRF only on shared deployments. The basic
+        # /assistant page and /assistant/state poll keep their locked-state
+        # behaviour; public/storefront paths are not affected.
+        _sensitive_admin_path = str(request.url.path or "")
+        _assistant_admin_path = _sensitive_admin_path.startswith(
+            ("/assistant/training", "/assistant/models", "/assistant/smart", "/assistant/eval", "/assistant/bundles", "/assistant/policy")
+        )
+        _settings_read_path = (
+            str(request.method or "GET").upper() == "GET"
+            and _sensitive_admin_path
+            in {
+                "/settings/rate-plans",
+                "/settings/vouchers",
+                "/settings/service-catalog",
+                "/settings/packages",
+                "/settings/mfa",
+                "/recovery-codes",
+            }
+        )
+        if _assistant_admin_path or _settings_read_path:
+            try:
+                deps.require_unlock(request)
+                deps.require_permission(request, "settings.manage")
+            except HTTPException as _sensitive_exc:
+                if _tenant_token is not None:
+                    try:
+                        tenant.reset_current_tenant_id(_tenant_token)
+                    except Exception:
+                        pass
+                _status = int(getattr(_sensitive_exc, "status_code", 403) or 403)
+                if _assistant_admin_path or "application/json" in (request.headers.get("accept") or ""):
+                    return JSONResponse(
+                        {"ok": False, "error": "unlock_required" if _status != 403 else "permission_denied"},
+                        status_code=403 if _assistant_admin_path else _status,
+                    )
+                _hdrs = _sensitive_exc.headers or {}
+                _loc = _hdrs.get("Location") or _hdrs.get("location") or "/unlock"
+                return RedirectResponse(url=_loc, status_code=_status if _status == 303 else 303)
         # RBAC groundwork: propagate request actor into service context for auditing (best-effort)
         _actor_token = None
         try:

@@ -7,11 +7,12 @@ Manager pages require the normal unlock + permissions.
 
 from __future__ import annotations
 
+import json as _json
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from app_core import services, storage
 from ui.web import deps
@@ -474,6 +475,64 @@ def public_availability(
     return _cache(JSONResponse({"ok": True, **result}), 30)
 
 
+def _booking_paymob_redirect(booking: dict) -> str | None:
+    """Return a Paymob redirect URL for a confirmed booking, when configured.
+
+    The reservation(s) are already created (room held) before this call; the
+    webhook records the payment idempotently when Paymob confirms it. When
+    Paymob is not configured the guest stays on the booking status page and
+    payment is taken by the property/staff desk.
+    """
+    try:
+        from app_core import paymob, tenant
+
+        config = paymob.get_config()
+        integration_id = getattr(config, "moto_integration_id", None) or None
+        if not integration_id or not config.is_configured():
+            return None
+        amount_cents = int(round(float(booking.get("total_amount") or 0) * 100))
+        if amount_cents <= 0:
+            return None
+        currency = str(booking.get("currency") or "EGP").strip() or "EGP"
+        reservation_ids = [int(x) for x in (booking.get("reservation_ids") or [])]
+        metadata = {
+            "tenant_id": tenant.get_current_tenant_id(),
+            "booking_reference": str(booking.get("reference") or ""),
+            "reservation_ids": _json.dumps(reservation_ids),
+        }
+        if reservation_ids:
+            metadata["reservation_id"] = str(reservation_ids[0])
+        result = paymob.create_payment_intention(
+            amount_cents,
+            currency,
+            metadata,
+            integration_id,
+            api_key=getattr(config, "api_key", None),
+            secret_key=getattr(config, "secret_key", None),
+            base_url=getattr(config, "base_url", None),
+            public_key=getattr(config, "public_key", None),
+        )
+        if isinstance(result, str):
+            return result
+        if isinstance(result, dict):
+            for key in ("redirect_url", "iframe_url", "checkout_url", "url"):
+                if result.get(key):
+                    return str(result[key])
+            client_secret = result.get("client_secret") or result.get("clientSecret")
+            if client_secret:
+                base_url = str(getattr(config, "base_url", "") or paymob.DEFAULT_BASE_URL).rstrip("/")
+                public_key = getattr(config, "public_key", "") or ""
+                return f"{base_url}/unifiedcheckout/?publicKey={public_key}&clientSecret={client_secret}"
+            payment_keys = result.get("payment_keys")
+            if isinstance(payment_keys, list) and payment_keys:
+                first = payment_keys[0] if isinstance(payment_keys[0], dict) else {}
+                url = first.get("iframe_url") or first.get("redirect_url")
+                return str(url) if url else None
+    except Exception:
+        return None
+    return None
+
+
 @router.post("/public/book")
 async def public_book(request: Request):
     _require_public()
@@ -530,12 +589,25 @@ async def public_book(request: Request):
     if booking is None:
         return _fail("Could not create the booking request. Please try again.")
     ref = str(booking["reference"])
+    try:
+        booking = services.auto_confirm_booking_request(ref)
+    except ValueError as e:
+        return _fail(str(e))
+    payment_url = _booking_paymob_redirect(booking)
     if want_json:
-        return JSONResponse({"ok": True, "booking": booking}, status_code=201)
+        return JSONResponse(
+            {"ok": True, "booking": booking, "payment_redirect_url": payment_url},
+            status_code=201,
+        )
+    if payment_url:
+        r = RedirectResponse(url=payment_url, status_code=303)
+        _deps.save_session(r, _deps.get_session(request))
+        return r
     phone = _f("guest_phone")
     from urllib.parse import quote as _quote
 
     r = _deps.redirect(f"/public/booking/{ref}?phone={_quote(phone, safe='')}")
+    _deps.add_flash(request, "Booking confirmed.", "success")
     _deps.save_session(r, _deps.get_session(request))
     return r
 

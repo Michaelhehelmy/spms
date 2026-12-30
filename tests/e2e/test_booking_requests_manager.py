@@ -65,6 +65,21 @@ def _booking_query(data_dir: Path, reference: str) -> dict:
     return json.loads(_run_seed(data_dir, code).splitlines()[-1])
 
 
+def _seed_pending_booking(data_dir: Path, name: str = "Pending Guest") -> str:
+    """Create a still-pending request via the service (manual-decide path)."""
+    code = "\n".join(
+        [
+            "from app_core import services",
+            (
+                f"b = services.create_booking_request({name!r}, {_PHONE!r}, '', "
+                f"{_date(30)!r}, {_date(32)!r}, 2, 1, room_type='E2E Public Room')"
+            ),
+            "print(b['reference'])",
+        ]
+    )
+    return _run_seed(data_dir, code).splitlines()[-1].strip()
+
+
 def _submit_booking(
     page, base: str, *, name: str = "Manager Guest", phone: str = _PHONE, email: str = "", url_path: str = "/public"
 ) -> str:
@@ -97,7 +112,7 @@ def _decide_via_inbox(page, base: str, reference: str, action: str) -> "object":
     return page.locator("tr", has_text=reference)
 
 
-def test_manager_lists_pending_booking_request(e2e_server, page, setup_app, unlock):
+def test_manager_lists_auto_confirmed_booking_request(e2e_server, page, setup_app, unlock):
     base = e2e_server.base_url
     _prepare(e2e_server, setup_app, unlock)
     ref = _submit_booking(page, base, name="Pending Guest")
@@ -105,16 +120,16 @@ def test_manager_lists_pending_booking_request(e2e_server, page, setup_app, unlo
     row = page.locator("tr", has_text=ref)
     expect(row).to_be_visible()
     expect(row).to_contain_text("Pending Guest")
-    expect(row).to_contain_text("pending")
+    expect(row).to_contain_text("confirmed")
     expect(row).to_contain_text(_date(30))
 
 
-def test_manager_confirm_creates_reservation(e2e_server, page, setup_app, unlock):
+def test_manager_booking_auto_confirms_reservation(e2e_server, page, setup_app, unlock):
     base = e2e_server.base_url
     _prepare(e2e_server, setup_app, unlock)
     ref = _submit_booking(page, base, name="Confirm Guest")
-    row = _decide_via_inbox(page, base, ref, "confirm")
-    expect(page.locator(".flash").first).to_contain_text("confirmed.")
+    page.goto(base + "/booking-requests")
+    row = page.locator("tr", has_text=ref)
     expect(row).to_contain_text("confirmed")
     expect(row).to_contain_text("res:")
     stored = _booking_query(e2e_server.data_dir, ref)
@@ -125,7 +140,7 @@ def test_manager_confirm_creates_reservation(e2e_server, page, setup_app, unlock
 def test_manager_reject_booking_request(e2e_server, page, setup_app, unlock):
     base = e2e_server.base_url
     _prepare(e2e_server, setup_app, unlock)
-    ref = _submit_booking(page, base, name="Reject Guest")
+    ref = _seed_pending_booking(e2e_server.data_dir, name="Reject Guest")
     row = _decide_via_inbox(page, base, ref, "reject")
     expect(page.locator(".flash").first).to_contain_text("rejected.")
     expect(row).to_contain_text("rejected")
@@ -138,7 +153,7 @@ def test_manager_reject_booking_request(e2e_server, page, setup_app, unlock):
 def test_manager_double_decide_blocked(e2e_server, page, setup_app, unlock):
     base = e2e_server.base_url
     _prepare(e2e_server, setup_app, unlock)
-    ref = _submit_booking(page, base, name="Twice Guest")
+    ref = _seed_pending_booking(e2e_server.data_dir, name="Twice Guest")
     _decide_via_inbox(page, base, ref, "confirm")
     # The inbox hides decide forms for decided requests...
     expect(page.locator(f'form[action="/booking-requests/{ref}/confirm"]')).to_have_count(0)
@@ -167,8 +182,7 @@ def test_manager_csv_export_has_no_pii(e2e_server, page, setup_app, unlock):
         email="csvguest@example.test",
         url_path="/public?utm_source=e2eads&utm_medium=cpc&utm_campaign=spring&gclid=csv-gclid-999",
     )
-    _decide_via_inbox(page, base, ref, "confirm")
-
+    # Public submission auto-confirms the booking, so it is exportable now.
     # No UI link to the export exists on the inbox page, so fetch it directly.
     resp = page.request.get(base + "/booking-requests/export.csv")
     assert resp.status == 200
@@ -209,7 +223,8 @@ def test_locked_manager_cannot_confirm(e2e_server, page, browser, setup_app):
     ctx = browser.new_context()
     locked_page = ctx.new_page()
     try:
-        ref = _submit_booking(locked_page, base, name="Locked Guest")
+        ref = _seed_pending_booking(e2e_server.data_dir, name="Locked Guest")
+        locked_page.goto(f"{base}/public/booking/{ref}?phone={_PHONE}")
         csrf = locked_page.locator('input[name="csrf"]').first.input_value()
         resp = locked_page.request.post(
             f"{base}/booking-requests/{ref}/confirm",

@@ -740,6 +740,7 @@ async def payouts_update(request: Request):
         active = str(form.get("active")).strip().lower() in {"1", "true", "yes", "on"}
 
     try:
+        deps.require_high_risk_password(request, form)
         payouts_service.set_tenant_payout_settings(
             slug,
             destination_type,

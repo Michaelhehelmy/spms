@@ -35,6 +35,7 @@
     <label style="display:block;margin-top:8px">
       <input type="checkbox" name="active" value="1" {% if ps.get('active', 1) %}checked{% endif %}/> Active
     </label>
+    <label>Super password (required for payout account changes)<input type="password" name="password" required/></label>
     <button style="margin-top:8px">Save payout settings</button>
   </form>
 </div>

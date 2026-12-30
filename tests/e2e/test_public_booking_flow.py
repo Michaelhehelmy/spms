@@ -223,10 +223,11 @@ def test_public_booking_happy_path(e2e_server, page, setup_app, unlock):
     assert re.fullmatch(r"BK-\d{8}-[0-9A-F]{6}", ref), ref
     expect(page.locator("h1")).to_contain_text(ref)
     expect(page.locator("body")).to_contain_text("Happy Path Guest")
-    expect(page.locator("body")).to_contain_text("pending")
+    expect(page.locator("body")).to_contain_text("confirmed")
     assert _estimated_total(page) > 0
     stored = _booking_query(e2e_server.data_dir, ref)
-    assert stored["status"] == "pending"
+    assert stored["status"] == "confirmed"
+    assert stored["reservation_ids"]
     assert float(stored["total_amount"]) > 0
 
 
@@ -291,7 +292,7 @@ def test_public_booking_status_reload(e2e_server, page, setup_app, unlock):
     url = page.url
     page.reload()
     expect(page.locator("h1")).to_contain_text(ref)
-    expect(page.locator("body")).to_contain_text("pending")
+    expect(page.locator("body")).to_contain_text("confirmed")
     page.goto(url)
     expect(page.locator("h1")).to_contain_text(ref)
     assert _estimated_total(page) > 0
@@ -332,12 +333,12 @@ def test_public_booking_guest_cancel(e2e_server, page, setup_app, unlock):
     cancel_form.locator('button[type="submit"]').click()
     page.wait_for_load_state("domcontentloaded", timeout=15000)
     expect(page.locator("body")).to_contain_text("Booking not found")
-    assert _booking_query(e2e_server.data_dir, ref)["status"] == "pending"
+    assert _booking_query(e2e_server.data_dir, ref)["status"] == "confirmed"
 
-    # Correct phone (from the booking URL) cancels the pending request.
+    # Correct phone (from the booking URL) cancels the confirmed booking.
     page.goto(f"{base}/public/booking/{ref}?phone={_PHONE}")
-    expect(page.locator("body")).to_contain_text("pending")
-    page.get_by_role("button", name="Cancel request").click()
+    expect(page.locator("body")).to_contain_text("confirmed")
+    page.get_by_role("button", name="Cancel booking").click()
     page.wait_for_url(lambda u: "/public/booking/" in u, timeout=15000)
     expect(page.locator("body")).to_contain_text("cancelled")
     assert page.locator(f'form[action="/public/booking/{ref}/cancel"]').count() == 0

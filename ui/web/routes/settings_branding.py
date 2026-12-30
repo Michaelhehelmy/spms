@@ -4,7 +4,7 @@ import socket
 from pathlib import Path
 from typing import Any, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app_core import demo, services, updater
@@ -1271,6 +1271,209 @@ async def settings_users_edit(request: Request, user_id: int):
     return r
 
 
+def _high_risk_redirect(request: Request, message: str, level: str = "success"):
+    deps.add_flash(request, message, level)
+    r = deps.redirect("/settings/high-risk")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+def _high_risk_tenant_slug(request: Request, form) -> str:
+    from app_core import tenant as tenant_mod
+
+    slug = form_str(form, "tenant_slug", "")
+    if not slug:
+        try:
+            slug = str(tenant_mod.resolve_tenant_from_request(request) or "")
+        except Exception:
+            slug = ""
+    if not slug:
+        try:
+            slug = str(tenant_mod.get_current_tenant_id() or "")
+        except Exception:
+            slug = ""
+    return tenant_mod.normalize_tenant_key(slug, default=tenant_mod.DEFAULT_TENANT_ID)
+
+
+def _require_high_risk_platform_scope(request: Request, slug: str) -> None:
+    from app_core import tenant as tenant_mod
+
+    try:
+        current = tenant_mod.normalize_tenant_key(
+            tenant_mod.get_current_tenant_id(), default=tenant_mod.DEFAULT_TENANT_ID
+        )
+    except Exception:
+        current = tenant_mod.DEFAULT_TENANT_ID
+    if slug != current and not getattr(request.state, "admin_console", False):
+        raise ValueError("Managing another tenant requires the platform admin host.")
+
+
+@router.get("/settings/high-risk")
+def settings_high_risk(request: Request):
+    deps.require_unlock(request)
+    deps.require_permission(request, "settings.manage")
+    from app_core import entitlements, tenant as tenant_mod
+
+    try:
+        users = services.list_users(active_only=False)
+    except Exception:
+        users = []
+    try:
+        current_slug = tenant_mod.normalize_tenant_key(
+            tenant_mod.resolve_tenant_from_request(request) or tenant_mod.get_current_tenant_id(),
+            default=tenant_mod.DEFAULT_TENANT_ID,
+        )
+    except Exception:
+        current_slug = tenant_mod.DEFAULT_TENANT_ID
+    return render(
+        request,
+        "settings/high_risk.html",
+        {
+            "title": "High-risk actions",
+            "users": users,
+            "plans": sorted(entitlements.PLAN_DEFINITIONS.keys()),
+            "current_tenant_slug": current_slug,
+            "api_key_names": ["assistant_llm_api_key", "cloudflare_api_key", "cloudflare_api_token"],
+        },
+    )
+
+
+@router.post("/settings/high-risk/change-admin-email")
+async def high_risk_change_admin_email(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        deps.require_high_risk_password(request, form)
+        from app_core import tenant as tenant_mod
+
+        slug = _high_risk_tenant_slug(request, form)
+        _require_high_risk_platform_scope(request, slug)
+        email = (
+            form_str(form, "new_email", "")
+            or form_str(form, "admin_email", "")
+            or form_str(form, "billing_email", "")
+        )
+        tenant_mod.set_tenant_owner_email(
+            slug, email, actor=str(deps.current_actor(request).get("actor") or "platform")
+        )
+        return _high_risk_redirect(request, f"Admin email updated for {slug}.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        return _high_risk_redirect(request, str(e), "error")
+
+
+@router.post("/settings/high-risk/delete-tenant")
+async def high_risk_delete_tenant(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        deps.require_high_risk_password(request, form)
+        from app_core import tenant as tenant_mod
+
+        slug = _high_risk_tenant_slug(request, form)
+        _require_high_risk_platform_scope(request, slug)
+        if form_str(form, "confirm", "") != slug:
+            raise ValueError("Confirmation must repeat the tenant slug exactly.")
+        tenant_mod.deprovision_tenant(slug, export_first=True, confirm=slug)
+        return _high_risk_redirect(request, f"Tenant {slug} deleted (archive exported first).")
+    except HTTPException:
+        raise
+    except Exception as e:
+        return _high_risk_redirect(request, str(e), "error")
+
+
+@router.post("/settings/high-risk/delete-admin-user")
+async def high_risk_delete_admin_user(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        deps.require_high_risk_password(request, form)
+        user_id = form_int(form, "user_id", 0)
+        if user_id <= 0:
+            raise ValueError("Select a user.")
+        current_user = deps.get_current_user(request) or {}
+        if str(current_user.get("id") or "") == str(user_id):
+            raise ValueError("You cannot delete/disable your own logged-in user.")
+        users = services.list_users(active_only=False) or []
+        target = next((u for u in users if int(u.get("id") or 0) == user_id), None)
+        if target is None:
+            raise ValueError("User not found.")
+        if target.get("active") and str(target.get("role") or "").lower() in {"admin", "owner", "manager"}:
+            active_admins = [
+                u
+                for u in users
+                if u.get("active") and str(u.get("role") or "").lower() in {"admin", "owner", "manager"}
+            ]
+            if len(active_admins) <= 1:
+                raise ValueError("Cannot delete/disable the last active admin user.")
+        services.update_user(user_id, active=False)
+        return _high_risk_redirect(request, "Admin user disabled/deleted.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        return _high_risk_redirect(request, str(e), "error")
+
+
+@router.post("/settings/high-risk/rotate-api-key")
+async def high_risk_rotate_api_key(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        deps.require_high_risk_password(request, form)
+        key_name = form_str(form, "key_name", "")
+        allowed_keys = {"assistant_llm_api_key", "cloudflare_api_key", "cloudflare_api_token"}
+        if key_name not in allowed_keys:
+            raise ValueError("Select a supported API key to rotate.")
+        new_value = form_str(form, "new_api_key", "")
+        if not new_value:
+            raise ValueError("Enter the new API key value.")
+        services.set_setting(key_name, new_value)
+        audit_fn = getattr(services, "_audit", None)
+        if callable(audit_fn):
+            audit_fn("api_key_rotate", "settings", key_name, "")
+        return _high_risk_redirect(request, f"{key_name} rotated.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        return _high_risk_redirect(request, str(e), "error")
+
+
+@router.post("/settings/high-risk/change-subscription-plan")
+async def high_risk_change_subscription_plan(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        deps.require_high_risk_password(request, form)
+        from app_core import tenant as tenant_mod
+
+        slug = _high_risk_tenant_slug(request, form)
+        _require_high_risk_platform_scope(request, slug)
+        plan_name = form_str(form, "plan_name", "")
+        tenant_mod.set_tenant_plan(
+            slug,
+            plan_name,
+            actor=str(deps.current_actor(request).get("actor") or "platform"),
+            reason=form_str(form, "reason", ""),
+        )
+        return _high_risk_redirect(request, f"Subscription plan changed to {plan_name} for {slug}.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        return _high_risk_redirect(request, str(e), "error")
+
+
+@router.post("/settings/high-risk/delete-all-data")
+async def high_risk_delete_all_data(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        password = deps.require_high_risk_password(request, form)
+        result = services.delete_all_operational_data(password, form_str(form, "confirm", ""))
+        return _high_risk_redirect(
+            request,
+            f"Operational data deleted. Backup taken first: {result.get('backup') or ''}",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        return _high_risk_redirect(request, str(e), "error")
+
+
 @router.post("/settings/seed/export")
 async def seed_export(request: Request):
     deps.require_unlock(request)
@@ -1335,6 +1538,7 @@ async def seed_import(request: Request):
             tmp.write(data)
             tmp_path = tmp.name
         try:
+            deps.require_high_risk_password(request, form)
             res = services.import_seed_config(tmp_path, deps.service_password(request, form, allow_session_sentinel=False), form_str(form, "confirm"))
             msg_kind = "Inventory CSV seed" if lower.endswith(".csv") else "Seed config"
             _summary = res.get("summary") or {}

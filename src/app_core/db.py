@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 42
+SCHEMA_VERSION = 43
 
 
 class TenantResolutionError(RuntimeError):
@@ -2822,6 +2822,197 @@ def _migrate_to_42(conn):
         pass
 
 
+def _migrate_to_43(conn):
+    """v43: tenant-scoped room numbers and required room_type_id on rooms.
+
+    Rebuilds ``rooms`` so that:
+    - ``room_number`` is unique per tenant: ``UNIQUE(room_number, tenant_id)``
+      (previously globally unique, which prevented two tenants from both
+      having a room "101" in a hosted deployment).
+    - ``room_type_id`` is ``INTEGER NOT NULL REFERENCES room_types(id)``
+      (previously nullable; the free-text ``room_type`` label is retained for
+      display/backwards compatibility, but every room must point at a real
+      room-type row). The column default is a sentinel "Standard Room" type
+      so legacy/raw inserts that omit the column still satisfy NOT NULL/FK;
+      service-layer creation always resolves and passes an explicit active
+      type id.
+
+    The rebuild preserves every existing column (including public-page and
+    extra-guest columns added by earlier migrations), row ids, and indexes,
+    and is idempotent: re-running on an already-rebuilt table is a no-op.
+    """
+    if not _table_exists(conn, "rooms"):
+        return
+
+    # The room_types entity must exist before rooms can reference it.
+    _exec_script_atomic(conn, """
+    CREATE TABLE IF NOT EXISTS room_types (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1,
+        tenant_id TEXT NOT NULL DEFAULT 'local-default',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_room_types_name ON room_types(name);
+    """)
+
+    cols = _table_columns(conn, "rooms")
+    if "room_type_id" not in cols:
+        conn.execute("ALTER TABLE rooms ADD COLUMN room_type_id INTEGER")
+        cols = _table_columns(conn, "rooms")
+    if "tenant_id" not in cols:
+        # Defensive only: tenant_id has existed since the base schema.
+        conn.execute("ALTER TABLE rooms ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local-default'")
+        cols = _table_columns(conn, "rooms")
+
+    # Already rebuilt? (room_type_id NOT NULL + composite unique index)
+    table_info = conn.execute("PRAGMA table_info(rooms)").fetchall()
+    info_by_name = {str(row[1]): row for row in table_info}
+    type_col = info_by_name.get("room_type_id")
+    has_composite_unique = False
+    for idx in conn.execute("PRAGMA index_list(rooms)").fetchall():
+        # index_list rows: seq, name, unique, origin, partial (SQLite >= 3.8)
+        try:
+            is_unique = int(idx[2]) == 1
+            idx_name = str(idx[1])
+        except Exception:
+            continue
+        if not is_unique:
+            continue
+        idx_cols = [str(r[2]) for r in conn.execute(f"PRAGMA index_info(\"{idx_name}\")").fetchall()]
+        if idx_cols == ["room_number", "tenant_id"]:
+            has_composite_unique = True
+            break
+    if type_col is not None and int(type_col[3]) == 1 and has_composite_unique:
+        return
+
+    # Backfill: every room gets a valid room_type_id before the NOT NULL
+    # rebuild. Prefer the room's existing free-text label, then a default
+    # "Standard" type for the room's tenant.
+    def _ensure_room_type(name: str, tenant_id: str) -> int | None:
+        nm = str(name or "").strip() or "Standard"
+        row = conn.execute(
+            "SELECT id FROM room_types WHERE name=? AND tenant_id=? LIMIT 1", (nm, tenant_id)
+        ).fetchone()
+        if row is None:
+            row = conn.execute(
+                "SELECT id FROM room_types WHERE name=? LIMIT 1", (nm,)
+            ).fetchone()
+        if row is not None:
+            return int(row[0])
+        cur = conn.execute(
+            "INSERT INTO room_types (name, active, tenant_id) VALUES (?, 1, ?)", (nm, tenant_id)
+        )
+        return int(cur.lastrowid)
+
+    rows = conn.execute(
+        "SELECT id, COALESCE(room_type, ''), COALESCE(tenant_id, 'local-default'), room_type_id FROM rooms"
+    ).fetchall()
+    for rid, rtype, rtenant, current_tid in rows:
+        if current_tid is not None:
+            valid = conn.execute(
+                "SELECT 1 FROM room_types WHERE id=? LIMIT 1", (current_tid,)
+            ).fetchone()
+            if valid is not None:
+                continue
+        tid = _ensure_room_type(str(rtype or ""), str(rtenant or "local-default"))
+        if tid is None:
+            raise RuntimeError(f"v43 backfill failed: no room type available for room id={rid}")
+        conn.execute("UPDATE rooms SET room_type_id=? WHERE id=?", (tid, rid))
+
+    remaining_nulls = conn.execute(
+        "SELECT COUNT(*) FROM rooms WHERE room_type_id IS NULL"
+    ).fetchone()[0]
+    if int(remaining_nulls) > 0:
+        raise RuntimeError("v43 backfill failed: rooms still have NULL room_type_id")
+
+    # Sentinel default type for legacy/raw inserts that omit room_type_id.
+    _sentinel_row = conn.execute(
+        "SELECT id FROM room_types WHERE name='Standard Room' ORDER BY id LIMIT 1"
+    ).fetchone()
+    if _sentinel_row is not None:
+        _sentinel_type_id = int(_sentinel_row[0])
+    else:
+        conn.execute(
+            "INSERT INTO room_types (id, name, active, tenant_id) VALUES (0, 'Standard Room', 1, 'local-default')"
+        )
+        _sentinel_type_id = 0
+
+    # Capture dependent indexes so they can be recreated on the new table.
+    index_sql = [
+        str(r[0])
+        for r in conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='rooms' AND sql IS NOT NULL"
+        ).fetchall()
+    ]
+
+    # Build the replacement table definition from the live column metadata so
+    # columns added by earlier migrations keep their types/defaults.
+    col_defs: list[str] = []
+    for _cid, cname, ctype, notnull, dflt, pk in table_info:
+        decl_type = str(ctype or "TEXT").strip() or "TEXT"
+        if cname == "id" and int(pk) == 1:
+            col_defs.append('"id" INTEGER PRIMARY KEY AUTOINCREMENT')
+            continue
+        if cname == "room_type_id":
+            col_defs.append(
+                f'"room_type_id" INTEGER NOT NULL DEFAULT {int(_sentinel_type_id)} REFERENCES room_types(id)'
+            )
+            continue
+        parts = [f'"{cname}"', decl_type]
+        if int(pk) == 1:
+            parts.append("PRIMARY KEY")
+        elif int(notnull) == 1:
+            parts.append("NOT NULL")
+        if dflt is not None:
+            parts.append(f"DEFAULT {dflt}")
+        col_defs.append(" ".join(parts))
+    col_defs.append("UNIQUE(room_number, tenant_id)")
+
+    column_list = ", ".join(f'"{r[1]}"' for r in table_info)
+    legacy_before = None
+    try:
+        legacy_before = conn.execute("PRAGMA legacy_alter_table").fetchone()[0]
+    except Exception:
+        legacy_before = None
+    try:
+        # The caller (migrate) disables FK enforcement around this table
+        # rebuild, following SQLite's recommended schema-change procedure:
+        # create the replacement, copy rows, drop the old table, then rename
+        # the replacement into place. Child FK definitions reference the
+        # table name "rooms" and therefore resolve to the replacement.
+        conn.execute("PRAGMA legacy_alter_table = ON")
+        conn.execute("DROP TABLE IF EXISTS rooms_new_v43")
+        conn.execute(
+            "CREATE TABLE rooms_new_v43 (\n    " + ",\n    ".join(col_defs) + "\n)"
+        )
+        conn.execute(
+            f"INSERT INTO rooms_new_v43 ({column_list}) SELECT {column_list} FROM rooms"
+        )
+        conn.execute("DROP TABLE rooms")
+        conn.execute("ALTER TABLE rooms_new_v43 RENAME TO rooms")
+    finally:
+        if legacy_before is not None:
+            try:
+                conn.execute(f"PRAGMA legacy_alter_table = {int(legacy_before)}")
+            except Exception:
+                pass
+
+    for sql in index_sql:
+        # The composite UNIQUE constraint replaces the old global UNIQUE
+        # autoindex (which vanished with the old table); recreate only
+        # explicit indexes, skipping any that referenced the dropped
+        # autoindex or are now redundant.
+        if "UNIQUE" in sql.upper() and "room_number" in sql:
+            continue
+        try:
+            conn.execute(sql)
+        except Exception:
+            pass
+
+
 def _snapshot_is_restorable(result: dict) -> bool:
     """True when a failed snapshot result still produced a usable backup copy.
 
@@ -2896,6 +3087,11 @@ def migrate():
             # P1-2: never run upgrade DDL without a restorable snapshot first.
             _snapshot_before_migration(version)
         if version == 0:
+            # v43 rebuilds the ``rooms`` parent table; FK enforcement must be
+            # suspended before BEGIN (it cannot be changed mid-transaction).
+            _fk_was_on = int(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+            if _fk_was_on:
+                conn.execute("PRAGMA foreign_keys = OFF")
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 try:
@@ -2924,15 +3120,25 @@ def migrate():
                     _migrate_to_40(conn)
                     _migrate_to_41(conn)
                     _migrate_to_42(conn)
+                    _migrate_to_43(conn)
+                    _rooms_fk_violations = [
+                        r for r in conn.execute("PRAGMA foreign_key_check").fetchall() if str(r[2]) == "rooms"
+                    ]
+                    if _rooms_fk_violations:
+                        raise RuntimeError(f"v43 rooms rebuild left foreign-key violations: {_rooms_fk_violations!r}")
                     conn.execute("".join(["PRAGMA user_version = ", str(int(SCHEMA_VERSION))]))
                     ensure_runtime_indexes(conn)
                     _record_migration_meta(conn, status="created", from_version=0, to_version=SCHEMA_VERSION)
                     conn.execute("COMMIT")
+                    if _fk_was_on:
+                        conn.execute("PRAGMA foreign_keys = ON")
                 except Exception:
                     try:
                         conn.execute("ROLLBACK")
                     except Exception:
                         pass
+                    if _fk_was_on and not getattr(conn, "in_transaction", False):
+                        conn.execute("PRAGMA foreign_keys = ON")
                     raise
             except Exception:
                 raise
@@ -2948,19 +3154,37 @@ def migrate():
                 step = globals().get(f"_migrate_to_{target}")  # nosemgrep: python.lang.security.dangerous-globals-use.dangerous-globals-use
                 if step is None:
                     raise RuntimeError(f"No migration step _migrate_to_{target}")
+                # v43 rebuilds the ``rooms`` parent table, which requires the
+                # SQLite-recommended FK-off procedure (set before BEGIN).
+                _disable_fk_for_step = target == 43
+                _fk_was_on = int(conn.execute("PRAGMA foreign_keys").fetchone()[0]) if _disable_fk_for_step else 0
+                if _disable_fk_for_step and _fk_was_on:
+                    conn.execute("PRAGMA foreign_keys = OFF")
                 conn.execute("BEGIN IMMEDIATE")
                 try:
                     step(conn)
+                    if target == 43:
+                        _rooms_fk_violations = [
+                            r for r in conn.execute("PRAGMA foreign_key_check").fetchall() if str(r[2]) == "rooms"
+                        ]
+                        if _rooms_fk_violations:
+                            raise RuntimeError(
+                                f"v43 rooms rebuild left foreign-key violations: {_rooms_fk_violations!r}"
+                            )
                     conn.execute("".join(["PRAGMA user_version = ", str(int(target))]))
                     _record_migration_meta(conn, status="upgraded_step", from_version=v, to_version=target)
                     if getattr(conn, "in_transaction", False):
                         conn.execute("COMMIT")
+                    if _disable_fk_for_step and _fk_was_on:
+                        conn.execute("PRAGMA foreign_keys = ON")
                 except Exception:
                     try:
                         if getattr(conn, "in_transaction", False):
                             conn.execute("ROLLBACK")
                     except Exception:
                         pass
+                    if _disable_fk_for_step and _fk_was_on and not getattr(conn, "in_transaction", False):
+                        conn.execute("PRAGMA foreign_keys = ON")
                     raise
                 v = target
             _seed_default_roles(conn)

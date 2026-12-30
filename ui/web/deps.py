@@ -414,9 +414,13 @@ HIGH_RISK_ACTIONS = frozenset({
 
 
 def require_high_risk_unlock(request: Request) -> None:
-    """High-risk actions always require the password, even when unlocked."""
+    """High-risk actions always require the password, even when unlocked.
+
+    This checks the per-browser unlock gate. Callers handling a form must
+    also call :func:`require_high_risk_password` so the ``__session__``
+    sentinel is never accepted as proof for these actions.
+    """
     require_unlock(request)
-    # Reject session sentinel: handled at call site via service_password(allow_session_sentinel=False).
 
 
 def service_password(request: Request, form, *, allow_session_sentinel: bool = False) -> str:
@@ -439,6 +443,32 @@ def service_password(request: Request, form, *, allow_session_sentinel: bool = F
     if allow_session_sentinel and is_unlocked(request):
         sync_backend_session_if_possible()
         return "__session__"
+    return pw
+
+
+def require_high_risk_password(request: Request, form) -> str:
+    """Return an explicit super password for a high-risk action.
+
+    Unlike ordinary unlock-gated mutations, high-risk actions must not
+    accept the server-issued ``__session__`` sentinel: the browser must
+    submit the super password in the form and it is verified here.
+    """
+    require_high_risk_unlock(request)
+    pw = service_password(request, form, allow_session_sentinel=False)
+    if not pw or pw == "__session__":
+        raise HTTPException(
+            status_code=400,
+            detail="Super password required for this high-risk action.",
+        )
+    try:
+        verified = bool(services.verify_password(pw))
+    except Exception:
+        verified = False
+    if not verified:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid super password for this high-risk action.",
+        )
     return pw
 
 

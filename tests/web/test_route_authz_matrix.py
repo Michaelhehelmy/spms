@@ -64,17 +64,17 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/settings/custom_domains/add"): "unlock",
     ("POST", "/settings/custom_domains/remove"): "unlock",
     ("POST", "/settings/custom_domains/verify"): "unlock",
-    ("GET", "/settings/mfa"): "public",
-    ("GET", "/settings/rate-plans"): "public",
-    ("GET", "/settings/vouchers"): "public",
-    ("GET", "/settings/service-catalog"): "public",
-    ("GET", "/settings/packages"): "public",
+    ("GET", "/settings/mfa"): "unlock",
+    ("GET", "/settings/rate-plans"): "unlock",
+    ("GET", "/settings/vouchers"): "unlock",
+    ("GET", "/settings/service-catalog"): "unlock",
+    ("GET", "/settings/packages"): "unlock",
     ("GET", "/assistant"): "public",  # renders a locked page; its APIs are gated
     # ── Auth/bootstrap pages ────────────────────────────────────────────
     ("GET", "/unlock"): "public",
     ("GET", "/unlock/recovery"): "public",
     ("GET", "/setup"): "public",
-    ("GET", "/recovery-codes"): "public",
+    ("GET", "/recovery-codes"): "unlock",
     # ── Public storefront / tenant pages ────────────────────────────────
     ("GET", "/public"): "public",
     ("GET", "/public/rooms/{slug}"): "public",
@@ -319,6 +319,13 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/verify-email"): "public",
     ("GET", "/settings/payouts"): "unlock",
     ("POST", "/settings/payouts"): "unlock+permission:settings.manage",
+    ("GET", "/settings/high-risk"): "unlock",
+    ("POST", "/settings/high-risk/change-admin-email"): "unlock+permission:settings.manage",
+    ("POST", "/settings/high-risk/delete-tenant"): "unlock+permission:settings.manage",
+    ("POST", "/settings/high-risk/delete-admin-user"): "unlock+permission:settings.manage",
+    ("POST", "/settings/high-risk/rotate-api-key"): "unlock+permission:settings.manage",
+    ("POST", "/settings/high-risk/change-subscription-plan"): "unlock+permission:settings.manage",
+    ("POST", "/settings/high-risk/delete-all-data"): "unlock+permission:settings.manage",
 }
 
 

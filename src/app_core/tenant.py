@@ -2071,6 +2071,44 @@ def set_tenant_subscription(
     return _tenant_plan_payload(key, updated)
 
 
+def set_tenant_owner_email(
+    tenant_key: Any,
+    new_email: Any,
+    *,
+    actor: str = "",
+    sync_billing_email: bool = True,
+) -> dict[str, Any]:
+    """Change a tenant's admin/owner email in the control registry.
+
+    Updates ``metadata.owner_email`` (and, by default, the subscription
+    billing email so the two do not diverge). This is a high-risk control
+    plane change: web callers must re-verify the super password before
+    invoking it. Returns the updated registry row.
+    """
+    key = normalize_tenant_key(tenant_key, default="")
+    if not key:
+        raise ValueError("tenant_key is required")
+    email = str(new_email or "").strip().lower()
+    if not email or not _EMAIL_RE.fullmatch(email):
+        raise ValueError("A valid admin email is required.")
+    row = _control_tenant_record(key)
+    if row is None and key == DEFAULT_TENANT_ID:
+        ensure_default_tenant()
+        row = _control_tenant_record(key)
+    if row is None:
+        raise LookupError(f"Unknown tenant: {key!r}")
+    meta = dict(row.get("metadata") or {})
+    meta["owner_email"] = email
+    meta["admin_email_changed_at"] = _iso_now()
+    meta["admin_email_changed_by"] = str(actor or "")
+    if sync_billing_email:
+        _apply_subscription_update(meta, billing_email=email, actor=actor)
+    status = str(row.get("status") or TENANT_STATUS_ACTIVE)
+    updated = _update_control_tenant(key, status=status, metadata=meta)
+    logger.info("Tenant %s admin email changed by %s", key, actor or "")
+    return updated
+
+
 def tenant_usage(tenant_key: Any) -> dict[str, Any]:
     """Entitlement usage snapshot plus the current plan/limits for a tenant.
 

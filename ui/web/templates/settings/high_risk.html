@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>High-risk actions</h2>
+<p class="muted">These operations require an unlocked session <strong>and</strong> the super password entered in the form — the unlocked-session sentinel is never accepted. Payout destination changes (<a href="/settings/payouts">payout settings</a>) and seed import overwrite use the same re-prompt rule.</p>
+
+<div class="grid grid-2">
+  <div class="panel"><h3>Change admin email</h3>
+    <form method="post" action="/settings/high-risk/change-admin-email"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>Tenant slug<input name="tenant_slug" value="{{ current_tenant_slug }}" required/></label>
+      <label>New admin email<input type="email" name="new_email" required/></label>
+      <label>Super password<input type="password" name="password" required/></label>
+      <button class="warn" type="submit">Change admin email</button>
+    </form>
+  </div>
+
+  <div class="panel"><h3>Change subscription plan</h3>
+    <form method="post" action="/settings/high-risk/change-subscription-plan"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>Tenant slug<input name="tenant_slug" value="{{ current_tenant_slug }}" required/></label>
+      <label>Plan<select name="plan_name">{% for p in plans %}<option value="{{p}}">{{p}}</option>{% endfor %}</select></label>
+      <label>Reason (optional)<input name="reason"/></label>
+      <label>Super password<input type="password" name="password" required/></label>
+      <button class="warn" type="submit">Change plan</button>
+    </form>
+  </div>
+
+  <div class="panel"><h3>Rotate API key</h3>
+    <form method="post" action="/settings/high-risk/rotate-api-key"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>Setting<select name="key_name">{% for k in api_key_names %}<option value="{{k}}">{{k}}</option>{% endfor %}</select></label>
+      <label>New API key value<input type="password" name="new_api_key" required autocomplete="off"/></label>
+      <label>Super password<input type="password" name="password" required/></label>
+      <button class="warn" type="submit">Rotate API key</button>
+    </form>
+  </div>
+
+  <div class="panel"><h3>Delete/disable admin user</h3>
+    <form method="post" action="/settings/high-risk/delete-admin-user"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>User<select name="user_id">{% for u in users %}<option value="{{u.id}}">{{u.username}} ({{u.role}})</option>{% else %}<option value="">No users</option>{% endfor %}</select></label>
+      <label>Super password<input type="password" name="password" required/></label>
+      <button class="danger" type="submit">Delete/disable user</button>
+    </form>
+  </div>
+
+  <div class="panel"><h3>Delete tenant</h3>
+    <p class="muted">Exports an archive first, then deletes the registry row and tenant data directory.</p>
+    <form method="post" action="/settings/high-risk/delete-tenant"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>Tenant slug<input name="tenant_slug" required/></label>
+      <label>Confirmation (repeat slug)<input name="confirm" required/></label>
+      <label>Super password<input type="password" name="password" required/></label>
+      <button class="danger" type="submit">Delete tenant</button>
+    </form>
+  </div>
+
+  <div class="panel"><h3>Delete all operational data</h3>
+    <p class="muted">Backs up first, then deletes reservations, guests, rooms, inventory, payments and related operational data for this workspace. Settings, users and the tenant registry are preserved.</p>
+    <form method="post" action="/settings/high-risk/delete-all-data"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>Confirmation (<code>DELETE ALL DATA</code>)<input name="confirm" placeholder="DELETE ALL DATA" required/></label>
+      <label>Super password<input type="password" name="password" required/></label>
+      <button class="danger" type="submit">Delete all operational data</button>
+    </form>
+  </div>
+</div>
+
+<p style="margin-top:12px"><a href="/settings">← Back to Settings</a></p>
+{% endblock %}

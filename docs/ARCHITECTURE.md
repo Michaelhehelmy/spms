@@ -122,6 +122,52 @@ Design intent: keep business rules and data access centralized in `app_core` so 
 - **Install/update/ops:** scripts in `scripts/`, docs in `docs/`, CI in `.github/workflows/`.
 - **Native releases:** `docs/NATIVE_BUILDS.md`, `.github/workflows/release-native.yml`, landing page asset detection in `index.html`.
 
+## Tenant data boundary (control DB vs tenant DBs)
+
+- The **control DB** (default tenant file, `DB_PATH`) is the authoritative
+  tenant registry: `saas_tenants` + `tenant_aliases`. Lifecycle operations
+  that must be tenant-context independent (suspend/resume/offboard, owner
+  email, plan changes) read/write it directly by file path
+  (`tenant._control_tenant_record` / `_update_control_tenant`).
+- Each provisioned tenant has its own SQLite file at
+  `<DATA_DIR>/tenants/<slug>/property_manager.db` holding that tenant's
+  business data (rooms, reservations, payments, ledger, inventory, ...).
+  `db.effective_db_path()` routes by the request-scoped tenant context and,
+  in strict/cloud mode, refuses to fall back to the default DB for an
+  unprovisioned tenant.
+- `migrate()` creates the full schema (including `saas_*` scaffold tables)
+  in every DB file. Those per-DB registry tables are a compatibility
+  replica for scaffold code paths that query through the ambient
+  connection; they are **not** a second source of truth — registry writes
+  go through the control-DB helpers above, and business rows are always
+  scoped by the tenant DB file / `tenant_id`.
+
+## Currency
+
+- Amounts are stored as major-unit decimals (`REAL`, quantized to cents via
+  `app_core.domain.money` on service paths that compute money) and as
+  integer minor units (`*_cents`) where amounts cross the tenant/payment
+  boundary (`revenue_entries.amount_cents`, Paymob intentions/webhooks).
+- The tenant currency is the `currency` setting (default `EGP`); payment
+  settings, revenue, commission and payout rows carry their own `currency`
+  column defaulting to `EGP`. Multi-currency folios (mixed currencies on
+  one reservation) are not supported — a reservation's charges and payments
+  are assumed to share the tenant currency.
+
+## Time zones and business dates
+
+- Stay dates (`check_in_date`/`check_out_date`) are **property-local
+  calendar dates** (`YYYY-MM-DD`, no time zone conversion): a stay is the
+  nights between the two dates in the property's local calendar.
+- Audit/activity timestamps use SQLite `datetime('now','localtime')`, i.e.
+  the **server process local time**. Single-property deployments should run
+  the server with its system timezone set to the property timezone.
+  Day-boundary logic (arrivals/departures "today", night audit) compares
+  against that local date.
+- Normalized UTC storage is future work; until then, do not mix UTC and
+  local values in the same column, and set `TZ` on the host for hosted
+  multi-property deployments served from one process.
+
 ## Invariants to preserve
 - Shared backend source of truth in `app_core`
 - SQLite web runtime: `--workers 1`

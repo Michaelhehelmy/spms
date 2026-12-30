@@ -239,6 +239,7 @@ def test_rate_plans_and_health(client, monkeypatch):
     monkeypatch.setattr(
         sbr.services, "count_reservations_using_plan", lambda pid: (_ for _ in ()).throw(RuntimeError("x"))
     )
+    set_session(client, unlocked=True)
     r = client.get("/settings/rate-plans")
     assert r.status_code == 200
     monkeypatch.setattr(sbr.services, "count_reservations_using_plan", lambda pid: 3)

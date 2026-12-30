@@ -18,7 +18,10 @@ def _hosted_env(monkeypatch, *, demo: bool = True) -> None:
 
 
 def _provision(plan: str = "starter") -> dict:
-    return tenant.provision_tenant_data("sunrise-camp", name="Sunrise Camp", plan_name=plan)
+    result = tenant.provision_tenant_data("sunrise-camp", name="Sunrise Camp", plan_name=plan)
+    with tenant.tenant_context("sunrise-camp"):
+        services.set_super_password("testpass")
+    return result
 
 
 def test_payouts_page_requires_unlock(client, monkeypatch):
@@ -59,6 +62,7 @@ def test_payouts_update(client, monkeypatch):
             "destination_type": "bank",
             "details": json.dumps({"account": "123", "bank": "CIB"}),
             "currency": "EGP",
+            "password": "testpass",
         },
         headers=HOST_HEADERS,
         follow_redirects=False,
@@ -85,7 +89,7 @@ def test_payouts_update_extra_fields(client, monkeypatch):
 
     r = client.post(
         "/settings/payouts",
-        data={"csrf": csrf, "destination_type": "wallet", "account": "0100", "phone": "0100"},
+        data={"csrf": csrf, "destination_type": "wallet", "account": "0100", "phone": "0100", "password": "testpass"},
         headers=HOST_HEADERS,
         follow_redirects=False,
     )

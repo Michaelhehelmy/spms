@@ -13,7 +13,11 @@
   <meta name="mobile-web-app-capable" content="yes"/>
   <title>{{ title or brand_name }} — {{ brand_name }}</title>
   <link rel="canonical" href="{{ app_url(request.url.path, request) }}"/>
+  {% if request.url.path.startswith('/public') %}
+  <meta name="robots" content="index, follow"/>
+  {% else %}
   <meta name="robots" content="noindex, nofollow"/>
+  {% endif %}
   <link rel="manifest" href="/manifest.webmanifest"/>  {% if brand_favicon %}
   <link rel="icon" href="{{ brand_favicon }}"/>
   {% else %}

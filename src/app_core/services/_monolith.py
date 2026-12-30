@@ -344,10 +344,36 @@ def _seed_defaults():
     with db.transaction() as conn:
         for key, spec in SETTINGS_CATALOG.items():
             conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (key, spec[2]))
+        _seed_tenant_id = "local-default"
+        try:
+            from app_core.tenant import get_current_tenant_id as _seed_current_tenant
+
+            _seed_tenant_id = _seed_current_tenant() or _seed_tenant_id
+        except Exception:
+            pass
         for r in _SEED.get("rooms", []):
+            _seed_room_type = str(r.get("room_type") or "").strip() or "Standard Room"
+            _type_row = conn.execute(
+                "SELECT id FROM room_types WHERE name=? LIMIT 1", (_seed_room_type,)
+            ).fetchone()
+            if _type_row is None:
+                _type_cur = conn.execute(
+                    "INSERT INTO room_types (name, active, tenant_id) VALUES (?, 1, ?)",
+                    (_seed_room_type, _seed_tenant_id),
+                )
+                _seed_room_type_id = int(_type_cur.lastrowid)
+            else:
+                _seed_room_type_id = int(_type_row[0])
             conn.execute(
-                "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
-                (r["room_number"], r["room_type"], r["base_price"], r.get("housekeeping_status", "Clean")),
+                "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id, room_type_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    r["room_number"],
+                    _seed_room_type,
+                    r["base_price"],
+                    r.get("housekeeping_status", "Clean"),
+                    _seed_tenant_id,
+                    _seed_room_type_id,
+                ),
             )
         for p in _SEED.get("rate_plans", []):
             conn.execute(
@@ -579,6 +605,124 @@ def reset_to_defaults(password):
                 continue
             conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, spec[2]))
     _audit("settings_reset", "settings", "", "")
+
+
+def delete_all_operational_data(password, confirm_text):
+    """Delete all operational/business data for the current tenant workspace.
+
+    High-risk factory-clear operation. Requires an explicit super password
+    (the ``__session__`` sentinel is rejected) and the typed confirmation
+    ``DELETE ALL DATA``. A verified-style backup is taken first via
+    :func:`backup_now`; failure to back up aborts the deletion.
+
+    Scope: reservations and everything attached to them, guests, rooms and
+    room types, rate plans/rules, POS/inventory/batches/recipes/meals,
+    activities, services/packages/discounts, housekeeping/blocks, cash
+    shifts, night audits, expenses, ledger/payments, booking requests,
+    approvals, assistant operational tables, and this tenant's
+    revenue/commission/payout/subscription rows. Settings, users/roles,
+    password metadata, and the tenant registry are preserved so the install
+    stays administrable and can be re-seeded.
+    """
+    if password == "__session__":
+        raise PermissionError("Super password required to delete all operational data.")
+    _require_super_password(password)
+    if str(confirm_text or "").strip().upper() != "DELETE ALL DATA":
+        raise ValueError("Confirmation text must be exactly: DELETE ALL DATA")
+    backup_path = backup_now()
+    tenant_id = _current_tenant_id_safe()
+    # Children before parents (FK-safe order); self-referencing columns are
+    # nulled first so a single DELETE cannot trip NO-ACTION foreign keys.
+    ordered_tables = [
+        "assistant_pending_actions",
+        "assistant_action_executions",
+        "assistant_model_evals",
+        "assistant_model_jobs",
+        "assistant_session_memory",
+        "reservation_package_lines",
+        "reservation_packages",
+        "reservation_discounts",
+        "reservation_services",
+        "pos_tabs",
+        "revenue_entries",
+        "general_ledger",
+        "payments",
+        "booking_requests",
+        "housekeeping_tasks",
+        "room_blocks",
+        "cash_movements",
+        "cash_shifts",
+        "night_audit_runs",
+        "operational_expenses",
+        "reservation_group_members",
+        "reservation_groups",
+        "reservations",
+        "inventory_logs",
+        "inventory_batches",
+        "recipe_components",
+        "meal_ingredients",
+        "meals",
+        "inventory",
+        "package_items",
+        "packages",
+        "service_catalog",
+        "activities",
+        "rate_rules",
+        "rate_plans",
+        "discount_vouchers",
+        "expense_categories",
+        "rooms",
+        "room_types",
+        "guests",
+        "approvals",
+        "assistant_feedback",
+        "assistant_policy_audit",
+    ]
+    tenant_scoped_tables = [
+        "commission_invoices",
+        "payouts",
+        "tenant_subscriptions",
+        "tenant_payment_settings",
+    ]
+    deleted: dict[str, int] = {}
+    with db.transaction() as conn:
+        existing = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        if "general_ledger" in existing:
+            try:
+                conn.execute("UPDATE general_ledger SET reverses_id=NULL WHERE reverses_id IS NOT NULL")
+            except Exception:
+                pass
+        if "payments" in existing:
+            try:
+                conn.execute(
+                    "UPDATE payments SET refund_of_payment_id=NULL WHERE refund_of_payment_id IS NOT NULL"
+                )
+            except Exception:
+                pass
+        for table in ordered_tables:
+            if table not in existing:
+                continue
+            cur = conn.execute(f'DELETE FROM "{table}"')
+            deleted[table] = int(cur.rowcount or 0)
+        for table in tenant_scoped_tables:
+            if table not in existing:
+                continue
+            cols = {str(r[1]) for r in conn.execute(f'PRAGMA table_info("{table}")').fetchall()}
+            if "tenant_id" in cols:
+                cur = conn.execute(f'DELETE FROM "{table}" WHERE tenant_id=?', (tenant_id,))
+            else:
+                cur = conn.execute(f'DELETE FROM "{table}"')
+            deleted[table] = int(cur.rowcount or 0)
+        if "audit_log" in existing:
+            cur = conn.execute("DELETE FROM audit_log")
+            deleted["audit_log"] = int(cur.rowcount or 0)
+    _audit("operational_data_deleted", "db", tenant_id, f"backup={backup_path}")
+    return {"backup": backup_path, "deleted": deleted, "tenant_id": tenant_id}
 
 
 def export_settings_to_json():
@@ -2484,24 +2628,20 @@ def _quoted_room_nightly_rates(rooms, quoted_nightly_subtotal, nights):
     return rates
 
 
-def decide_booking_request(reference, approve, password):
-    _require_super_password(password)
+def _confirm_booking_request(reference):
+    """Create reservations for a pending booking request (internal).
+
+    Callers enforce authorization: staff approval goes through
+    :func:`decide_booking_request` (super password), while the public web
+    flow uses :func:`auto_confirm_booking_request` after availability,
+    Turnstile, and rate-limit checks.
+    """
     row = _booking_request_full(reference)
     if row is None:
         raise ValueError("Booking request not found.")
     if str(row.get("status") or "") != "pending":
         raise ValueError("Booking request was already decided.")
     decided_at = datetime.now().strftime(DATETIME_FMT)
-    if not approve:
-        with db.transaction() as conn:
-            cur = conn.execute(
-                "UPDATE booking_requests SET status='rejected', decided_at=? WHERE reference=? AND status='pending'",
-                (decided_at, reference),
-            )
-            if cur.rowcount == 0:
-                raise ValueError("Booking request was already decided.")
-        _audit("booking_request_reject", "booking_request", reference, "")
-        return _booking_request_full(reference)
 
     # ---- pre-flight (read-only) -------------------------------------------
     room_ids = []
@@ -2595,14 +2735,85 @@ def decide_booking_request(reference, approve, password):
     return _booking_request_full(reference)
 
 
+def decide_booking_request(reference, approve, password):
+    _require_super_password(password)
+    row = _booking_request_full(reference)
+    if row is None:
+        raise ValueError("Booking request not found.")
+    if str(row.get("status") or "") != "pending":
+        raise ValueError("Booking request was already decided.")
+    decided_at = datetime.now().strftime(DATETIME_FMT)
+    if not approve:
+        with db.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE booking_requests SET status='rejected', decided_at=? WHERE reference=? AND status='pending'",
+                (decided_at, reference),
+            )
+            if cur.rowcount == 0:
+                raise ValueError("Booking request was already decided.")
+        _audit("booking_request_reject", "booking_request", reference, "")
+        return _booking_request_full(reference)
+    return _confirm_booking_request(reference)
+
+
+def auto_confirm_booking_request(reference):
+    """Confirm a just-created public booking and email the guest.
+
+    This is the system path used by the public booking form: availability
+    was checked when the request was created, and confirmation re-checks it
+    transactionally before creating reservations. Email is best-effort and
+    never rolls back a confirmed reservation.
+    """
+    confirmed = _confirm_booking_request(reference)
+    try:
+        from app_core import emailer
+
+        emailer.notify_booking(confirmed)
+    except Exception:
+        pass
+    _audit(
+        "booking_request_auto_confirm",
+        "booking_request",
+        reference,
+        f"reservations={confirmed.get('reservation_ids') or []}",
+    )
+    return confirmed
+
+
 def cancel_booking_request(reference, phone):
-    """Guest-cancel a pending request (phone must match the request's phone)."""
+    """Guest-cancel a booking (phone must match the request's phone).
+
+    Pending requests cancel directly. Confirmed (auto-confirmed) bookings
+    cancel their still-Reserved, unpaid reservations; paid or in-house
+    bookings must be handled by staff so refunds/checkout stay supervised.
+    """
     row = _booking_request_full(reference)
     digits = _norm_phone(phone)
     if row is None or not digits or digits != _norm_phone(row.get("guest_phone")):
         raise ValueError("Booking not found for the given phone.")
-    if str(row.get("status") or "") != "pending":
-        raise ValueError("Only pending booking requests can be cancelled online.")
+    status = str(row.get("status") or "")
+    if status not in ("pending", "confirmed"):
+        raise ValueError("Only pending or confirmed bookings can be cancelled online.")
+    if status == "confirmed":
+        reservation_ids = []
+        for raw_id in row.get("reservation_ids") or []:
+            try:
+                reservation_ids.append(int(raw_id))
+            except Exception:
+                continue
+        for rid in reservation_ids:
+            res = db.connect().execute(
+                "SELECT status FROM reservations WHERE id=?", (rid,)
+            ).fetchone()
+            if res is not None and str(res["status"]) != "Reserved":
+                raise ValueError("Only confirmed bookings before check-in can be cancelled online.")
+            paid = db.connect().execute(
+                "SELECT 1 FROM payments WHERE reservation_id=? AND voided_at IS NULL LIMIT 1", (rid,)
+            ).fetchone()
+            if paid is not None:
+                raise ValueError("Paid bookings must be cancelled by the property.")
+        for rid in reservation_ids:
+            cancel_reservation(rid, password=None)
     decided_at = datetime.now().strftime(DATETIME_FMT)
     with db.transaction() as conn:
         conn.execute(
@@ -3645,6 +3856,8 @@ def update_reservation_status(rid, new_status, *, override=False, password=None)
             _audit("checkout_override", "reservation", rid, f"balance {bal}")
     with db.transaction() as conn:
         conn.execute("UPDATE reservations SET status=? WHERE id=?", (new_status, rid))
+        if new_status == "Checked In":
+            conn.execute("UPDATE rooms SET housekeeping_status='Occupied' WHERE id=?", (row["room_id"],))
         if new_status in ("Checked Out", "Cancelled", "No-Show"):
             conn.execute("UPDATE rooms SET housekeeping_status='Dirty' WHERE id=?", (row["room_id"],))
     _audit("reservation_status", "reservation", rid, f"{current} -> {new_status}")
@@ -4269,6 +4482,8 @@ def modify_reservation(
             raise
         if old_room_id != new_room_id:
             conn.execute("UPDATE rooms SET housekeeping_status='Dirty' WHERE id=?", (old_room_id,))
+            if old_status == "Checked In":
+                conn.execute("UPDATE rooms SET housekeeping_status='Occupied' WHERE id=?", (new_room_id,))
     _audit(
         "reservation_modify",
         "reservation",
@@ -10569,6 +10784,26 @@ def _inventory_movement_item_ids(conn):
     return {int(r[0]) for r in rows}
 
 
+def _ensure_seed_room_type(conn, room_type, tenant_id):
+    """Return an active room_type id for a seed/import room label."""
+    name = str(room_type or "").strip() or "Standard Room"
+    row = conn.execute(
+        "SELECT id, active FROM room_types WHERE name=? AND tenant_id=? LIMIT 1", (name, tenant_id)
+    ).fetchone()
+    if row is None:
+        row = conn.execute(
+            "SELECT id, active FROM room_types WHERE name=? LIMIT 1", (name,)
+        ).fetchone()
+    if row is not None:
+        if int(row[1] or 0) == 0:
+            raise ValueError("Room type is inactive.")
+        return int(row[0])
+    cur = conn.execute(
+        "INSERT INTO room_types (name, active, tenant_id) VALUES (?, 1, ?)", (name, tenant_id)
+    )
+    return int(cur.lastrowid)
+
+
 def _merge_seed_config_into_db(
     *,
     rooms,
@@ -10609,18 +10844,22 @@ def _merge_seed_config_into_db(
         "rate_rules_skipped": int(rate_rules_skipped or 0),
     }
     added_meal_ids = []
+    seed_tenant_id = _current_tenant_id_safe()
     with db.transaction() as conn:
-        # ── rooms: upsert by room_number (never delete) ──────────────────
+        # ── rooms: upsert by (tenant_id, room_number) (never delete) ─────
         for r in rooms:
+            room_type_id = _ensure_seed_room_type(conn, r["room_type"], seed_tenant_id)
             existing = conn.execute(
-                "SELECT id FROM rooms WHERE room_number=?", (r["room_number"],)
+                "SELECT id FROM rooms WHERE room_number=? AND tenant_id=?",
+                (r["room_number"], seed_tenant_id),
             ).fetchone()
             if existing is not None:
                 try:
                     conn.execute(
                         """UPDATE rooms SET room_type=?, base_price=?, housekeeping_status=?,
                                  description=?, capacity_guests=?, amenities=?, size_sqm=?, image_path=?,
-                                 gallery_json=?, sort_order=?, is_public=?, included_guests=?, extra_guest_price=?
+                                 gallery_json=?, sort_order=?, is_public=?, included_guests=?, extra_guest_price=?,
+                                 room_type_id=?
                            WHERE id=?""",
                         (
                             r["room_type"],
@@ -10636,13 +10875,14 @@ def _merge_seed_config_into_db(
                             r["is_public"],
                             r["included_guests"],
                             r["extra_guest_price"],
+                            room_type_id,
                             existing["id"],
                         ),
                     )
                 except Exception:
                     conn.execute(
-                        "UPDATE rooms SET room_type=?, base_price=?, housekeeping_status=? WHERE id=?",
-                        (r["room_type"], r["base_price"], r["housekeeping_status"], existing["id"]),
+                        "UPDATE rooms SET room_type=?, base_price=?, housekeeping_status=?, room_type_id=? WHERE id=?",
+                        (r["room_type"], r["base_price"], r["housekeeping_status"], room_type_id, existing["id"]),
                     )
                 stats["rooms_updated"] += 1
                 continue
@@ -10650,8 +10890,9 @@ def _merge_seed_config_into_db(
                 conn.execute(
                     """INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status,
                                           description, capacity_guests, amenities, size_sqm, image_path,
-                                          gallery_json, sort_order, is_public, included_guests, extra_guest_price)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                          gallery_json, sort_order, is_public, included_guests, extra_guest_price,
+                                          tenant_id, room_type_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         r["room_number"],
                         r["room_type"],
@@ -10667,12 +10908,14 @@ def _merge_seed_config_into_db(
                         r["is_public"],
                         r["included_guests"],
                         r["extra_guest_price"],
+                        seed_tenant_id,
+                        room_type_id,
                     ),
                 )
             except Exception:
                 conn.execute(
-                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
-                    (r["room_number"], r["room_type"], r["base_price"], r["housekeeping_status"]),
+                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id, room_type_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    (r["room_number"], r["room_type"], r["base_price"], r["housekeeping_status"], seed_tenant_id, room_type_id),
                 )
             stats["rooms_added"] += 1
 
@@ -11546,13 +11789,16 @@ def import_seed_config(filepath, password, confirm_text):
             except Exception:
                 pass
 
+            seed_tenant_id = _current_tenant_id_safe()
             for r in norm_rooms:
+                room_type_id = _ensure_seed_room_type(conn, r["room_type"], seed_tenant_id)
                 try:
                     conn.execute(
                         """INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status,
                                               description, capacity_guests, amenities, size_sqm, image_path,
-                                              gallery_json, sort_order, is_public, included_guests, extra_guest_price)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                              gallery_json, sort_order, is_public, included_guests, extra_guest_price,
+                                              tenant_id, room_type_id)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (
                             r["room_number"],
                             r["room_type"],
@@ -11568,12 +11814,14 @@ def import_seed_config(filepath, password, confirm_text):
                             r["is_public"],
                             r["included_guests"],
                             r["extra_guest_price"],
+                            seed_tenant_id,
+                            room_type_id,
                         ),
                     )
                 except Exception:
                     conn.execute(
-                        "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
-                        (r["room_number"], r["room_type"], r["base_price"], r["housekeeping_status"]),
+                        "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id, room_type_id) VALUES (?, ?, ?, ?, ?, ?)",
+                        (r["room_number"], r["room_type"], r["base_price"], r["housekeeping_status"], seed_tenant_id, room_type_id),
                     )
             plan_id_by_name = {}
             for pl in norm_plans:
@@ -11907,40 +12155,81 @@ def add_room(room_number, room_type="", base_price=0.0, housekeeping_status="Cle
     rn = str(room_number or "").strip()
     tid = type_id if type_id is not None else room_type_id
     rt = str(room_type or "").strip()
-    # Resolve room type from type_id when provided (preferred).
+    tenant_id = "local-default"
+    try:
+        from app_core.tenant import get_current_tenant_id
+
+        tenant_id = get_current_tenant_id() or "local-default"
+    except Exception:
+        pass
+
+    def _row_value(row, key, index, default=None):
+        try:
+            if hasattr(row, "keys") and key in row.keys():
+                return row[key]
+        except Exception:
+            pass
+        try:
+            return row[index]
+        except Exception:
+            return default
+
+    # Resolve room type from type_id when provided (preferred; the settings
+    # form always sends it). The type must exist, belong to this tenant (or
+    # the legacy default tenant), and be active.
     if tid not in (None, ""):
         try:
             tid_int = int(tid)
         except (TypeError, ValueError):
             raise ValueError("Room type is required.")
         rtype_row = db.connect().execute(
-            "SELECT id, name, active FROM room_types WHERE id=?", (tid_int,)
+            "SELECT id, name, active, tenant_id FROM room_types WHERE id=?", (tid_int,)
         ).fetchone()
         if rtype_row is None:
             raise ValueError("Room type is required.")
-        try:
-            if int(rtype_row["active"] if hasattr(rtype_row, "keys") else rtype_row[2]) == 0:
-                raise ValueError("Room type is inactive.")
-        except Exception:
-            pass
-        rt = str(rtype_row["name"] if hasattr(rtype_row, "keys") else rtype_row[1]).strip()
-        tid = tid_int
-    # Backward-compatible resolution: if only a string type is given, find or
-    # create the corresponding room_type row (backfill path). This keeps legacy
-    # callers and existing tests working while the form no longer sends free text.
-    if tid in (None, ""):
+        row_tenant = str(_row_value(rtype_row, "tenant_id", 3, "") or "").strip()
+        if row_tenant and row_tenant not in (str(tenant_id), "local-default"):
+            raise ValueError("Room type is required.")
+        if int(_row_value(rtype_row, "active", 2, 1) or 0) == 0:
+            raise ValueError("Room type is inactive.")
+        rt = str(_row_value(rtype_row, "name", 1, "") or "").strip()
         if not rt:
             raise ValueError("Room type is required.")
-        try:
-            existing_rt = db.connect().execute("SELECT id FROM room_types WHERE name=?", (rt,)).fetchone()
-            if existing_rt is None:
-                with db.transaction() as _c:
-                    _c.execute("INSERT OR IGNORE INTO room_types (name, active) VALUES (?, 1)", (rt,))
-                existing_rt = db.connect().execute("SELECT id FROM room_types WHERE name=?", (rt,)).fetchone()
-            if existing_rt is not None:
-                tid = int(existing_rt["id"] if hasattr(existing_rt, "keys") else existing_rt[0])
-        except Exception:
-            tid = None
+        tid = tid_int
+    else:
+        # Compatibility for programmatic/legacy callers that pass only the
+        # label: resolve the label to a real, active room_type row (creating
+        # it when absent) so the inserted room always carries a valid
+        # room_type_id. The web form no longer sends free text.
+        if not rt:
+            raise ValueError("Room type is required.")
+        existing_rt = db.connect().execute(
+            "SELECT id, name, active, tenant_id FROM room_types WHERE name=? AND tenant_id=? LIMIT 1",
+            (rt, tenant_id),
+        ).fetchone()
+        if existing_rt is None:
+            existing_rt = db.connect().execute(
+                "SELECT id, name, active, tenant_id FROM room_types WHERE name=? LIMIT 1", (rt,)
+            ).fetchone()
+        if existing_rt is not None:
+            if int(_row_value(existing_rt, "active", 2, 1) or 0) == 0:
+                raise ValueError("Room type is inactive.")
+            tid = int(_row_value(existing_rt, "id", 0))
+            rt = str(_row_value(existing_rt, "name", 1, rt) or rt).strip()
+        else:
+            with db.transaction() as _c:
+                _c.execute(
+                    "INSERT OR IGNORE INTO room_types (name, active, tenant_id) VALUES (?, 1, ?)",
+                    (rt, tenant_id),
+                )
+            created_rt = db.connect().execute(
+                "SELECT id FROM room_types WHERE name=? LIMIT 1", (rt,)
+            ).fetchone()
+            if created_rt is None:
+                raise ValueError("Room type is required.")
+            tid = int(_row_value(created_rt, "id", 0))
+    if tid in (None, ""):
+        raise ValueError("Room type is required.")
     if not rn:
         raise ValueError("Room number is required.")
     if not rt:
@@ -12004,52 +12293,21 @@ def add_room(room_number, room_type="", base_price=0.0, housekeeping_status="Cle
         pass
     try:
         with db.transaction() as conn:
-            cur = None
-            attempts = (
-                (
-                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id, capacity_guests, included_guests, extra_guest_price, room_type_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (rn, rt, price, status, tenant_id, cap_val if cap_val is not None else 2, inc_val, extra_val, tid),
-                ),
-                (
-                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id, capacity_guests, included_guests, extra_guest_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (rn, rt, price, status, tenant_id, cap_val if cap_val is not None else 2, inc_val, extra_val),
-                ),
-                (
-                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id) VALUES (?, ?, ?, ?, ?)",
-                    (rn, rt, price, status, tenant_id),
-                ),
-                (
-                    "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status) VALUES (?, ?, ?, ?)",
-                    (rn, rt, price, status),
-                ),
+            # Single canonical insert on the migrated schema. There are no
+            # weaker fallback INSERTs: a room is never created without its
+            # tenant, pricing columns, and room_type_id.
+            cur = conn.execute(
+                "INSERT INTO rooms (room_number, room_type, base_price, housekeeping_status, tenant_id, capacity_guests, included_guests, extra_guest_price, room_type_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (rn, rt, price, status, tenant_id, cap_val if cap_val is not None else 2, inc_val, extra_val, tid),
             )
-            last_exc = None
-            for sql, params in attempts:
-                try:
-                    cur = conn.execute(sql, params)
-                    last_exc = None
-                    break
-                except sqlite3.IntegrityError:
-                    raise
-                except Exception as exc:  # older schema without the new columns
-                    last_exc = exc
-                    continue
-            if cur is None:
-                raise last_exc if last_exc is not None else ValueError("Could not add room.")
-            # Apply capacity/included/extra on the legacy-schema fallback path
-            # only when those columns exist (best effort, never fails creation
-            # after the row exists on a fully migrated schema).
-            if cap_val is not None or inc_val is not None or extra_val:
-                try:
-                    conn.execute(
-                        "UPDATE rooms SET capacity_guests=?, included_guests=?, extra_guest_price=? WHERE id=?",
-                        (cap_val if cap_val is not None else 2, inc_val, extra_val, cur.lastrowid),
-                    )
-                except Exception:
-                    pass
             rid = cur.lastrowid
-    except sqlite3.IntegrityError:
-        raise ValueError(f"Room number already exists in this tenant: {rn}")
+    except sqlite3.IntegrityError as exc:
+        message = str(exc).lower()
+        if "rooms.room_number" in message or "unique" in message:
+            raise ValueError(f"Room number already exists in this tenant: {rn}") from exc
+        if "room_type_id" in message:
+            raise ValueError("Room type is required.") from exc
+        raise
     _audit("room_add", "room", str(rid), rn)
     return rid
 

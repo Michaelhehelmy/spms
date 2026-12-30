@@ -7,18 +7,21 @@ break inline scripts. /spms/*, /admin/*, checkout, unlock remain private no-stor
 Trade-off: / loses edge caching (SEO/lightness cost accepted).
 
 ## Unlock TTL
-Fixed TTL (Option B): unlock expires N minutes after the last password entry,
-regardless of activity. The expiry time is shown in the nav footer ("Unlocked until HH:MM").
+Sliding TTL: unlock expires N minutes after the last authenticated activity
+(`web_unlock_last` is touched on non-polling requests; `/assistant/state`
+polling does not slide it). The expiry time is shown in the nav footer
+("Unlocked until HH:MM"). Demo mode caps the configured timeout at 30 minutes.
 
 ## High-risk actions (re-prompt even when unlocked)
 change_admin_email, delete_tenant, change_payout_account, delete_admin_user,
 rotate_api_key, change_subscription_plan, delete_all_data, seed_import_overwrite
 
-Status: 2 of 8 wired (change_payout_account via payouts_update; seed_import_overwrite
-via seed/import). 6 pending — no dedicated web route with a password form exists for:
-change_admin_email, delete_tenant, delete_admin_user, rotate_api_key,
-change_subscription_plan, delete_all_data. These are admin-console operations gated
-by require_unlock; high-risk re-prompt not yet implemented for them.
+Status: all 8 wired. change_payout_account (POST /settings/payouts) and
+seed_import_overwrite (POST /settings/seed/import) require an explicit super
+password; the other six have dedicated password-form routes under
+/settings/high-risk/* (change-admin-email, delete-tenant, delete-admin-user,
+rotate-api-key, change-subscription-plan, delete-all-data), all enforced via
+deps.require_high_risk_password (the __session__ sentinel is rejected).
 Changing admin email, deleting a tenant, changing payout account, deleting/disabling another admin user,
 rotating API keys, changing subscription plan, deleting all data / backup restore, seed import overwrite.
 

@@ -126,6 +126,36 @@ def order_email_body(order: dict[str, Any], *, event: str = "confirmation") -> s
     return "\n".join(lines)
 
 
+def booking_email_body(booking: dict[str, Any]) -> str:
+    """Plain-text confirmation summary for a confirmed public booking."""
+    lines = [
+        f"Booking {booking.get('reference') or ''} confirmed",
+        f"Guest: {booking.get('guest_name') or ''}",
+        f"Check-in: {booking.get('check_in_date') or ''}",
+        f"Check-out: {booking.get('check_out_date') or ''}",
+        f"Nights: {booking.get('nights') or ''}",
+        f"Guests: {booking.get('guests') or ''}",
+        f"Rooms: {booking.get('rooms_count') or ''}",
+        f"Room type: {booking.get('room_type') or ''}",
+        f"Total: {_money(booking.get('total_amount'), str(booking.get('currency') or ''))}",
+        "",
+        "Please keep this reference for check-in. If you need changes, contact the property.",
+    ]
+    reservation_ids = booking.get("reservation_ids") or []
+    if reservation_ids:
+        lines.append(f"Reservation(s): {', '.join(str(x) for x in reservation_ids)}")
+    return "\n".join(lines)
+
+
+def notify_booking(booking: dict[str, Any]) -> dict[str, Any]:
+    """Email a guest their confirmed booking (no-op without address/config)."""
+    to = str((booking or {}).get("guest_email") or "").strip()
+    if not to:
+        return {"sent": False, "reason": "missing_recipient"}
+    subject = f"Booking {booking.get('reference') or ''} confirmed"
+    return send_email(to, subject, booking_email_body(booking))
+
+
 def notify_order(order: dict[str, Any], *, event: str = "confirmation") -> dict[str, Any]:
     """Email the order's customer about an event (no-op without an address/config)."""
     to = str((order or {}).get("customer_email") or "").strip()

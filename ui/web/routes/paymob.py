@@ -250,6 +250,28 @@ async def paymob_webhook(request: Request):
     if reservation_id is None:
         reservation_id = payload.get("reservation_id") or payload.get("reservationId")
 
+    booking_reference = (
+        meta.get("booking_reference")
+        or meta.get("bookingReference")
+        or payload.get("booking_reference")
+        or payload.get("bookingReference")
+    )
+    _raw_reservation_ids = meta.get("reservation_ids") or payload.get("reservation_ids")
+    reservation_ids: list[int] = []
+    if isinstance(_raw_reservation_ids, str) and _raw_reservation_ids.strip():
+        try:
+            _parsed_ids = json.loads(_raw_reservation_ids)
+        except Exception:
+            _parsed_ids = [p.strip() for p in _raw_reservation_ids.split(",") if p.strip()]
+        if isinstance(_parsed_ids, list):
+            _raw_reservation_ids = _parsed_ids
+    if isinstance(_raw_reservation_ids, list):
+        for _raw_id in _raw_reservation_ids:
+            try:
+                reservation_ids.append(int(_raw_id))
+            except Exception:
+                continue
+
     currency = str(obj.get("currency") or payload.get("currency") or "EGP").strip() or "EGP"
     tx_id = obj.get("id") or payload.get("id")
     success = obj.get("success")
@@ -272,18 +294,82 @@ async def paymob_webhook(request: Request):
                 )
             except Exception as exc:
                 logger.warning("paymob_webhook_set_order_payment_failed error=%s", exc)
-        elif reservation_id not in (None, ""):
-            try:
-                services.record_payment(
-                    int(reservation_id),
-                    amount_major if amount_major is not None else 0.0,
-                    "Paymob",
-                    currency=currency,
-                    reference=(str(tx_id) if tx_id not in (None, "") else ""),
-                    idempotency_key=(f"paymob-{tx_id}" if tx_id not in (None, "") else ""),
-                )
-            except Exception as exc:
-                logger.warning("paymob_webhook_record_payment_failed error=%s", exc)
+        elif reservation_id not in (None, "") or reservation_ids or booking_reference:
+            target_ids: list[int] = list(reservation_ids)
+            if booking_reference and not target_ids:
+                try:
+                    _full_booking = None
+                    _full_fn = getattr(services, "_booking_request_full", None)
+                    if callable(_full_fn):
+                        _full_booking = _full_fn(str(booking_reference))
+                    if _full_booking and str(_full_booking.get("status") or "") == "pending":
+                        services.auto_confirm_booking_request(str(booking_reference))
+                        if callable(_full_fn):
+                            _full_booking = _full_fn(str(booking_reference))
+                    for _rid in ((_full_booking or {}).get("reservation_ids") or []):
+                        try:
+                            target_ids.append(int(_rid))
+                        except Exception:
+                            continue
+                except Exception as exc:
+                    logger.warning("paymob_webhook_booking_resolve_failed error=%s", exc)
+            if not target_ids and reservation_id not in (None, ""):
+                try:
+                    target_ids = [int(reservation_id)]
+                except Exception:
+                    target_ids = []
+            if len(target_ids) <= 1:
+                if not target_ids:
+                    return
+                try:
+                    services.record_payment(
+                        int(target_ids[0]),
+                        amount_major if amount_major is not None else 0.0,
+                        "Paymob",
+                        currency=currency,
+                        reference=(str(tx_id) if tx_id not in (None, "") else ""),
+                        idempotency_key=(f"paymob-{tx_id}" if tx_id not in (None, "") else ""),
+                    )
+                except Exception as exc:
+                    logger.warning("paymob_webhook_record_payment_failed error=%s", exc)
+                return
+            # Multi-reservation booking: allocate in minor units proportionally
+            # to each folio's charges so the total recorded equals the webhook
+            # amount and replays stay idempotent per reservation.
+            total_for_split = amount_major if amount_major is not None else 0.0
+            amount_cents_total = int(round(float(total_for_split or 0) * 100))
+            weights: list[float] = []
+            for _rid in target_ids:
+                try:
+                    _bd = services.get_balance_breakdown(int(_rid)) or {}
+                    weights.append(max(0.0, float(_bd.get("total_charges") or 0)))
+                except Exception:
+                    weights.append(0.0)
+            weight_total = sum(weights)
+            remaining_cents = amount_cents_total
+            for idx, _rid in enumerate(target_ids):
+                if idx == len(target_ids) - 1:
+                    cents = remaining_cents
+                elif weight_total > 0:
+                    cents = int(amount_cents_total * weights[idx] / weight_total)
+                else:
+                    cents = amount_cents_total // len(target_ids)
+                remaining_cents -= cents
+                if cents <= 0:
+                    continue
+                try:
+                    services.record_payment(
+                        int(_rid),
+                        cents / 100.0,
+                        "Paymob",
+                        currency=currency,
+                        reference=(str(tx_id) if tx_id not in (None, "") else ""),
+                        idempotency_key=(
+                            f"paymob-{tx_id}-{int(_rid)}" if tx_id not in (None, "") else ""
+                        ),
+                    )
+                except Exception as exc:
+                    logger.warning("paymob_webhook_record_payment_failed error=%s", exc)
 
     # Only record on successful (or unspecified) transaction status.
     if success is False:

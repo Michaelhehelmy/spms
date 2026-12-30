@@ -54,11 +54,11 @@
       <a class="btn" href="https://wa.me/{{ property.whatsapp | replace('+','') | replace(' ','') }}?text={{ wa_text|urlencode }}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-chat"/></svg> WhatsApp</a>
       {% endif %}
       <a class="btn ghost" href="/public/booking/{{ booking.reference }}.ics?phone={{ booking.guest_phone|urlencode }}"><svg class="ic" aria-hidden="true"><use href="/static/icons.svg#i-download"/></svg> Add to calendar</a>
-      {% if booking.status == 'pending' %}
+      {% if booking.status in ('pending', 'confirmed') %}
       <form method="post" action="/public/booking/{{ booking.reference }}/cancel" style="margin:0">
         <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
         <input type="hidden" name="phone" value="{{ booking.guest_phone }}"/>
-        <button class="btn warn-ghost" type="submit" data-confirm-click="Cancel this booking request?">Cancel request</button>
+        <button class="btn warn-ghost" type="submit" data-confirm-click="Cancel this booking?">Cancel booking</button>
       </form>
       {% endif %}
     </div>

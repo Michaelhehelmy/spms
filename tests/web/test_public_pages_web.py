@@ -138,7 +138,7 @@ def test_public_booking_flow_and_manager_inbox(client):
     status_page = client.get(loc)
     assert status_page.status_code == 200
     assert ref in status_page.text
-    assert "pending" in status_page.text.lower()
+    assert "confirmed" in status_page.text.lower()
     # Receipt WhatsApp link carries the full reservation in its message text.
     assert "wa.me/201002003000?text=" in status_page.text
     assert "2027-06-01" in status_page.text and "2027-06-03" in status_page.text
