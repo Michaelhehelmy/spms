@@ -1440,6 +1440,20 @@ async def room_add(request: Request):
         return r
 
 
+@router.post("/settings/rooms/{room_id}/edit")
+async def room_edit(request: Request, room_id: int):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        services.update_room_price(room_id, float(form.get("base_price") or 0), deps.service_password(request, form, allow_session_sentinel=True))
+        services.update_room_type(room_id, form_str(form, "room_type", ""), deps.service_password(request, form, allow_session_sentinel=True))
+        deps.add_flash(request, "Room updated.", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings?tab=rooms")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.post("/settings/rooms/{room_id}/delete")
 async def room_delete(request: Request, room_id: int):
     form = await deps.require_unlocked_form(request, permission="settings.manage")

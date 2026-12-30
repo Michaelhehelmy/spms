@@ -282,6 +282,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/settings/room-types/add"): "unlock+permission:settings.manage",
     ("POST", "/settings/room-types/{type_id}/delete"): "unlock+permission:settings.manage",
     ("POST", "/settings/rooms/add"): "unlock+permission:settings.manage",
+    ("POST", "/settings/rooms/{room_id}/edit"): "unlock+permission:settings.manage",
     ("POST", "/settings/rooms/{room_id}/delete"): "unlock+permission:settings.manage",
     ("POST", "/settings/rooms/{room_id}/public"): "unlock+permission:settings.manage",
     ("POST", "/settings/test-label"): "unlock+permission:settings.manage",

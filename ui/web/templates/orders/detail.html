@@ -2,6 +2,7 @@
 {% from "partials/ui.html" import page_header %}
 {% block content %}
 {{ page_header('Order ' ~ order.order_number, 'Status: ' ~ order.order_status ~ ' · Fulfillment: ' ~ order.fulfillment_type) }}
+{% from "partials/breadcrumbs.html" import breadcrumbs %}{{ breadcrumbs([('Orders', '/orders'), (order.order_number, '')]) }}
 <p><a href="/orders">← All orders</a></p>
 <div class="grid grid-2" style="align-items:start">
   <div class="panel">

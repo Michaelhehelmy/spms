@@ -36,7 +36,9 @@
     </form>
   </div>
   <div class="panel"><h3>Recent expenses</h3>
-    <div class="table-scroll"><table><tr><th>ID</th><th>Date</th><th>Cat</th><th>Param</th><th>Net</th><th></th></tr>
+    {% from "partials/empty_state.html" import empty_state %}
+  {% if not expenses %}{{ empty_state("No expenses yet.", "/accounting", "Record your first expense") }}{% endif %}
+  <div class="table-scroll"><table><tr><th>ID</th><th>Date</th><th>Cat</th><th>Param</th><th>Net</th><th></th></tr>
     {% for e in expenses %}<tr><td>{{e['id']}}</td><td>{{e['at']}}</td><td>{{e['category_name']}}</td><td>{{e['parameter_name']}}</td><td>{{e['net_amount']}}</td>
       <td><form method="post" action="/accounting/expense/{{e['id']}}/void" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Pwd" style="width:90px"/><button class="err">Void</button></form></td></tr>
     {% else %}<tr><td colspan="6" class="muted">None</td></tr>{% endfor %}</table></div>
