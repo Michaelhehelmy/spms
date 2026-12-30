@@ -25,7 +25,9 @@
     <button>Filter</button>
   </form>
   <div class="table-wrap">
-    <div class="table-scroll"><table>
+    {% from "partials/empty_state.html" import empty_state %}
+  {% if not orders %}{{ empty_state("No orders yet.", "/orders", "View storefront") }}{% endif %}
+  <div class="table-scroll"><table>
       <tr><th>#</th><th>Order</th><th>Customer</th><th>Status</th><th>Fulfillment</th><th>Total</th><th>Created</th></tr>
       {% for o in orders %}
       <tr>

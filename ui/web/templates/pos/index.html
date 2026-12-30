@@ -2,6 +2,7 @@
 {% from "partials/ui.html" import page_header, subtabs %}
 {% block content %}
 {{ page_header('POS / Inventory', 'Simple sub-tabs for sales, inventory, batches/traceability, meals, activities, and history. Reservation POS posts to folio immediately; walk-in cart commits atomically.') }}
+{% from "partials/breadcrumbs.html" import breadcrumbs %}{{ breadcrumbs([('POS', '/pos')]) }}
 {{ subtabs([
   {'key':'sell','href':'/pos?tab=sell','label':'Sell'},
   {'key':'inventory','href':'/pos?tab=inventory','label':'Inventory'},

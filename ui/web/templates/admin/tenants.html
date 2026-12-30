@@ -10,7 +10,9 @@
 
 <div class="panel">
   <div class="table-wrap">
-    <div class="table-scroll"><table class="data-table">
+    {% from "partials/empty_state.html" import empty_state %}
+  {% if not tenants %}{{ empty_state("No tenants yet.", "/admin/tenants", "Create tenant") }}{% endif %}
+  <div class="table-scroll"><table class="data-table">
       <thead>
         <tr>
           <th>Tenant</th>

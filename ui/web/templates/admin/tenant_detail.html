@@ -1,6 +1,7 @@
 {% extends "admin/base_admin.html" %}
 {% block heading %}Tenant <code>{{ tenant_key }}</code>{% endblock %}
 {% block content %}
+{% from "partials/breadcrumbs.html" import breadcrumbs %}{{ breadcrumbs([('Admin', '/admin'), ('Tenants', '/admin/tenants'), (tenant_key, '')]) }}
 {% set plan = plan_info.plan or {} %}
 {% set sub = plan_info.subscription or {} %}
 {% set usage = usage_info.usage or {} %}

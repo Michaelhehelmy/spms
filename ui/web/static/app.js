@@ -70,6 +70,11 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') closeNav();
     });
+    // Track focus trigger for modals
+    document.addEventListener('click', function (e) {
+      var trigger = e.target && e.target.closest ? e.target.closest('[data-modal-trigger]') : null;
+      if (trigger) trigger._modalTrigger = true;
+    }, true);
     document.addEventListener('keydown', function (e) {
       var modal = document.querySelector('[role="dialog"]:not([hidden])');
       if (!modal || e.key !== 'Tab') return;
