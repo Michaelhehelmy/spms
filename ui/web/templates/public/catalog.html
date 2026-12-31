@@ -31,7 +31,7 @@
       <article class="public-card">
         <a class="room-link" href="/public/catalog/{{ p.id }}">
           <div class="media">
-            {% if p.image_path %}<img src="/media/{{ p.image_path }}" alt="{{ p.name }}" loading="lazy"/>{% else %}{{ (p.category or p.type or 'Item')[:18] }}{% endif %}
+            {% if p.image_path %}<img src="/media/{{ p.image_path }}" alt="{{ p.name }}" loading="lazy" width="800" height="600"/>{% else %}{{ (p.category or p.type or 'Item')[:18] }}{% endif %}
           </div>
           <div class="pad">
             <h3>{{ p.name }}</h3>

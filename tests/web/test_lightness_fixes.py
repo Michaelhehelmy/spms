@@ -78,6 +78,30 @@ def test_sw_core_assets_cache_eligible_and_versioned():
     assert "responseIsPrivate" in sw
 
 
+# MOB-6: every template <img> carries width/height (CLS guard).
+def test_all_template_images_have_dimensions():
+    import re
+
+    missing = []
+    for tpl in (ROOT / "ui" / "web" / "templates").rglob("*.html"):
+        for i, line in enumerate(tpl.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            if "<img" in line and "width=" not in line:
+                missing.append(f"{tpl.relative_to(ROOT)}:{i}")
+    assert not missing, missing
+
+
+# LT-6 (option C): widget lazy-loaded via launcher on app pages; eager on /assistant.
+def test_widget_lazy_on_app_pages_eager_on_assistant(client):
+    page = client.get("/reservations")
+    assert page.status_code == 200
+    assert "pm-aw-launcher" in page.text
+    assert 'src="/static/assistant_widget.js"' not in page.text
+
+    assistant = client.get("/assistant")
+    assert assistant.status_code == 200
+    assert 'src="/static/assistant_widget.js"' in assistant.text
+
+
 # LT-3: font preloads (max 2, crossorigin, same-origin paths).
 def test_font_preloads_present():
     for rel in ("ui/web/templates/base.html", "ui/web/templates/public/_head.html"):

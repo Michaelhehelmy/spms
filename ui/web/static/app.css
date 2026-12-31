@@ -226,6 +226,7 @@ form.is-submitting button[type=submit],form.is-submitting input[type=submit]{poi
 /* Assistant widget */
 .pm-aw{position:fixed;right:16px;bottom:16px;z-index:9999;font:14px/1.4 var(--font)}
 .pm-aw-fab{background:var(--accent);color:#fff;border:none;border-radius:999px;padding:10px 14px;box-shadow:var(--shadow);cursor:pointer}
+.pm-aw-launcher{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0));z-index:9999;background:var(--accent);color:#fff;border:none;border-radius:999px;padding:10px 14px;min-height:44px;box-shadow:var(--shadow);cursor:pointer;font:inherit}
 .pm-aw-panel{display:none;width:min(420px,calc(100vw - 24px));height:min(70vh,640px);background:var(--surface);color:var(--text);border:1px solid var(--line-strong);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;margin-top:10px}
 .pm-aw.open .pm-aw-panel{display:flex;flex-direction:column}
 .pm-aw.open .pm-aw-fab{display:none}

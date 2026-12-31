@@ -8,7 +8,8 @@
   <meta property="og:title" content="{{ title }}"/>
   <meta property="og:description" content="{{ meta_description|default(property.tagline) }}"/>
   {% if canonical_url %}<meta property="og:url" content="{{ canonical_url }}"/>{% endif %}
-  {% if hero_image and canonical_base %}<meta property="og:image" content="{{ canonical_base }}/media/{{ hero_image }}"/>{% endif %}
+  {% if hero_image and canonical_base %}<meta property="og:image" content="{{ canonical_base }}/media/{{ hero_image }}"/>
+  <link rel="preload" as="image" href="{{ canonical_base }}/media/{{ hero_image }}" fetchpriority="high"/>{% endif %}
   <meta name="twitter:card" content="summary_large_image"/>
   <link rel="preload" as="font" type="font/woff2" href="/static/fonts/inter.woff2" crossorigin/>
   <link rel="preload" as="font" type="font/woff2" href="/static/fonts/fraunces.woff2" crossorigin/>

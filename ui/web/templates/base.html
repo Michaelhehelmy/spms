@@ -29,11 +29,27 @@
   <link rel="preload" as="font" type="font/woff2" href="/static/fonts/fraunces.woff2" crossorigin/>
   <link rel="stylesheet" href="/static/app.css"/>
   <script nonce="{{ request.state.csp_nonce }}" src="/static/app.js" defer></script>
-  {% if not request.url.path.startswith('/public') %}
-  <script nonce="{{ request.state.csp_nonce }}" src="/static/assistant_widget.js" defer></script>
-  {% endif %}
   {% if request.url.path.startswith('/assistant') %}
+  <script nonce="{{ request.state.csp_nonce }}" src="/static/assistant_widget.js" defer></script>
   <script nonce="{{ request.state.csp_nonce }}" src="/static/htmx.min.js" integrity="sha384-ujb1lZYygJmzgSwoxRggbCHcjc0rB2XoQrxeTUQyRjrOnlCoYta87iKBWq3EsdM2" crossorigin="anonymous"></script>
+  {% elif not request.url.path.startswith('/public') %}
+  {# Lazy widget (LT-6 option C): launcher now, widget script on click/idle. #}
+  <button id="pm-aw-launcher" class="pm-aw-launcher" type="button" aria-label="Open assistant">💬 Assistant</button>
+  <script nonce="{{ request.state.csp_nonce }}">
+  (function(){
+    var loaded=false;
+    function load(){
+      if(loaded) return; loaded=true;
+      var s=document.createElement('script'); s.src='/static/assistant_widget.js'; s.defer=true;
+      document.head.appendChild(s);
+      var b=document.getElementById('pm-aw-launcher'); if(b) b.remove();
+    }
+    var btn=document.getElementById('pm-aw-launcher');
+    if(btn) btn.addEventListener('click', load);
+    if('requestIdleCallback' in window){ window.requestIdleCallback(load, {timeout: 1500}); }
+    else { window.addEventListener('load', function(){ setTimeout(load, 1200); }); }
+  })();
+  </script>
   {% endif %}
 </head>
 <body>
@@ -48,7 +64,7 @@
   <div class="sidebar-overlay" id="sidebar-overlay" aria-hidden="true"></div>
   <nav class="sidebar" id="sidebar" aria-label="Primary navigation">
     <div class="brand">
-      {% if brand_logo %}<img class="brand-mark brand-logo-img" src="{{ brand_logo }}" alt="{{ brand_name }} logo"/>{% else %}<div class="brand-mark" aria-hidden="true">SP</div>{% endif %}
+      {% if brand_logo %}<img class="brand-mark brand-logo-img" src="{{ brand_logo }}" alt="{{ brand_name }} logo" width="34" height="34"/>{% else %}<div class="brand-mark" aria-hidden="true">SP</div>{% endif %}
       <div>
         <h1>{{ brand_name }}</h1>
       </div>

@@ -24,7 +24,7 @@
 <div class="public-wrap">
   <p><a href="/public">← {{ property.name }}</a></p>
   {% if hero_image %}
-  <div class="public-hero-bg"><img class="hero-img" src="/media/{{ hero_image }}" alt="{{ room_type.room_type }}" fetchpriority="high"/></div>
+  <div class="public-hero-bg"><img class="hero-img" src="/media/{{ hero_image }}" alt="{{ room_type.room_type }}" fetchpriority="high" width="1600" height="900"/></div>
   {% endif %}
   <h1 style="font-size:clamp(1.7rem,5vw,2.4rem)">{{ room_type.room_type }}</h1>
   {% if room_type.description %}<p style="font-size:1.05rem">{{ room_type.description }}</p>{% endif %}
@@ -47,7 +47,7 @@
     <h2>Gallery</h2>
     <div class="public-grid">
       {% for img in gallery_images %}
-      <article class="public-card reveal"><div class="media"><img src="/media/{{ img }}?size=card" alt="{{ room_type.room_type }}" loading="lazy" decoding="async"/></div></article>
+      <article class="public-card reveal"><div class="media"><img src="/media/{{ img }}?size=card" alt="{{ room_type.room_type }}" loading="lazy" decoding="async" width="800" height="600"/></div></article>
       {% endfor %}
     </div>
   </section>

@@ -12,14 +12,14 @@
       <div>
         <div class="public-card" style="max-width:100%">
           <div class="media" style="aspect-ratio:16/10">
-            {% if product.image_path %}<img src="/media/{{ product.image_path }}" alt="{{ product.name }}"/>{% else %}{{ product.name }}{% endif %}
+            {% if product.image_path %}<img src="/media/{{ product.image_path }}" alt="{{ product.name }}" width="800" height="500"/>{% else %}{{ product.name }}{% endif %}
           </div>
         </div>
         {% if product.description %}<p style="margin-top:14px">{{ product.description }}</p>{% endif %}
         {% if product.gallery %}
         <h3>Gallery</h3>
         <div class="public-grid" style="grid-template-columns:repeat(auto-fill,minmax(140px,1fr))">
-          {% for key in product.gallery %}<img src="/media/{{ key }}" alt="{{ product.name }} photo {{ loop.index }}" loading="lazy" style="width:100%;border-radius:12px;object-fit:cover;aspect-ratio:4/3"/>{% endfor %}
+          {% for key in product.gallery %}<img src="/media/{{ key }}" alt="{{ product.name }} photo {{ loop.index }}" loading="lazy" width="800" height="600" style="width:100%;border-radius:12px;object-fit:cover;aspect-ratio:4/3"/>{% endfor %}
         </div>
         {% endif %}
         {% if params %}

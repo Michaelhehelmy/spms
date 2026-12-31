@@ -48,7 +48,7 @@
 <div class="public-wrap">
   <header class="public-hero{% if hero_image %} has-photo{% endif %}">
     {% if hero_image %}
-    <div class="public-hero-bg"><img class="hero-img" src="/media/{{ hero_image }}?size=hero" alt="{{ property.name }}" fetchpriority="high"/></div>
+    <div class="public-hero-bg"><img class="hero-img" src="/media/{{ hero_image }}?size=hero" alt="{{ property.name }}" fetchpriority="high" width="1600" height="900"/></div>
     {% endif %}
     <div class="hero-overlay">
       <h1>{{ property.name }}</h1>
@@ -83,7 +83,7 @@
       <article class="public-card reveal">
         <div class="media">
           <a class="room-link" href="/public/rooms/{{ rt.slug }}" aria-label="{{ rt.room_type }} details">
-          {% if rt.image_path %}<img src="/media/{{ rt.image_path }}" alt="{{ rt.room_type }}" loading="{{ 'eager' if loop.index0 == 0 else 'lazy' }}" decoding="async"/>{% else %}<span aria-hidden="true">{{ rt.room_type[:1] }}</span>{% endif %}
+          {% if rt.image_path %}<img src="/media/{{ rt.image_path }}" alt="{{ rt.room_type }}" loading="{{ 'eager' if loop.index0 == 0 else 'lazy' }}" decoding="async" width="800" height="600"/>{% else %}<span aria-hidden="true">{{ rt.room_type[:1] }}</span>{% endif %}
           </a>
         </div>
         <div class="pad">
@@ -111,7 +111,7 @@
     <h2>Gallery</h2>
     <div class="public-grid">
       {% for img in gallery_images %}
-      <article class="public-card reveal"><div class="media"><img src="/media/{{ img }}?size=card" alt="{{ property.name }}" loading="lazy" decoding="async"/></div></article>
+      <article class="public-card reveal"><div class="media"><img src="/media/{{ img }}?size=card" alt="{{ property.name }}" loading="lazy" decoding="async" width="800" height="600"/></div></article>
       {% endfor %}
     </div>
   </section>
@@ -123,7 +123,7 @@
     <div class="public-grid">
       {% for o in offers.packages %}
       <article class="public-card reveal">
-        <div class="media">{% if o.image_path %}<img src="/media/{{ o.image_path }}?size=card" alt="{{ o.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ o.name[:1] }}</span>{% endif %}</div>
+        <div class="media">{% if o.image_path %}<img src="/media/{{ o.image_path }}?size=card" alt="{{ o.name }}" loading="lazy" decoding="async" width="800" height="600"/>{% else %}<span aria-hidden="true">{{ o.name[:1] }}</span>{% endif %}</div>
         <div class="pad"><h3>{{ o.name }}</h3>{% if o.description %}<p>{{ o.description }}</p>{% endif %}
         {% if o['items'] %}<p class="muted">{% for i in o['items'] %}{{ i.name }}{% if i.quantity and i.quantity != 1 %} ×{{ i.quantity }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
         <div class="spacer"></div><p class="public-price">{{ "%.2f"|format(o.estimated_total or 0) }} {{ property.currency }}</p></div>
@@ -131,7 +131,7 @@
       {% endfor %}
       {% for o in offers.services %}
       <article class="public-card reveal">
-        <div class="media">{% if o.image_path %}<img src="/media/{{ o.image_path }}?size=card" alt="{{ o.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ o.name[:1] }}</span>{% endif %}</div>
+        <div class="media">{% if o.image_path %}<img src="/media/{{ o.image_path }}?size=card" alt="{{ o.name }}" loading="lazy" decoding="async" width="800" height="600"/>{% else %}<span aria-hidden="true">{{ o.name[:1] }}</span>{% endif %}</div>
         <div class="pad"><h3>{{ o.name }}</h3>{% if o.description %}<p>{{ o.description }}</p>{% endif %}<div class="spacer"></div><p class="public-price">{{ "%.2f"|format(o.unit_price or 0) }} {{ property.currency }}</p></div>
       </article>
       {% endfor %}
@@ -224,7 +224,7 @@
       {% for m in menu_meals %}
       <article class="public-card reveal">
         <div class="media">
-          {% if m.image_path %}<img src="/media/{{ m.image_path }}" alt="{{ m.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ m.name[:1] }}</span>{% endif %}
+          {% if m.image_path %}<img src="/media/{{ m.image_path }}" alt="{{ m.name }}" loading="lazy" decoding="async" width="800" height="600"/>{% else %}<span aria-hidden="true">{{ m.name[:1] }}</span>{% endif %}
         </div>
         <div class="pad"><h3>{{ m.name }}</h3>{% if m.description %}<p>{{ m.description }}</p>{% endif %}<div class="spacer"></div><p class="public-price">{{ "%.2f"|format(m.selling_price or 0) }} {{ property.currency }}</p></div>
       </article>
@@ -232,7 +232,7 @@
       {% for i in menu_items %}
       <article class="public-card reveal">
         <div class="media">
-          {% if i.image_path %}<img src="/media/{{ i.image_path }}" alt="{{ i.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ i.name[:1] }}</span>{% endif %}
+          {% if i.image_path %}<img src="/media/{{ i.image_path }}" alt="{{ i.name }}" loading="lazy" decoding="async" width="800" height="600"/>{% else %}<span aria-hidden="true">{{ i.name[:1] }}</span>{% endif %}
         </div>
         <div class="pad"><h3>{{ i.name }}</h3>{% if i.description %}<p>{{ i.description }}</p>{% endif %}<div class="spacer"></div><p class="public-price">{{ "%.2f"|format(i.selling_price or 0) }} {{ property.currency }}</p>{% if not i.available %}<p class="avail-no">Currently unavailable</p>{% else %}<p class="avail-ok">Available</p>{% endif %}</div>
       </article>
@@ -248,7 +248,7 @@
       {% for a in activities %}
       <article class="public-card reveal">
         <div class="media">
-          {% if a.image_path %}<img src="/media/{{ a.image_path }}" alt="{{ a.name }}" loading="lazy" decoding="async"/>{% else %}<span aria-hidden="true">{{ a.name[:1] }}</span>{% endif %}
+          {% if a.image_path %}<img src="/media/{{ a.image_path }}" alt="{{ a.name }}" loading="lazy" decoding="async" width="800" height="600"/>{% else %}<span aria-hidden="true">{{ a.name[:1] }}</span>{% endif %}
         </div>
         <div class="pad"><h3>{{ a.name }}</h3>{% if a.description %}<p>{{ a.description }}</p>{% endif %}<div class="spacer"></div><p class="public-price">{{ "%.2f"|format(a.unit_price or 0) }} {{ property.currency }}</p></div>
       </article>
