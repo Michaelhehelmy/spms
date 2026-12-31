@@ -25,6 +25,8 @@
   <link rel="icon" type="image/png" href="/static/icons/favicon-32.png"/>
   {% endif %}
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png"/>
+  <link rel="preload" as="font" type="font/woff2" href="/static/fonts/inter.woff2" crossorigin/>
+  <link rel="preload" as="font" type="font/woff2" href="/static/fonts/fraunces.woff2" crossorigin/>
   <link rel="stylesheet" href="/static/app.css"/>
   <script nonce="{{ request.state.csp_nonce }}" src="/static/app.js" defer></script>
   {% if not request.url.path.startswith('/public') %}

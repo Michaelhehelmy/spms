@@ -1,8 +1,8 @@
 /* SPMS Admin UI - one-file smart stylesheet
    1. Tokens  2. Base/Reset  3. Layout  4. Components  5. Assistant  6. Utilities  7. Responsive */
 /* Self-hosted fonts (subset woff2, latin): Fraunces display + Inter body. */
-@font-face{font-family:"Fraunces";src:url("/static/fonts/fraunces.woff2") format("woff2");font-weight:300 900;font-style:normal;font-display:swap}
-@font-face{font-family:"Inter";src:url("/static/fonts/inter.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Fraunces";src:url("/static/fonts/fraunces.woff2") format("woff2");font-weight:300 900;font-style:normal;font-display:swap;unicode-range:U+0000-00FF,U+0100-017F,U+2000-206F,U+20A0-20BF}
+@font-face{font-family:"Inter";src:url("/static/fonts/inter.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap;unicode-range:U+0000-00FF,U+0100-017F,U+2000-206F,U+20A0-20BF}
 :root{
   color-scheme:dark;
   --bg-deep:#070b16;--bg:#0b1020;--bg-soft:#121a2d;--surface:#151d31;--surface-2:#1b253b;--surface-3:#202b44;
