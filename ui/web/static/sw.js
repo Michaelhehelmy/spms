@@ -5,7 +5,7 @@
  * - Versioned cache; purged on logout/lock
  * - Scope is per origin: only same-origin requests are handled
  */
-const CACHE_NAME = 'spms-static-v4';
+const CACHE_NAME = 'spms-static-v5';
 const CORE_ASSETS = [
   '/static/app.css',
   '/static/app.js',
@@ -126,26 +126,34 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const cacheEligible = isHashedStaticAsset(url) || isPublicGet(url, req);
+  const isCoreAsset = CORE_ASSETS.includes(url.pathname);
+  const cacheEligible = isCoreAsset || isHashedStaticAsset(url) || isPublicGet(url, req);
   if (!cacheEligible) {
     // Default: network-only, never cache.
     event.respondWith(fetch(req));
     return;
   }
 
-  // Cache-first for eligible (hashed static / public) assets.
+  // Stale-while-revalidate for eligible assets: precached core files
+  // (unhashed names) are served from cache immediately and refreshed in
+  // the background, so deploys still land; hashed/public assets behave
+  // the same way. Private/no-store responses are never stored.
   event.respondWith(
     caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
-        if (res && res.ok && !responseIsPrivate(res)) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
-        }
-        return res;
-      }).catch(() => {
-        return new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-      });
+      const network = fetch(req)
+        .then((res) => {
+          if (res && res.ok && !responseIsPrivate(res)) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(
+          () =>
+            cached ||
+            new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+        );
+      return cached || network;
     })
   );
 });

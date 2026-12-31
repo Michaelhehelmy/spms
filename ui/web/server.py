@@ -21,6 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse,  JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.middleware.gzip import GZipMiddleware
 
 from app_core import cloudflare, db, demo, paths, services, tenant
 from ui.web import deps
@@ -585,6 +586,9 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 logger.exception("web_job_worker_start_failed")
 
     app = FastAPI(title=f"{services.get_app_display_name()} Web UI")
+    # Origin compression (LT-2): edge proxies may also compress, but self-
+    # hosted/LAN installs serve text assets raw without this middleware.
+    app.add_middleware(GZipMiddleware, minimum_size=500)
     static_dir = Path(__file__).resolve().parent / "static"
     templates_dir = Path(__file__).resolve().parent / "templates"
     if static_dir.exists():

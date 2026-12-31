@@ -62,6 +62,22 @@ def test_public_booking_and_checkout_load_app_js():
         assert 'src="/static/app.js"' in _read(rel), rel
 
 
+# LT-2: origin gzip compression for text assets.
+def test_static_assets_are_gzipped(client):
+    r = client.get("/static/app.css", headers={"Accept-Encoding": "gzip"})
+    assert r.status_code == 200
+    assert r.headers.get("content-encoding") == "gzip"
+
+
+# LT-4: SW serves precached core assets (stale-while-revalidate, version bumped).
+def test_sw_core_assets_cache_eligible_and_versioned():
+    sw = _read("ui/web/static/sw.js")
+    assert "CORE_ASSETS.includes(url.pathname)" in sw
+    assert "spms-static-v5" in sw
+    # no-store paths remain network-only (private responses never stored).
+    assert "responseIsPrivate" in sw
+
+
 # LT-3: font preloads (max 2, crossorigin, same-origin paths).
 def test_font_preloads_present():
     for rel in ("ui/web/templates/base.html", "ui/web/templates/public/_head.html"):
