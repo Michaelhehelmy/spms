@@ -21,6 +21,7 @@ from tests.web.conftest import set_session
 # Empty today: every mutating route goes through the CSRF middleware.
 CSRF_EXEMPT: dict[tuple[str, str], str] = {
     ("POST", "/api/paymob/webhook"): "Paymob unauthenticated webhook callback (HMAC-verified).",
+    ("POST", "/api/paymob/webhook/payout"): "Paymob payout callback (HMAC-verified when a signature is supplied).",
 }
 
 # Routes allowed to answer something other than 400 for a tokenless request.

@@ -121,7 +121,10 @@ def occupancy_adr_revpar(start: Any, end: Any) -> dict[str, Any]:
         (start_s, end_s),
     ).fetchall()
     end_excl = d2 + timedelta(days=1)
-    occupied_room_nights = dm.room_nights_sold([dict(r) for r in rows], start_s, end_excl)
+    _valid_rows = [
+        dict(r) for r in rows if parse_date(r["check_in_date"]) and parse_date(r["check_out_date"])
+    ]
+    occupied_room_nights = dm.room_nights_sold(_valid_rows, start_s, end_excl)
 
     rev = (
         conn.execute(

@@ -50,7 +50,7 @@ def test_list_invoice_files_failures(tmp_path,monkeypatch):
     class FakeInvoice:
         def mkdir(self,*a,**k): pass
         def glob(self,pat): return [fp] if pat.endswith(".txt") else []
-    monkeypatch.setattr(m,"INVOICE_DIR",FakeInvoice())
+    monkeypatch.setattr(m,"INVOICE_DIR",FakeInvoice()); monkeypatch.setattr(m,"_allowed_print_roots",lambda:[invoice])
     monkeypatch.setattr(Path,"stat",lambda self,*a,**k: (_ for _ in ()).throw(RuntimeError("x"))); out=m._list_invoice_files_for_reservation(1); monkeypatch.undo(); assert out == [{"name":fp.name,"path":str(fp)}]
     monkeypatch.setattr(m,"INVOICE_DIR",invoice); monkeypatch.setattr(Path,"mkdir",lambda self,*a,**k: (_ for _ in ()).throw(RuntimeError("x"))); assert m._list_invoice_files_for_reservation(1)==[]
 

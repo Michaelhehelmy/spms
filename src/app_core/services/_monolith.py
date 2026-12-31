@@ -3353,14 +3353,14 @@ STATUS_TRANSITIONS = {
 
 
 def _nights(ci, co):
-    from ..domain.dates import nights_between
+    from ..domain.metrics import reservation_nights
 
     d1 = datetime.strptime(ci, DATE_FMT)
     d2 = datetime.strptime(co, DATE_FMT)
     if d2 < d1:
         raise ValueError("Check-out cannot be before check-in.")
     # Same-day stays keep the historical 1-night minimum; reversed ranges are an error.
-    return nights_between(ci, co, minimum=1)
+    return max(1, reservation_nights(ci, co))
 
 
 def list_room_blocks(room_id=None, status="active"):
@@ -4367,11 +4367,11 @@ def preview_reservation_modification(
     new_tax_total = round(new_tax["service"] + new_tax["vat"] + new_tax["city_tax"], 2)
     old_tax_total = round(float(row.get("tax_amount") or 0), 2)
     from ..domain.dates import stay_nights_inclusive as _domain_stay_nights_inclusive
-    from ..domain.metrics import reservation_nights as _domain_reservation_nights
 
-    old_nights = _domain_reservation_nights(
-        str(row.get("check_in_date") or ""), str(row.get("check_out_date") or "")
-    )
+    try:
+        old_nights = _nights(str(row.get("check_in_date") or ""), str(row.get("check_out_date") or ""))
+    except Exception:
+        old_nights = 0
     old_rate = float(row.get("agreed_nightly_rate") or 0)
     old_accom = round((old_rate * old_nights) + old_tax_total, 2)
     new_accom = round((new_rate * nights) + new_tax_total, 2)
@@ -8042,7 +8042,7 @@ def _reservation_balance_query(conn, rid):
     paid = (pay_row["total_paid"] if pay_row else 0) or 0
     deposits = (pay_row["deposits"] if pay_row else 0) or 0
     refunds = (pay_row["refunds"] if pay_row else 0) or 0
-    total_charges = round(float(components.get("total_charges") or 0), 2)
+    total_charges = _reservation_charge_net(conn, rid)
     return {
         "components": components,
         "total_charges": total_charges,
@@ -8092,7 +8092,7 @@ def get_balance_breakdown(rid):
     balance = _reservation_balance_query(conn, rid)
     comp = balance["components"]
     paid = balance["total_paid"]
-    total_charges = _reservation_charge_net(conn, rid)
+    total_charges = balance["total_charges"]
     alloc_summary = {}
     try:
         alloc_summary = _summarize_payment_allocations(rid)
@@ -12493,6 +12493,30 @@ def delete_room_type(type_id):
 def fmt(x, unit=CURRENCY):
     return f"{x:,.2f} {unit}"
 
+
+
+def selected_id(table):
+    if table.row_count == 0:
+        return None
+    try:
+        return int(table.get_row_at(table.cursor_row)[0])
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def safe_action(fn):
+    from functools import wraps
+
+    @wraps(fn)
+    def wrapper(self, event):
+        try:
+            fn(self, event)
+        except PermissionError:
+            self.app.notify(t("Wrong super password."), severity="error")
+        except Exception as e:
+            self.app.notify(str(e), severity="error")
+
+    return wrapper
 
 
 # ═══════════════════════════════════════════════════════════════════════════

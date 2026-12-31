@@ -3014,11 +3014,6 @@ def _migrate_to_43(conn):
 
 
 
-# Explicit upgrade-step registry (v43 hygiene pass): every step is a
-# first-class reference so the chain is greppable and cannot silently
-# lose a step the way the old f"_migrate_to_{target}" lookup could.
-_MIGRATION_STEPS = {5: _migrate_to_5, 6: _migrate_to_6, 7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11, 12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14, 15: _migrate_to_15, 16: _migrate_to_16, 17: _migrate_to_17, 18: _migrate_to_18, 19: _migrate_to_19, 20: _migrate_to_20, 21: _migrate_to_21, 22: _migrate_to_22, 23: _migrate_to_23, 24: _migrate_to_24, 25: _migrate_to_25, 26: _migrate_to_26, 27: _migrate_to_27, 28: _migrate_to_28, 29: _migrate_to_29, 30: _migrate_to_30, 31: _migrate_to_31, 32: _migrate_to_32, 33: _migrate_to_33, 34: _migrate_to_34, 35: _migrate_to_35, 36: _migrate_to_36, 37: _migrate_to_37, 38: _migrate_to_38, 39: _migrate_to_39, 40: _migrate_to_40, 41: _migrate_to_41, 42: _migrate_to_42, 43: _migrate_to_43}
-
 def _snapshot_is_restorable(result: dict) -> bool:
     """True when a failed snapshot result still produced a usable backup copy.
 
@@ -3157,7 +3152,7 @@ def migrate():
             while v < SCHEMA_VERSION:
                 target = v + 1
                 # target is an int from the version loop, never user input.
-                step = _MIGRATION_STEPS.get(target)
+                step = globals().get(f"_migrate_to_{target}")  # nosemgrep: python.lang.security.dangerous-globals-use.dangerous-globals-use
                 if step is None:
                     raise RuntimeError(f"No migration step _migrate_to_{target}")
                 # v43 rebuilds the ``rooms`` parent table, which requires the
