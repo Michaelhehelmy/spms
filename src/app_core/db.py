@@ -2989,7 +2989,7 @@ def _migrate_to_43(conn):
             "CREATE TABLE rooms_new_v43 (\n    " + ",\n    ".join(col_defs) + "\n)"
         )
         conn.execute(
-            f"INSERT INTO rooms_new_v43 ({column_list}) SELECT {column_list} FROM rooms"
+            f"INSERT INTO rooms_new_v43 ({column_list}) SELECT {column_list} FROM rooms"  # nosec B608 - identifiers from PRAGMA table_info of rooms itself
         )
         conn.execute("DROP TABLE rooms")
         conn.execute("ALTER TABLE rooms_new_v43 RENAME TO rooms")

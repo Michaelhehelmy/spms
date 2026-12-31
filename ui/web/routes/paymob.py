@@ -302,11 +302,11 @@ async def paymob_webhook(request: Request):
                     _full_fn = getattr(services, "_booking_request_full", None)
                     if callable(_full_fn):
                         _full_booking = _full_fn(str(booking_reference))
-                    if _full_booking and str(_full_booking.get("status") or "") == "pending":
+                    if isinstance(_full_booking, dict) and str(_full_booking.get("status") or "") == "pending":
                         services.auto_confirm_booking_request(str(booking_reference))
                         if callable(_full_fn):
                             _full_booking = _full_fn(str(booking_reference))
-                    for _rid in ((_full_booking or {}).get("reservation_ids") or []):
+                    for _rid in ((_full_booking if isinstance(_full_booking, dict) else {}).get("reservation_ids") or []):
                         try:
                             target_ids.append(int(_rid))
                         except Exception:

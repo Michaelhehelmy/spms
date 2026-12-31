@@ -593,6 +593,8 @@ async def public_book(request: Request):
         booking = services.auto_confirm_booking_request(ref)
     except ValueError as e:
         return _fail(str(e))
+    if booking is None:
+        return _fail("Could not confirm the booking. Please try again.")
     payment_url = _booking_paymob_redirect(booking)
     if want_json:
         return JSONResponse(

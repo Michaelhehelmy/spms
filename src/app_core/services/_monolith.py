@@ -361,7 +361,7 @@ def _seed_defaults():
                     "INSERT INTO room_types (name, active, tenant_id) VALUES (?, 1, ?)",
                     (_seed_room_type, _seed_tenant_id),
                 )
-                _seed_room_type_id = int(_type_cur.lastrowid)
+                _seed_room_type_id = int(_type_cur.lastrowid or 0)
             else:
                 _seed_room_type_id = int(_type_row[0])
             conn.execute(
@@ -707,16 +707,16 @@ def delete_all_operational_data(password, confirm_text):
         for table in ordered_tables:
             if table not in existing:
                 continue
-            cur = conn.execute(f'DELETE FROM "{table}"')
+            cur = conn.execute(f'DELETE FROM "{table}"')  # nosec B608 - table from internal allowlist; values bound
             deleted[table] = int(cur.rowcount or 0)
         for table in tenant_scoped_tables:
             if table not in existing:
                 continue
-            cols = {str(r[1]) for r in conn.execute(f'PRAGMA table_info("{table}")').fetchall()}
+            cols = {str(r[1]) for r in conn.execute(f'PRAGMA table_info("{table}")').fetchall()}  # nosec B608 - internal allowlist
             if "tenant_id" in cols:
-                cur = conn.execute(f'DELETE FROM "{table}" WHERE tenant_id=?', (tenant_id,))
+                cur = conn.execute(f'DELETE FROM "{table}" WHERE tenant_id=?', (tenant_id,))  # nosec B608 - internal allowlist; value bound
             else:
-                cur = conn.execute(f'DELETE FROM "{table}"')
+                cur = conn.execute(f'DELETE FROM "{table}"')  # nosec B608 - internal allowlist
             deleted[table] = int(cur.rowcount or 0)
         if "audit_log" in existing:
             cur = conn.execute("DELETE FROM audit_log")
@@ -2800,6 +2800,8 @@ def auto_confirm_booking_request(reference):
     never rolls back a confirmed reservation.
     """
     confirmed = _confirm_booking_request(reference)
+    if confirmed is None:
+        raise ValueError("Booking request not found.")
     try:
         from app_core import emailer
 
@@ -12268,7 +12270,7 @@ def add_room(room_number, room_type="", base_price=0.0, housekeeping_status="Cle
         if existing_rt is not None:
             if int(_row_value(existing_rt, "active", 2, 1) or 0) == 0:
                 raise ValueError("Room type is inactive.")
-            tid = int(_row_value(existing_rt, "id", 0))
+            tid = int(_row_value(existing_rt, "id", 0) or 0)
             rt = str(_row_value(existing_rt, "name", 1, rt) or rt).strip()
         else:
             with db.transaction() as _c:
@@ -12281,7 +12283,7 @@ def add_room(room_number, room_type="", base_price=0.0, housekeeping_status="Cle
             ).fetchone()
             if created_rt is None:
                 raise ValueError("Room type is required.")
-            tid = int(_row_value(created_rt, "id", 0))
+            tid = int(_row_value(created_rt, "id", 0) or 0)
     if tid in (None, ""):
         raise ValueError("Room type is required.")
     if not rn:
