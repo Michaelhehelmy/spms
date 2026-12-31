@@ -361,12 +361,9 @@ def test_locked_staff_session_blocked_from_rate_plan_mutation(
     expect(page.get_by_text("User created").first).to_be_visible()
 
     _lock_session(page, base)
+    # Sensitive settings pages are unlock-gated at the middleware layer:
+    # a locked session is redirected to /unlock before the form renders.
     page.goto(base + "/settings/rate-plans")
-    add = page.locator('form[action="/settings/rate-plans/add"]')
-    add.locator('input[name="name"]').fill("Locked Plan Should Fail")
-    add.locator('input[name="modifier"]').fill("9")
-    add.locator('input[name="password"]').fill(password)
-    add.get_by_role("button", name="Add").click()
     page.wait_for_url(lambda url: "/unlock" in url, timeout=15000)
 
     unlock()
