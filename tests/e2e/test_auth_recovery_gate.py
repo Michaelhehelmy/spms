@@ -215,6 +215,7 @@ def test_recovery_with_wrong_code_shows_error(e2e_server_fresh, page):
     base = e2e_server_fresh.base_url
     codes = _submit_fresh_setup(page, base, password=SETUP_PASSWORD)
     _continue_from_recovery_codes(page, base)
+    _lock_via_button(page)
     bogus_code = "ZZZZZZZZ"
     assert bogus_code not in codes
 
@@ -288,6 +289,7 @@ def test_unlock_wrong_password_stays_on_unlock_fresh_server(e2e_server_fresh, pa
     codes = _submit_fresh_setup(page, base, password=SETUP_PASSWORD)
     assert codes
     _continue_from_recovery_codes(page, base)
+    _lock_via_button(page)
 
     _submit_unlock(page, base, password="definitely-wrong")
     assert "/unlock" in page.url
