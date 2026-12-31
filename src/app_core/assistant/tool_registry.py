@@ -178,10 +178,16 @@ class ToolRegistry:
         """Canonical enabled view; read-tier tools remain enabled by default."""
         return self.items()
 
-    def register_many(self, handlers: dict[str, ToolFn], *, source: str = "") -> None:
+    def register_many(
+        self,
+        handlers: dict[str, ToolFn],
+        *,
+        source: str = "",
+        metas: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
         for handler_id, fn in handlers.items():
             if callable(fn):
-                self.register(handler_id, fn, source=source)
+                self.register(handler_id, fn, meta=(metas or {}).get(handler_id), source=source)
 
     def clear(self) -> None:
         self._handlers.clear()
@@ -201,7 +207,8 @@ def sync_from_unified() -> int:
         from app_core import action_registry
     except Exception:
         return len(REGISTRY.handler_ids())
-    count = 0
+    handlers: dict[str, ToolFn] = {}
+    metas: dict[str, dict[str, Any]] = {}
     for spec in action_registry.UNIFIED.all():
         # Read tools (and read-only canonical commands carrying a read-tool fn).
         if not spec.read_only:
@@ -223,9 +230,10 @@ def sync_from_unified() -> int:
                 "mcp_exposed": spec.mcp_exposed,
                 "audit_action": spec.audit_action,
             }
-            REGISTRY.register(spec.name, fn, meta=meta, source="unified")
-            count += 1
-    return count
+            handlers[spec.name] = fn
+            metas[spec.name] = meta
+    REGISTRY.register_many(handlers, source="unified", metas=metas)
+    return len(handlers)
 
 
 def register_tools_dict(tools: dict[str, dict[str, Any]], *, source: str = "tools.TOOLS", replace: bool = False) -> int:

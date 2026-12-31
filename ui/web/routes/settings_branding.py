@@ -166,6 +166,9 @@ async def unlock_recovery_post(request: Request):
     try:
         deps.enforce_auth_rate_limit(request, "recovery", limit=5, window_sec=900)
         deps.enforce_turnstile(request, form, action="recovery")
+        _code = form_str(form, "code", "")
+        if not _code or not services.verify_recovery_code(_code):
+            raise ValueError("Invalid or already-used recovery code.")
         services.use_recovery_code(
             form_str(form, "code"),
             form_str(form, "new_password"),
@@ -285,7 +288,13 @@ def settings(request: Request, tab: str = "general"):
     # P0-5: GET /settings must be gated behind unlock — it renders stored settings
     # including secrets (assistant_llm_api_key, etc.).
     deps.require_unlock(request)
-    rooms = services.get_all_rooms()
+    rooms = [dict(r) if not isinstance(r, dict) else r for r in (services.get_all_rooms() or [])]
+    for _room in rooms or []:
+        try:
+            _upcoming = services.get_upcoming_reservations_for_room(int(_room["id"]))
+            _room["next_arrival"] = str(_upcoming[0]["check_in_date"]) if _upcoming else ""
+        except Exception:
+            _room["next_arrival"] = ""
     try:
         demo_presets = services.list_demo_data_presets()
     except Exception:
@@ -296,6 +305,10 @@ def settings(request: Request, tab: str = "general"):
         logger.warning("web.settings: failed to get local update state", exc_info=True)
         update_local = {}
     update_check = deps.get_session(request).pop("last_update_check", None)
+    try:
+        update_in_flight = updater.update_check_in_flight()
+    except Exception:
+        update_in_flight = False
     update_apply = deps.get_session(request).pop("last_update_apply", None)
     allowed = {"general", "data", "rooms", "updates"}
     tab = (tab or "general").strip().lower()
@@ -431,6 +444,7 @@ def settings(request: Request, tab: str = "general"):
             "demo_presets": demo_presets,
             "update_local": update_local,
             "update_check": update_check,
+            "update_in_flight": update_in_flight,
             "update_apply": update_apply,
             "active_tab": tab,
             "lan_urls": lan_urls,
@@ -1216,7 +1230,28 @@ def settings_health(request: Request):
     from app_core.commands import execute_action
 
     result = execute_action("verify_ledger_integrity", {}).unwrap()
-    return render(request, "settings/health.html", {"title": "Health Check", "result": result})
+    try:
+        attribution_ok, attribution_msg = services.verify_app_attribution()
+    except Exception as e:  # pragma: no cover - defensive display path
+        attribution_ok, attribution_msg = False, str(e)
+    try:
+        from app_core import paths as _paths_mod
+
+        runtime_summary = _paths_mod.runtime_data_summary()
+    except Exception:
+        runtime_summary = {}
+    return render(
+        request,
+        "settings/health.html",
+        {
+            "title": "Health Check",
+            "result": result,
+            "attribution_ok": attribution_ok,
+            "attribution_msg": attribution_msg,
+            "runtime_summary": runtime_summary,
+            "session_cookie_encrypted": deps.session_cookie_encrypted(),
+        },
+    )
 
 
 @router.get("/settings/users")
@@ -1256,10 +1291,22 @@ async def settings_users_add(request: Request):
 async def settings_users_edit(request: Request, user_id: int):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
     try:
+        requested_role = form.get("role")
+        current_role = None
+        try:
+            current_role = next(
+                (str(u.get("role") or "") for u in (services.list_users() or []) if int(u.get("id") or 0) == user_id),
+                None,
+            )
+        except Exception:
+            current_role = None
+        if requested_role and current_role is not None and str(requested_role).strip().lower() != current_role.strip().lower():
+            services.set_user_role(user_id, str(requested_role), deps.service_password(request, form))
+            requested_role = None  # role already changed via the audited path
         services.update_user(
             user_id,
             display_name=form.get("display_name"),
-            role=form.get("role"),
+            role=requested_role,
             active=bool(form.get("active")),
             password=(form.get("new_password") or None),
         )
@@ -1474,6 +1521,80 @@ async def high_risk_delete_all_data(request: Request):
         return _high_risk_redirect(request, str(e), "error")
 
 
+@router.post("/settings/high-risk/change-password")
+async def high_risk_change_password(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        current = deps.require_high_risk_password(request, form)
+        services.change_password(current, form_str(form, "new_password", ""), form_str(form, "confirm_password", ""))
+        codes = services.generate_recovery_codes(form_str(form, "new_password", ""))
+        deps.get_session(request)["recovery_codes_once"] = {"codes": list(codes or []), "next": "/settings/high-risk"}
+        r = deps.redirect("/recovery-codes")
+        deps.save_session(r, deps.get_session(request))
+        return r
+    except HTTPException:
+        raise
+    except Exception as e:
+        return _high_risk_redirect(request, str(e), "error")
+
+
+@router.post("/settings/export-settings-json")
+async def export_settings_json(request: Request):
+    deps.require_unlock(request)
+    await deps.get_form(request)
+    denied = _feature_denied_redirect(request, "exports", tab="data")
+    if denied is not None:
+        return denied
+    try:
+        path = services.export_settings_to_json()
+        name = Path(path).name
+        deps.add_flash(request, f"Settings exported: {name}.", "success")
+        r = deps.redirect(f"/files/export/{name}")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+        r = deps.redirect("/settings?tab=data")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/settings/import-settings-json")
+async def import_settings_json(request: Request):
+    deps.require_unlock(request)
+    form = await deps.get_form(request)
+    upload = form.get("settings_file")
+    try:
+        if upload is None or isinstance(upload, str) or not getattr(upload, "filename", ""):
+            raise ValueError("Select a settings JSON file to upload.")
+        if not str(getattr(upload, "filename", "")).lower().endswith(".json"):
+            raise ValueError("Settings import file must be .json.")
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".json") as tmp:
+            data = await upload.read()
+            if data is None:
+                data = b""
+            if len(data) > 5 * 1024 * 1024:
+                raise ValueError("Settings file is too large (max 5 MB).")
+            tmp.write(data)
+            tmp_path = tmp.name
+        try:
+            deps.require_high_risk_password(request, form)
+            services.import_settings_from_json(
+                tmp_path, deps.service_password(request, form, allow_session_sentinel=False)
+            )
+            deps.add_flash(request, "Settings imported.", "success")
+        finally:
+            try:
+                Path(tmp_path).unlink()
+            except Exception:
+                pass
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings?tab=data")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.post("/settings/seed/export")
 async def seed_export(request: Request):
     deps.require_unlock(request)
@@ -1619,6 +1740,19 @@ async def room_type_delete(request: Request, type_id: int):
     return r
 
 
+@router.post("/settings/room-types/{type_id}/deactivate")
+async def room_type_deactivate(request: Request, type_id: int):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        services.deactivate_room_type(type_id)
+        deps.add_flash(request, "Room type deactivated (existing rooms keep their type; new rooms cannot use it).", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings?tab=rooms")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.post("/settings/rooms/add")
 async def room_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="settings.manage")
@@ -1733,10 +1867,30 @@ async def test_label(request: Request):
     return r
 
 
+@router.post("/settings/test-print")
+async def test_print_route(request: Request):
+    form = await deps.require_unlocked_form(request, permission="settings.manage")
+    try:
+        result = services.test_print(form_str(form, "printer", "") or None)
+        deps.add_flash(request, f"Test print sent: {result}", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/settings?tab=general")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.post("/settings/updates/check")
 async def updates_check(request: Request):
     form = await deps.get_form(request)
     try:
+        if updater.update_check_in_flight():
+            deps.add_flash(request, "An update check is already in progress.", "warning")
+            r = deps.redirect("/settings?tab=updates")
+            deps.save_session(r, deps.get_session(request))
+            return r
+        # Prime the shared notice cache synchronously (off render paths).
+        updater.refresh_update_notice()
         from app_core.commands import execute_action
 
         result = execute_action("check_for_updates", {}, None).unwrap()

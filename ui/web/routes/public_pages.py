@@ -486,7 +486,7 @@ def _booking_paymob_redirect(booking: dict) -> str | None:
     try:
         from app_core import paymob, tenant
 
-        config = paymob.get_config()
+        config = paymob.load_config()
         integration_id = getattr(config, "moto_integration_id", None) or None
         if not integration_id or not config.is_configured():
             return None

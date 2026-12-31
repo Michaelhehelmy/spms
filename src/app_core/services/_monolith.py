@@ -776,14 +776,18 @@ def calculate_tax(net, nights):
     the sum of the returned components (matching what ``_post`` stores).
     Values are returned as floats for backward compatibility with callers.
     """
-    from ..domain.money import quantize_money, to_decimal
+    from ..domain.money import money_add, money_mul, quantize_money, to_decimal
+    from ..domain.tax import gross_from_net
 
     cfg = get_tax_config()
     net_d = quantize_money(net)
-    service_d = quantize_money(net_d * (to_decimal(cfg["service_rate"]) or 0))
-    vat_d = quantize_money((net_d + service_d) * (to_decimal(cfg["vat_rate"]) or 0))
-    city_d = quantize_money((to_decimal(nights) or 0) * (to_decimal(cfg["city_per_night"]) or 0))
-    gross_d = quantize_money(net_d + service_d + vat_d + city_d)
+    # gross_from_net applies the rate as a percent; config rates are fractions.
+    after_service_d = gross_from_net(net_d, (to_decimal(cfg["service_rate"]) or 0) * 100)
+    service_d = quantize_money(after_service_d - net_d)
+    after_vat_d = gross_from_net(after_service_d, (to_decimal(cfg["vat_rate"]) or 0) * 100)
+    vat_d = quantize_money(after_vat_d - after_service_d)
+    city_d = money_mul(to_decimal(nights) or 0, to_decimal(cfg["city_per_night"]) or 0)
+    gross_d = money_add(after_vat_d, city_d)
     return {
         "net": float(net_d),
         "service": float(service_d),
@@ -1284,6 +1288,39 @@ _LEDGER_SCALAR_QUERIES = {
     ("COUNT(*)", "1=1"): "SELECT COALESCE(COUNT(*), 0) AS v FROM general_ledger WHERE 1=1",
     ("MAX(net)", "1=1"): "SELECT COALESCE(MAX(net), 0) AS v FROM general_ledger WHERE 1=1",
     ("MIN(net)", "1=1"): "SELECT COALESCE(MIN(net), 0) AS v FROM general_ledger WHERE 1=1",
+    # Reservation-charge component sums (entry types bound as CHARGE/VOID_CHARGE).
+    ("SUM(net)", "ref_type='RES' AND ref_id=? AND entry_type IN (?,?)"): (
+        "SELECT COALESCE(SUM(net), 0) AS v FROM general_ledger "
+        "WHERE ref_type='RES' AND ref_id=? AND entry_type IN (?,?)"
+    ),
+    ("SUM(gross)", "ref_type='RES' AND ref_id=? AND entry_type IN (?,?)"): (
+        "SELECT COALESCE(SUM(gross), 0) AS v FROM general_ledger "
+        "WHERE ref_type='RES' AND ref_id=? AND entry_type IN (?,?)"
+    ),
+    ("SUM(net)", "ref_type='POS' AND ref_id IN (SELECT id FROM pos_tabs WHERE reservation_id=?) AND entry_type IN (?,?)"): (
+        "SELECT COALESCE(SUM(net), 0) AS v FROM general_ledger "
+        "WHERE ref_type='POS' AND ref_id IN (SELECT id FROM pos_tabs WHERE reservation_id=?) AND entry_type IN (?,?)"
+    ),
+    ("SUM(gross)", "ref_type='POS' AND ref_id IN (SELECT id FROM pos_tabs WHERE reservation_id=?) AND entry_type IN (?,?)"): (
+        "SELECT COALESCE(SUM(gross), 0) AS v FROM general_ledger "
+        "WHERE ref_type='POS' AND ref_id IN (SELECT id FROM pos_tabs WHERE reservation_id=?) AND entry_type IN (?,?)"
+    ),
+    ("SUM(net)", "ref_type='RSVC' AND ref_id IN (SELECT id FROM reservation_services WHERE reservation_id=?) AND entry_type IN (?,?)"): (
+        "SELECT COALESCE(SUM(net), 0) AS v FROM general_ledger "
+        "WHERE ref_type='RSVC' AND ref_id IN (SELECT id FROM reservation_services WHERE reservation_id=?) AND entry_type IN (?,?)"
+    ),
+    ("SUM(gross)", "ref_type='RSVC' AND ref_id IN (SELECT id FROM reservation_services WHERE reservation_id=?) AND entry_type IN (?,?)"): (
+        "SELECT COALESCE(SUM(gross), 0) AS v FROM general_ledger "
+        "WHERE ref_type='RSVC' AND ref_id IN (SELECT id FROM reservation_services WHERE reservation_id=?) AND entry_type IN (?,?)"
+    ),
+    ("SUM(net)", "ref_type='DISC' AND ref_id IN (SELECT id FROM reservation_discounts WHERE reservation_id=?) AND entry_type IN (?,?)"): (
+        "SELECT COALESCE(SUM(net), 0) AS v FROM general_ledger "
+        "WHERE ref_type='DISC' AND ref_id IN (SELECT id FROM reservation_discounts WHERE reservation_id=?) AND entry_type IN (?,?)"
+    ),
+    ("SUM(gross)", "ref_type='DISC' AND ref_id IN (SELECT id FROM reservation_discounts WHERE reservation_id=?) AND entry_type IN (?,?)"): (
+        "SELECT COALESCE(SUM(gross), 0) AS v FROM general_ledger "
+        "WHERE ref_type='DISC' AND ref_id IN (SELECT id FROM reservation_discounts WHERE reservation_id=?) AND entry_type IN (?,?)"
+    ),
 }
 
 
@@ -1306,14 +1343,10 @@ def _reservation_charge_net(conn, rid):
 def _reservation_charge_components(conn, rid):
     """Net accommodation/POS/extra-service components for a reservation (includes VOID_*)."""
     types = _net_types(("CHARGE",))
-    ph = ",".join("?" * len(types))
 
     def q(expr, ref_sql, ref_params):
         return (
-            conn.execute(
-                f"SELECT COALESCE(SUM({expr}), 0) AS v FROM general_ledger WHERE {ref_sql} AND entry_type IN ({ph})",  # nosec B608
-                (*ref_params, *types),
-            ).fetchone()["v"]
+            _ledger_scalar(conn, f"SUM({expr})", f"{ref_sql} AND entry_type IN (?,?)", (*ref_params, *types))
             or 0
         )
 
@@ -1753,6 +1786,8 @@ def _list_invoice_files_for_reservation(rid):
         inv_dir.mkdir(exist_ok=True)
         for pat in (f"invoice_Res{rid}_*.txt", f"invoice_Res{rid}_*.pdf"):
             for fp in sorted(inv_dir.glob(pat), reverse=True):
+                if not _is_under_allowed_root(fp):
+                    continue
                 try:
                     st = fp.stat()
                     files.append(
@@ -2830,11 +2865,12 @@ def public_availability_calendar(month: str):
 
     first = datetime.strptime(str(month or ""), "%Y-%m")
     days_in_month = _calendar.monthrange(first.year, first.month)[1]
+    from ..domain.dates import date_range as _domain_date_range
+
     listed_ids = {int(r["id"]) for r in list_public_rooms()}
     days = []
-    for day_num in range(1, days_in_month + 1):
-        day = first.replace(day=day_num).strftime(DATE_FMT)
-        nxt = (first.replace(day=day_num) + timedelta(days=1)).strftime(DATE_FMT)
+    for day in _domain_date_range(first.strftime(DATE_FMT), first.replace(day=days_in_month).strftime(DATE_FMT)):
+        nxt = (datetime.strptime(day, DATE_FMT) + timedelta(days=1)).strftime(DATE_FMT)
         try:
             avail_ids = {int(r["id"]) for r in get_rooms_available_between(day, nxt)}
         except Exception:
@@ -3315,12 +3351,14 @@ STATUS_TRANSITIONS = {
 
 
 def _nights(ci, co):
+    from ..domain.dates import nights_between
+
     d1 = datetime.strptime(ci, DATE_FMT)
     d2 = datetime.strptime(co, DATE_FMT)
     if d2 < d1:
         raise ValueError("Check-out cannot be before check-in.")
     # Same-day stays keep the historical 1-night minimum; reversed ranges are an error.
-    return max(1, (d2 - d1).days)
+    return nights_between(ci, co, minimum=1)
 
 
 def list_room_blocks(room_id=None, status="active"):
@@ -3411,17 +3449,21 @@ def _room_housekeeping_unavailable(conn, room_id):
 
 
 def check_room_availability(room_id, ci, co, exclude_res_id=None, conn=None):
+    from ..domain.availability import is_room_available_for_window, is_window_valid, occupied_night_dates
+
     c = conn or db.connect()
+    if not is_window_valid(ci, co) or not occupied_night_dates(ci, co):
+        return False
     if _room_housekeeping_unavailable(c, room_id):
         return False
-    q = """SELECT COUNT(*) FROM reservations WHERE room_id=?
-           AND status IN ('Reserved','Checked In')
-           AND NOT (check_out_date <= ? OR check_in_date >= ?)"""
-    p = [room_id, ci, co]
-    if exclude_res_id is not None:
-        q += " AND id != ?"
-        p.append(exclude_res_id)
-    if c.execute(q, p).fetchone()[0] != 0:
+    rows = c.execute(
+        """SELECT id, check_in_date, check_out_date, status FROM reservations
+           WHERE room_id=? AND status IN ('Reserved','Checked In')""",
+        (room_id,),
+    ).fetchall()
+    if not is_room_available_for_window(
+        [dict(r) for r in rows], ci, co, ignore_reservation_id=exclude_res_id
+    ):
         return False
     if _room_has_active_block(room_id, ci, co, conn=c):
         return False
@@ -4322,11 +4364,12 @@ def preview_reservation_modification(
     new_tax = calculate_charge_tax("accommodation", new_rate * nights, nights)
     new_tax_total = round(new_tax["service"] + new_tax["vat"] + new_tax["city_tax"], 2)
     old_tax_total = round(float(row.get("tax_amount") or 0), 2)
-    old_nights = 0
-    try:
-        old_nights = _nights(str(row.get("check_in_date") or ""), str(row.get("check_out_date") or ""))
-    except Exception:
-        old_nights = 0
+    from ..domain.dates import stay_nights_inclusive as _domain_stay_nights_inclusive
+    from ..domain.metrics import reservation_nights as _domain_reservation_nights
+
+    old_nights = _domain_reservation_nights(
+        str(row.get("check_in_date") or ""), str(row.get("check_out_date") or "")
+    )
     old_rate = float(row.get("agreed_nightly_rate") or 0)
     old_accom = round((old_rate * old_nights) + old_tax_total, 2)
     new_accom = round((new_rate * nights) + new_tax_total, 2)
@@ -4352,6 +4395,10 @@ def preview_reservation_modification(
         "policy": policy,
         "changes": changes,
         "nights": {"before": old_nights, "after": nights},
+        "span_days_inclusive": {
+            "before": _domain_stay_nights_inclusive(row.get("check_in_date"), row.get("check_out_date")),
+            "after": _domain_stay_nights_inclusive(new_ci, new_co),
+        },
         "accommodation_total": {"before": old_accom, "after": new_accom, "delta": round(new_accom - old_accom, 2)},
         "tax_breakdown_after": new_tax,
         "room_available": available,
@@ -5779,7 +5826,7 @@ def _add_pos_item_tx(
             ing_plans = []
             total_cost_per_unit = 0.0
             for c in recipe:
-                need = float(c["qty_per_sale"] or 0) * float(qty)
+                need = _round_qty(float(c["qty_per_sale"] or 0) * float(qty))
                 if need <= 0:
                     raise ValueError(f"Invalid recipe quantity for ingredient '{c['item_name']}'.")
                 if not c["active"]:
@@ -5798,7 +5845,7 @@ def _add_pos_item_tx(
                         )
                     except Exception as e:
                         raise ValueError(f"Insufficient batch stock for ingredient '{c['item_name']}': {e}")
-                    if overflow > 1e-9:
+                    if not _qty_eq(overflow, 0):
                         # For recipe ingredients, avoid unsafe negative batch state; require sufficient tracked stock.
                         raise ValueError(
                             f"Insufficient batch stock for ingredient '{c['item_name']}': need {need:g}, overflow {overflow:g}"
@@ -5810,7 +5857,7 @@ def _add_pos_item_tx(
                         bcost = sum(float(a[0]["unit_cost"] or 0) * float(a[1]) for a in allocs)
                         total_cost_per_unit += bcost / max(float(qty), 1)
                 else:
-                    if (not allow_neg) and float(c["stock_qty"] or 0) < need - 1e-9:
+                    if (not allow_neg) and float(c["stock_qty"] or 0) < need and not _qty_eq(c["stock_qty"], need):
                         missing.append(f"{c['item_name']} (need {need:g}, have {float(c['stock_qty'] or 0):g})")
                     ing_plans.append((c, need, None))
                     total_cost_per_unit += float(c["unit_cost"] or 0) * float(c["qty_per_sale"] or 0)
@@ -6255,7 +6302,7 @@ def complete_walkin_sale(items, method, notes="", payment_type="Payment"):
         raise ValueError("Cart is empty.")
     if not isinstance(method, str) or not method.strip():
         raise ValueError("Select a payment method.")
-    from ..domain.money import ZERO, to_decimal, quantize_money
+    from ..domain.money import ZERO, money_add, quantize_money, to_decimal
 
     with db.transaction() as conn:
         pos_ids = []
@@ -6275,7 +6322,7 @@ def complete_walkin_sale(items, method, notes="", payment_type="Payment"):
             for pid0 in ids:
                 if pid0:
                     pos_ids.append(int(pid0))
-            total_gross_dec += to_decimal(res.get("gross", 0), ZERO) or ZERO
+            total_gross_dec = money_add(total_gross_dec, res.get("gross", 0))
         total_gross = float(quantize_money(total_gross_dec))
         if total_gross <= 0:
             raise ValueError("Sale total must be positive.")
@@ -7465,7 +7512,9 @@ def record_payment(
         except Exception:
             _tid = "local-default"
         try:
-            cents = int(round(float(amount or 0) * 100))
+            from ..domain.money import parse_money
+
+            cents = int(parse_money(amount or 0) * 100)
         except Exception:
             cents = 0
         try:
@@ -8007,10 +8056,14 @@ def calculate_guest_balance(rid):
     if not r or r["status"] in ("Cancelled", "No-Show", "Deleted"):
         return 0.0
     balance = _reservation_balance_query(conn, rid)
-    return round(balance["total_charges"] - balance["total_paid"], 2)
+    from ..domain.money import money_sub
+
+    return float(money_sub(balance["total_charges"], balance["total_paid"]))
 
 
 def get_balance_breakdown(rid):
+    from ..domain.money import money_sub as _money_sub
+
     conn = db.connect()
     r = conn.execute("SELECT status FROM reservations WHERE id=?", (rid,)).fetchone()
     if not r:
@@ -8037,7 +8090,7 @@ def get_balance_breakdown(rid):
     balance = _reservation_balance_query(conn, rid)
     comp = balance["components"]
     paid = balance["total_paid"]
-    total_charges = balance["total_charges"]
+    total_charges = _reservation_charge_net(conn, rid)
     alloc_summary = {}
     try:
         alloc_summary = _summarize_payment_allocations(rid)
@@ -8054,7 +8107,7 @@ def get_balance_breakdown(rid):
         "deposits": round(balance["deposits"], 2),
         "refunds": round(balance["refunds"], 2),
         "net_paid": round(paid, 2),
-        "balance_due": round(total_charges - paid, 2),
+        "balance_due": float(_money_sub(total_charges, paid)),
         "accommodation_net": comp["accommodation_net"],
         "accommodation_tax": comp["accommodation_tax"],
         "accommodation_gross": comp["accommodation_gross"],
@@ -9830,6 +9883,7 @@ def dataset_financial_summary(start, end):
 
 
 def dataset_financial_daily(start, end):
+    profit_by_date = dict(get_daily_profit_series(start, end))
     rows = []
     for d, rev, exp in get_daily_revenue_expense_series(start, end):
         rows.append(
@@ -9837,7 +9891,7 @@ def dataset_financial_daily(start, end):
                 "date": d,
                 "revenue_net_plus_service": round(rev, 2),
                 "expenses_plus_cogs": round(exp, 2),
-                "profit": round(rev - exp, 2),
+                "profit": round(float(profit_by_date.get(d, rev - exp)), 2),
             }
         )
     return rows
@@ -12437,29 +12491,6 @@ def delete_room_type(type_id):
 def fmt(x, unit=CURRENCY):
     return f"{x:,.2f} {unit}"
 
-
-def selected_id(table):
-    if table.row_count == 0:
-        return None
-    try:
-        return int(table.get_row_at(table.cursor_row)[0])
-    except (ValueError, TypeError, IndexError):
-        return None
-
-
-def safe_action(fn):
-    from functools import wraps
-
-    @wraps(fn)
-    def wrapper(self, event):
-        try:
-            fn(self, event)
-        except PermissionError:
-            self.app.notify(t("Wrong super password."), severity="error")
-        except Exception as e:
-            self.app.notify(str(e), severity="error")
-
-    return wrapper
 
 
 # ═══════════════════════════════════════════════════════════════════════════

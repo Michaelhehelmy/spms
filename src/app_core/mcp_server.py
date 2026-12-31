@@ -362,6 +362,14 @@ class MCPServer:
         if name == "mcp_status":
             tools = self.list_tools()
             read_tools = [t for t in tools if t.get("name") not in ACTION_PLACEHOLDER_TOOLS]
+            try:
+                from app_core import commands as _commands
+
+                canonical_action_count = len(_commands.action_names())
+                generated_schema_count = len(_commands.generated_schemas())
+            except Exception:
+                canonical_action_count = 0
+                generated_schema_count = 0
             return {
                 "ok": True,
                 "tool": "mcp_status",
@@ -373,6 +381,8 @@ class MCPServer:
                 "exposed_read_tools": len(read_tools),
                 "exposed_action_tools": len([t for t in tools if t.get("name") in ACTION_PLACEHOLDER_TOOLS]),
                 "action_tools": list(ACTION_PLACEHOLDER_TOOLS.keys()),
+                "canonical_actions": canonical_action_count,
+                "generated_schemas": generated_schema_count,
             }
 
         tool = self._find_tool(name)

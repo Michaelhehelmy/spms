@@ -50,6 +50,16 @@
     </form>
   </div>
 
+  <div class="panel"><h3>Change super password</h3>
+    <p class="muted">Regenerates recovery codes; save the new codes shown next.</p>
+    <form method="post" action="/settings/high-risk/change-password"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+      <label>Current super password<input type="password" name="password" required/></label>
+      <label>New password<input type="password" name="new_password" required/></label>
+      <label>Confirm new password<input type="password" name="confirm_password" required/></label>
+      <button class="warn" type="submit">Change password</button>
+    </form>
+  </div>
+
   <div class="panel"><h3>Delete all operational data</h3>
     <p class="muted">Backs up first, then deletes reservations, guests, rooms, inventory, payments and related operational data for this workspace. Settings, users and the tenant registry are preserved.</p>
     <form method="post" action="/settings/high-risk/delete-all-data"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>

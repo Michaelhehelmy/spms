@@ -166,12 +166,6 @@ def _context_plan_state(active_mode: str) -> tuple[str, str]:
         return default, "active"
 
 
-def _plan_name_for_context(active_mode: str) -> str:
-    """Resolve the plan name: tenant plan in hosted modes, mode default otherwise."""
-    if active_mode == "local":
-        return MODE_DEFAULT_PLAN.get(active_mode, "local_free")
-    return _context_plan_state(active_mode)[0]
-
 
 def _subscription_status_from_row(row: Any) -> str:
     """Subscription status from a registry row (missing metadata = active)."""

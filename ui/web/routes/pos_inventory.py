@@ -10,7 +10,7 @@ from app_core.commands import read_service
 from app_core.db import connect
 from app_core.services.pos_enrich import batch_trace, enrich_pos_rows, expiry_warn_days
 from ui.web import deps
-from ui.web.form_utils import form_float, form_int, form_optional_int, form_optional_str, form_str
+from ui.web.form_utils import form_bool, form_float, form_int, form_optional_int, form_optional_str, form_str
 from ui.web.rendering import render
 from ui.web.route_utils import flash_redirect, safe_local_path
 
@@ -82,7 +82,7 @@ def _cart_view(cart):
 
 
 @router.get("/pos")
-def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab: str = "sell"):
+def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab: str = "sell", category: str = ""):
     cart = _get_cart(request)
     reservations = read_service(
         "search_reservations",
@@ -97,6 +97,20 @@ def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab
     except Exception:
         # Preserve the app's read-page resilience while sharing the canonical query.
         inv = read_service("get_inventory_items", q)
+    if category:
+        try:
+            inv = [i for i in (inv or []) if str((i.get("category") if isinstance(i, dict) else getattr(i, "category", "")) or "") == category]
+        except Exception:
+            pass
+    try:
+        inventory_categories = services.get_inventory_categories()
+    except Exception:
+        inventory_categories = []
+    try:
+        recent_inventory_logs = [dict(r) for r in (services.get_recent_inventory_logs(20) or [])]
+    except Exception:
+        logger.exception("web.pos_inventory: failed to load recent inventory logs")
+        recent_inventory_logs = []
     try:
         activities = read_service("list_activities", active_only=False)
         activity_stats = read_service("get_activity_stats")
@@ -110,6 +124,15 @@ def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab
     except Exception:
         logger.exception("web.pos_inventory: failed to load meals")
         meals = []
+    # Enrich meals with ingredient lines (list_meals omits them).
+    for _meal in meals or []:
+        try:
+            if isinstance(_meal, dict) and not _meal.get("ingredients") and _meal.get("id"):
+                _full = services.get_meal(int(_meal["id"]))
+                if _full:
+                    _meal["ingredients"] = _full.get("ingredients") or []
+        except Exception:
+            continue
     walkin_pos = _enrich_pos_rows(read_service("list_walkin_pos", 20))
     walkin_payments = read_service("list_walkin_payments", 20)
     scan_result = None
@@ -169,6 +192,10 @@ def pos(request: Request, q: str = "", scan: str = "", batch_item: str = "", tab
             "expiring_batches": expiring,
             "batches": batches,
             "batch_item": batch_item,
+            "inventory_categories": inventory_categories,
+            "category_filter": category,
+            "recent_inventory_logs": recent_inventory_logs,
+            "expiry_warn_days": _warn_days(),
         },
     )
 
@@ -470,6 +497,8 @@ async def inv_add(request: Request):
     form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
     try:
         pw = deps.service_password(request, form)
+        if str(form.get("barcode") or "").strip():
+            barcodes.validate_barcode_value(str(form.get("barcode") or ""))
         services.add_inventory_item(
             form.get("name", ""),
             form.get("category", ""),
@@ -487,7 +516,7 @@ async def inv_add(request: Request):
             shelf_life_days=form.get("shelf_life_days") or None,
             default_supplier=form_str(form, "default_supplier", ""),
         )
-        if any(str(form.get(k) or "").strip() for k in ("description", "image_path")) or str(form.get("is_public") or "") not in ("", "0", "false"):
+        if any(str(form.get(k) or "").strip() for k in ("description", "image_path")) or form_bool(form, "is_public", False):
             _found = services.search_inventory(str(form.get("name", "")).strip()) or []
             _match = next(
                 (i for i in _found if str(i.get("item_name") or "") == str(form.get("name", "")).strip()),
@@ -499,12 +528,83 @@ async def inv_add(request: Request):
                     pw,
                     description=form_str(form, "description", ""),
                     image_path=form_str(form, "image_path", ""),
-                    is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
+                    is_public=form_bool(form, "is_public", False),
                 )
         deps.add_flash(request, "Inventory item added", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
     r = deps.redirect("/pos?tab=inventory")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/inventory/{item_id}/edit")
+async def inventory_edit(item_id: int, request: Request):
+    form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
+    try:
+        if str(form.get("barcode") or "").strip():
+            barcodes.validate_barcode_value(str(form.get("barcode") or ""))
+        services.update_inventory_item(
+            item_id,
+            form_str(form, "name", ""),
+            form_str(form, "category", ""),
+            form_str(form, "unit", ""),
+            form_float(form, "selling_price", 0.0),
+            form_float(form, "low", 0.0),
+            form_float(form, "over", 0.0),
+            deps.service_password(request, form),
+            sku=form.get("sku"),
+            barcode=form.get("barcode"),
+            barcode_type=form.get("barcode_type"),
+            track_batches=form.get("track_batches"),
+            shelf_life_days=form.get("shelf_life_days"),
+            default_supplier=form.get("default_supplier"),
+        )
+        deps.add_flash(request, "Inventory item updated", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/pos?tab=inventory")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/inventory/{item_id}/delete")
+async def inventory_delete(item_id: int, request: Request):
+    form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
+    try:
+        had_recipe = False
+        try:
+            had_recipe = bool(services.inventory_has_recipe(item_id))
+        except Exception:
+            had_recipe = False
+        services.delete_inventory_item(item_id, deps.service_password(request, form))
+        msg = "Inventory item deleted" + (" (recipe links removed)" if had_recipe else "")
+        deps.add_flash(request, msg, "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/pos?tab=inventory")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
+@router.post("/activities/{aid}/edit")
+async def activity_edit(aid: int, request: Request):
+    form = await deps.require_unlocked_form(request, permission="pos_inventory.manage")
+    try:
+        password = deps.require_high_risk_password(request, form)
+        services.update_activity(
+            aid,
+            form_str(form, "name", ""),
+            description=form_str(form, "description", ""),
+            category=form_str(form, "category", "Trip"),
+            unit_price=form_float(form, "unit_price", 0.0),
+            active=1 if form.get("active") else 0,
+            password=password,
+        )
+        deps.add_flash(request, "Activity updated", "success")
+    except Exception as e:
+        deps.add_flash(request, str(getattr(e, "detail", e)), "error")
+    r = deps.redirect("/pos?tab=activities")
     deps.save_session(r, deps.get_session(request))
     return r
 
@@ -610,7 +710,7 @@ async def meal_save(request: Request):
                 target_meal_id,
                 pw,
                 image_path=form_str(form, "image_path", ""),
-                is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
+                is_public=form_bool(form, "is_public", False),
             )
     except Exception as e:
         deps.add_flash(request, str(e), "error")
@@ -649,7 +749,7 @@ async def activity_create(request: Request):
                 int(aid),
                 pw,
                 image_path=form_str(form, "image_path", ""),
-                is_public=str(form.get("is_public") or "") not in ("", "0", "false"),
+                is_public=form_bool(form, "is_public", False),
             )
         deps.add_flash(request, "Activity/trip registered", "success")
     except Exception as e:

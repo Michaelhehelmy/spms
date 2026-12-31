@@ -599,6 +599,11 @@ def has_permission(request: Request, permission: str) -> bool:
         }.get(role, set())
         if not perm or "*" in caps:
             return True
+        try:
+            if services.permission_matches(sorted(caps), perm):
+                return True
+        except Exception:
+            pass
         # allow if namespace/action prefix matches
         for c in caps:
             if (
@@ -934,6 +939,28 @@ def lock(request: Request) -> None:
     logger.info("web_auth_event event=lock")
 
 
+def artifact_base_dir(kind: str) -> Path:
+    """Tenant-scoped exports/invoices base dir for the current tenant.
+
+    Mirrors ``services._exports_dir()``/``_invoices_dir()``: non-default
+    tenants store artifacts under ``tenants/<slug>/exports|invoices``, so
+    downloads must resolve there — never the shared default directories.
+    """
+    base = paths.EXPORT_DIR if kind == "export" else paths.INVOICE_DIR
+    try:
+        from app_core import tenant as _tenant
+
+        key = _tenant.normalize_tenant_key(
+            _tenant.get_current_tenant_id(), default=_tenant.DEFAULT_TENANT_ID
+        )
+        if key != _tenant.DEFAULT_TENANT_ID:
+            slug = _tenant.safe_tenant_slug(key)
+            return paths.tenant_export_dir(slug) if kind == "export" else paths.tenant_invoice_dir(slug)
+    except Exception:
+        pass
+    return base
+
+
 def safe_download_path(kind: str, name: str) -> Path:
     # Confine downloads to approved directories and prevent traversal/symlink escape.
     # Supports confined relative subpaths (e.g. "analytics/report.txt") used by
@@ -961,7 +988,7 @@ def safe_download_path(kind: str, name: str) -> Path:
     # (exports/analytics/<file>); arbitrary nested paths stay rejected.
     if len(parts) > 1 and not (kind == "export" and len(parts) == 2 and parts[0] == "analytics"):
         raise HTTPException(status_code=400, detail="Invalid file")
-    base = paths.EXPORT_DIR if kind == "export" else paths.INVOICE_DIR
+    base = artifact_base_dir(kind)
     base_r = base.resolve()
     candidate = (base_r.joinpath(*parts)).resolve()
     try:

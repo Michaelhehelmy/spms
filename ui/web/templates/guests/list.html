@@ -6,6 +6,13 @@
 {{ subtab_help('Search guests and open full 360° profiles (stays, POS/orders, payments, invoices, totals).') }}
 <details class="help-box"><summary>How to use Guests</summary><ul><li><strong>Search:</strong> type a name, phone, or email fragment and click Search.</li><li><strong>Open portfolio:</strong> view complete guest history and manage profile details (edit requires unlock + super password).</li><li><strong>Tip:</strong> ask Manager Assistant, e.g. <code>show guest #3 full portfolio</code>.</li></ul></details>
 <div class="panel"><form method="get" class="row"><input type="hidden" name="tab" value="directory"/><input name="q" value="{{q}}" placeholder="Search name/phone/email" title="Search by guest name, phone, or email"/><div class="row-action"><button type="submit">Search</button></div></form></div>
+{% if duplicates %}<div class="panel"><h3>Possible duplicate guests</h3>
+  {% for d in duplicates %}<form method="post" action="/guests/merge" class="row" style="margin-bottom:6px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+    <span>#{{d['id_a']}} {{d['name_a']}} ↔ #{{d['id_b']}} {{d['name_b']}} ({{ '%.0f'|format(d['score'] * 100) }}%)</span>
+    <input type="hidden" name="winner_id" value="{{d['id_a']}}"/><input type="hidden" name="loser_id" value="{{d['id_b']}}"/>
+    <input type="password" name="password" placeholder="Super password" required/>
+    <button type="submit">Merge into #{{d['id_a']}}</button></form>{% endfor %}
+</div>{% endif %}
 {% from "partials/empty_state.html" import empty_state %}
 {% if not rows %}{{ empty_state("No guests yet.", "/guests", "Add your first guest") }}{% endif %}
 <div class="panel"><div class="table-scroll"><table>

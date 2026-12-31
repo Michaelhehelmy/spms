@@ -260,8 +260,14 @@ def _build_payload(tenant_id: str, amount_cents: int, settings: dict | None) -> 
     }
 
 
-def disburse_tenant(tenant_id: Any, amount_cents: Any) -> Any:
-    """Disburse an amount for a tenant via Paymob (may be stubbed)."""
+def disburse_tenant(tenant_id: Any, amount_cents: Any, payout_id: Any = None) -> Any:
+    """Disburse an amount for a tenant via Paymob.
+
+    Without ``payout_id`` a new ``processing`` disbursement row is inserted
+    (direct/one-off disbursements). With ``payout_id`` the existing pending
+    ledger row is transitioned in place (scheduler path), preserving its
+    type/reference/notes history.
+    """
     _ensure_schema()
     tid = _tenant_id(tenant_id)
     amt = int(amount_cents or 0)
@@ -271,27 +277,35 @@ def disburse_tenant(tenant_id: Any, amount_cents: Any) -> Any:
 
     provider_id = _extract_provider_id(response)
     with db.transaction() as conn:
-        conn.execute(
-            """INSERT INTO payouts
-               (tenant_id, payout_type, amount, amount_cents, currency, status, method,
-                reference, provider_payout_id, processed_at, notes)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                tid,
-                "disbursement",
-                amt / 100.0,
-                amt,
-                payload["currency"],
-                "processing",
-                "paymob",
-                str(amount_cents),
-                provider_id,
-                _now(),
-                f"disbursement amount_cents={amt}",
-            ),
-        )
+        if payout_id not in (None, ""):
+            conn.execute(
+                """UPDATE payouts
+                   SET status='processing', provider_payout_id=?, processed_at=?, updated_at=?,
+                       notes=notes || ' | disbursed'
+                   WHERE id=?""",
+                (provider_id, _now(), _now(), int(payout_id)),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO payouts
+                   (tenant_id, payout_type, amount, amount_cents, currency, status, method,
+                    reference, provider_payout_id, processed_at, notes)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    tid,
+                    "disbursement",
+                    amt / 100.0,
+                    amt,
+                    payload["currency"],
+                    "processing",
+                    "paymob",
+                    str(amount_cents),
+                    provider_id,
+                    _now(),
+                    f"disbursement amount_cents={amt}",
+                ),
+            )
     return response
-
 
 def process_pending_payouts() -> list[dict]:
     """Scheduler entry: process all pending payouts."""
@@ -307,25 +321,9 @@ def process_pending_payouts() -> list[dict]:
                 amt = int(round(float(row.get("amount") or 0) * 100))
             except Exception:
                 amt = 0
-        settings = get_tenant_payout_settings(tid)
-        payload = _build_payload(tid, amt, settings)
         try:
-            response = paymob.create_payout(payload)
-            provider_id = _extract_provider_id(response)
-            with db.transaction() as c:
-                c.execute(
-                    """UPDATE payouts
-                       SET status=?, provider_payout_id=?, processed_at=?, updated_at=?, notes=?
-                       WHERE id=?""",
-                    (
-                        "processing",
-                        provider_id or row.get("provider_payout_id", ""),
-                        _now(),
-                        _now(),
-                        (row.get("notes") or "") + " | disbursed",
-                        row.get("id"),
-                    ),
-                )
+            response = disburse_tenant(tid, amt, payout_id=row.get("id"))
+            provider_id = _extract_provider_id(response) or row.get("provider_payout_id", "")
             results.append(
                 {
                     "id": row.get("id"),

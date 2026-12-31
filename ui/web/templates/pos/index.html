@@ -257,7 +257,7 @@
 </ul></details>
 
 <div class="panel"><h3>Inventory items</h3>
-  <form method="get" class="row"><input type="hidden" name="tab" value="inventory"/><input name="q" value="{{q}}" aria-label="Search inventory by name/SKU/barcode" placeholder="Search inventory by name/SKU/barcode"/><div class="row-action"><button>Search</button></div></form>
+  <form method="get" class="row"><input type="hidden" name="tab" value="inventory"/><input name="q" value="{{q}}" aria-label="Search inventory by name/SKU/barcode" placeholder="Search inventory by name/SKU/barcode"/><select name="category" aria-label="Category"><option value="">All categories</option>{% for c in inventory_categories or [] %}<option value="{{c}}" {% if category_filter==c %}selected{% endif %}>{{c}}</option>{% endfor %}</select><div class="row-action"><button>Search</button></div></form>
   <p class="muted">Quick sale actions go to Sell tab; select Batches to manage/choose specific lots.</p>
   <div class="table-scroll"><table><tr><th>ID</th><th>Name / Barcode</th><th>Sell</th><th>Stock</th><th>Next expiry</th><th>Recipe</th><th>Actions</th></tr>
   {% for i in inv %}
@@ -277,9 +277,25 @@
       </form>
       <a class="button-like" href="/pos?tab=batches&batch_item={{i['id']}}">Batches</a>
       <form method="post" action="/inventory/label/item/{{i['id']}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/pos?tab=inventory"/><button type="submit">Label</button></form>
+      <details><summary class="muted">Edit</summary>
+        <form method="post" action="/inventory/{{i['id']}}/edit" style="margin-top:6px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+          <div class="row"><label>Name<input name="name" value="{{i['item_name']}}" required/></label><label>Category<input name="category" value="{{i.get('category') or ''}}"/></label><label>Unit<input name="unit" value="{{i.get('unit') or ''}}"/></label></div>
+          <div class="row"><label>Selling price<input name="selling_price" type="number" step="0.01" value="{{i['selling_price'] or 0}}"/></label><label>Low<input name="low" type="number" step="0.01" value="{{i.get('low_stock_threshold') or 0}}"/></label><label>Over<input name="over" type="number" step="0.01" value="{{i.get('overstock_threshold') or 0}}"/></label></div>
+          <div class="row"><label>SKU<input name="sku" value="{{i.get('sku') or ''}}"/></label><label>Barcode<input name="barcode" value="{{i.get('barcode') or ''}}"/></label><label>Track batches<select name="track_batches"><option value="0" {% if not i.get('track_batches') %}selected{% endif %}>No</option><option value="1" {% if i.get('track_batches') %}selected{% endif %}>Yes</option></select></label></div>
+          <input type="password" name="password" placeholder="Super password" required/><button type="submit">Save item</button>
+        </form>
+      </details>
+      <form method="post" action="/inventory/{{i['id']}}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="password" name="password" placeholder="Pwd" style="width:90px;display:inline-block" required/><button class="err" type="submit">Delete</button></form>
     </td>
   </tr>
   {% else %}<tr><td colspan="7" class="muted">No items</td></tr>{% endfor %}</table></div>
+</div>
+
+<div class="panel"><h3>Recent stock movements</h3>
+  <div class="table-scroll"><table><tr><th>At</th><th>Item</th><th>Change</th><th>Qty</th><th>Reference</th></tr>
+  {% for l in recent_inventory_logs or [] %}<tr><td>{{l['at']}}</td><td>{{l['item_name']}}</td><td>{{l['change_type']}}</td><td>{{l['quantity']}}</td><td>{{l['reference'] or '—'}}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No stock movements yet</td></tr>{% endfor %}
+  </table></div>
 </div>
 
 <div class="grid grid-2">
@@ -314,7 +330,7 @@
 </ul></details>
 
 <div class="panel"><h3>Expiring / expired batches</h3>
-  <p class="muted">Active batches with remaining stock near/after expiry. “Received” = time bought/received.</p>
+  <p class="muted">Active batches with remaining stock near/after expiry (warning window: {{ expiry_warn_days }} days). “Received” = time bought/received.</p>
   <div class="table-scroll"><table><tr><th>Item</th><th>Lot</th><th>Received</th><th>Expiry</th><th>Remaining</th><th>State</th><th></th></tr>
   {% for b in expiring_batches or [] %}
     <tr><td>{{b.item_name}} <span class="muted">#{{b.item_id}}</span></td><td><code>{{b.lot_code}}</code></td><td>{{b.received_at}}</td><td>{{b.expiry_date or '—'}}</td><td>{{b.quantity_remaining}}</td><td>{% if b.expiry_state=='expired' %}<span class="err">EXPIRED ({{b.days_to_expiry}}d)</span>{% elif b.expiry_state=='expiring' %}<span class="warn">Expiring ({{b.days_to_expiry}}d)</span>{% else %}{{b.expiry_state}}{% endif %}</td><td><form method="post" action="/inventory/label/batch/{{b.id}}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="next" value="/pos?tab=batches{% if batch_item %}&batch_item={{batch_item}}{% endif %}"/><button>Label</button></form></td></tr>
@@ -448,7 +464,15 @@
   <div class="table-scroll"><table><tr><th>ID</th><th>Name</th><th>Category</th><th>Price</th><th>Active</th><th>Description</th><th></th></tr>
   {% for a in (activities or []) %}
   <tr><td>{{a.id}}</td><td>{{a.name}}</td><td>{{a.category}}</td><td>{{"%.2f"|format(a.unit_price or 0)}}</td><td>{{'Yes' if a.active else 'No'}}</td><td>{{a.description}}</td>
-    <td><form method="post" action="/activities/{{a.id}}/toggle" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="{{'warn' if a.active else 'ok'}}" type="submit">{{'Deactivate' if a.active else 'Activate'}}</button></form></td>
+    <td><form method="post" action="/activities/{{a.id}}/toggle" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="{{'warn' if a.active else 'ok'}}" type="submit">{{'Deactivate' if a.active else 'Activate'}}</button></form>
+      <details><summary class="muted">Edit</summary>
+        <form method="post" action="/activities/{{a.id}}/edit" style="margin-top:6px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+          <label>Name<input name="name" value="{{a.name}}" required/></label>
+          <label>Description<input name="description" value="{{a.description or ''}}"/></label>
+          <div class="row"><label>Category<input name="category" value="{{a.category or 'Trip'}}"/></label><label>Unit price<input name="unit_price" type="number" step="0.01" value="{{a.unit_price or 0}}"/></label><label><input type="checkbox" name="active" value="1" {% if a.active %}checked{% endif %}/> Active</label></div>
+          <input type="password" name="password" placeholder="Super password" required/><button type="submit">Save activity</button>
+        </form>
+      </details></td>
   </tr>
   {% else %}<tr><td colspan="7" class="muted">No activities registered yet.</td></tr>{% endfor %}
   </table></div>

@@ -103,6 +103,19 @@ async def update_task_status(task_id: int, request: Request):
     return r
 
 
+@router.post("/housekeeping/rooms/{room_id}/status")
+async def update_room_status(room_id: int, request: Request):
+    form = await deps.require_unlocked_form(request, permission="housekeeping.manage")
+    try:
+        services.update_housekeeping_status(room_id, form_str(form, "status", ""))
+        deps.add_flash(request, "Room status updated", "success")
+    except Exception as e:
+        deps.add_flash(request, str(e), "error")
+    r = deps.redirect("/housekeeping")
+    deps.save_session(r, deps.get_session(request))
+    return r
+
+
 @router.post("/housekeeping/tasks/{task_id}/edit")
 async def edit_task(task_id: int, request: Request):
     form = await deps.require_unlocked_form(request, permission="housekeeping.manage")

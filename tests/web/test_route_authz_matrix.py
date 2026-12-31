@@ -172,6 +172,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/assistant/training/sources"): "unlock",
     ("GET", "/assistant/smart/status"): "unlock",
     ("GET", "/assistant/playbooks"): "unlock",
+    ("GET", "/assistant/playbooks/{playbook_id}"): "unlock",
     ("GET", "/assistant/policy/audit"): "unlock",
     ("GET", "/assistant/models/catalog"): "unlock",
     ("GET", "/assistant/policy/effective"): "unlock",
@@ -228,11 +229,14 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/pos/void/{pos_id}"): "unlock+permission:pos_inventory.manage",
     ("POST", "/inventory/restock"): "unlock+permission:pos_inventory.manage",
     ("POST", "/inventory/add"): "unlock+permission:pos_inventory.manage",
+    ("POST", "/inventory/{item_id}/edit"): "unlock+permission:pos_inventory.manage",
+    ("POST", "/inventory/{item_id}/delete"): "unlock+permission:pos_inventory.manage",
     ("POST", "/recipes/set"): "unlock+permission:pos_inventory.manage",
     ("POST", "/recipes/clear"): "unlock+permission:pos_inventory.manage",
     ("POST", "/meals/save"): "unlock+permission:pos_inventory.manage",
     ("POST", "/meals/delete"): "unlock+permission:pos_inventory.manage",
     ("POST", "/activities/create"): "unlock+permission:pos_inventory.manage",
+    ("POST", "/activities/{aid}/edit"): "unlock+permission:pos_inventory.manage",
     ("POST", "/activities/{aid}/toggle"): "unlock+permission:pos_inventory.manage",
     ("POST", "/inventory/batch/receive"): "unlock+permission:pos_inventory.manage",
     ("POST", "/inventory/label/item/{item_id}"): "unlock+permission:pos_inventory.manage",
@@ -244,6 +248,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/housekeeping/tasks/generate"): "unlock+permission:housekeeping.manage",
     ("POST", "/housekeeping/blocks/create"): "unlock+permission:housekeeping.manage",
     ("POST", "/housekeeping/blocks/{block_id}/resolve"): "unlock+permission:housekeeping.manage",
+    ("POST", "/housekeeping/rooms/{room_id}/status"): "unlock+permission:housekeeping.manage",
     # ── Accounting ─────────────────────────────────────────────────────
     ("POST", "/accounting/expense"): "unlock+permission:accounting.manage",
     ("POST", "/accounting/expense/{eid}/void"): "unlock+permission:accounting.manage",
@@ -255,6 +260,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/accounting/night-audit/run"): "unlock+permission:accounting.manage",
     # ── Guests ─────────────────────────────────────────────────────────
     ("POST", "/guests/{gid}/update"): "unlock+permission:guests.manage",
+    ("POST", "/guests/merge"): "unlock+permission:guests.manage",
     # ── Approvals ──────────────────────────────────────────────────────
     ("POST", "/settings/approvals/request"): "unlock+permission:approvals.manage",
     ("POST", "/settings/approvals/{approval_id}/decide"): "unlock+permission:approvals.manage",
@@ -280,6 +286,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/settings/users/add"): "unlock+permission:settings.manage",
     ("POST", "/settings/users/{user_id}/edit"): "unlock+permission:settings.manage",
     ("POST", "/settings/room-types/add"): "unlock+permission:settings.manage",
+    ("POST", "/settings/room-types/{type_id}/deactivate"): "unlock+permission:settings.manage",
     ("POST", "/settings/room-types/{type_id}/delete"): "unlock+permission:settings.manage",
     ("POST", "/settings/rooms/add"): "unlock+permission:settings.manage",
     ("POST", "/settings/rooms/{room_id}/edit"): "unlock+permission:settings.manage",
@@ -309,6 +316,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/admin/tenants/{slug}/suspend"): "unlock",
     ("POST", "/admin/tenants/{slug}/resume"): "unlock",
     ("POST", "/admin/tenants/{slug}/backup"): "unlock",
+    ("POST", "/admin/commission/{invoice_id}/bill"): "unlock",
+    ("POST", "/admin/payouts/request"): "unlock",
+    ("POST", "/api/paymob/webhook/payout"): "public",
     ("POST", "/admin/tenants/{slug}/approve"): "unlock",
     ("POST", "/admin/tenants/{slug}/reject"): "unlock",
     ("GET", "/settings/subscription"): "unlock",
@@ -326,6 +336,10 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/settings/high-risk/rotate-api-key"): "unlock+permission:settings.manage",
     ("POST", "/settings/high-risk/change-subscription-plan"): "unlock+permission:settings.manage",
     ("POST", "/settings/high-risk/delete-all-data"): "unlock+permission:settings.manage",
+    ("POST", "/settings/high-risk/change-password"): "unlock+permission:settings.manage",
+    ("POST", "/settings/test-print"): "unlock+permission:settings.manage",
+    ("POST", "/settings/export-settings-json"): "unlock",
+    ("POST", "/settings/import-settings-json"): "unlock",
 }
 
 

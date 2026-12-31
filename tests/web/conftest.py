@@ -127,6 +127,18 @@ def web_env(tmp_path, monkeypatch):
     except AttributeError:  # rate-limit buckets are reset best-effort
         pass
     services.init_db()
+    try:
+        from app_core import metrics as _metrics
+
+        _metrics.reset_for_tests()
+    except Exception:
+        pass
+    try:
+        from app_core import storage as _storage_mod
+
+        _storage_mod.reset_storage_for_tests()
+    except Exception:
+        pass
     services.set_super_password("testpass")
     # Keep dashboard accessible in most web tests; setup-wizard behavior is covered separately.
     try:

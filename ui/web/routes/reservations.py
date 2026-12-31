@@ -50,6 +50,13 @@ async def _require_folio_unlock(request: Request, rid: int):
         raise
 
 
+def _payment_summary(rid: int):
+    try:
+        return services.get_reservation_payment_summary(rid)
+    except Exception:
+        return None
+
+
 def _enrich_pos_rows(rows):
     """Shared implementation (services.pos_enrich) — kept name for callers."""
     from app_core.services.pos_enrich import enrich_pos_rows
@@ -493,6 +500,14 @@ def detail(rid: int, request: Request):
             "booking_notes",
         ]
     }
+    try:
+        cancel_estimate = services.estimate_cancellation_outcome(rid, "cancel")
+    except Exception:
+        cancel_estimate = None
+    try:
+        noshow_estimate = services.estimate_cancellation_outcome(rid, "noshow")
+    except Exception:
+        noshow_estimate = None
     return render(
         request,
         "reservations/detail.html",
@@ -515,6 +530,9 @@ def detail(rid: int, request: Request):
             "modify_quote": modify_quote,
             "modify_quote_error": modify_quote_error,
             "modify_prefill": modify_prefill,
+            "cancel_estimate": cancel_estimate,
+            "noshow_estimate": noshow_estimate,
+            "payment_summary": _payment_summary(rid),
             "res_row_version": _reservation_version_token(res),
             "today": datetime.now().strftime("%Y-%m-%d"),
         },
@@ -693,6 +711,19 @@ async def modify(rid: int, request: Request):
             deps.save_session(r, deps.get_session(request))
             return r
     try:
+        _preview = services.preview_reservation_modification(
+            rid,
+            _form_float(form, "rate", 0),
+            form_str(form, "check_in", ""),
+            form_str(form, "check_out", ""),
+            _form_int(form, "room_id", required=True),
+            source=form.get("source"),
+            source_detail=form.get("source_detail"),
+            market_segment=form.get("market_segment"),
+            booking_notes=form.get("booking_notes"),
+        )
+        if not _preview.get("ok"):
+            raise ValueError(str(_preview.get("error") or "Reservation cannot be modified."))
         services.modify_reservation(
             rid,
             _form_float(form, "rate", 0),

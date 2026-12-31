@@ -140,10 +140,7 @@ async def saas_tenants_provision(request: Request):
 
 
 def _register_rate_limit() -> int:
-    try:
-        return max(1, min(int(os.environ.get(_REGISTER_RATE_LIMIT_ENV, "5") or "5"), 100))
-    except Exception:
-        return 5
+    return int(tenant.registration_rate_limit_settings()["limit"])
 
 
 def _registration_available() -> bool:
@@ -189,8 +186,9 @@ async def register_submit(request: Request):
         return r
 
     try:
+        _rl_settings = tenant.registration_rate_limit_settings()
         deps.enforce_auth_rate_limit(
-            request, scope="register", limit=_register_rate_limit(), window_sec=3600
+            request, scope="register", limit=_register_rate_limit(), window_sec=int(_rl_settings["window_seconds"])
         )
     except HTTPException as e:
         return _fail(str(e.detail), status_code=getattr(e, "status_code", 429) or 429)
@@ -645,6 +643,41 @@ async def subscription_upgrade(request: Request):
     try:
         if str(slug) == str(tenant.DEFAULT_TENANT_ID):
             raise ValueError("Upgrade requests are only available for tenant workspaces.")
+        # Real enrollment path when an amount is supplied and Paymob
+        # subscription keys are configured; otherwise fall through to the
+        # operator-confirmed request recorded below.
+        try:
+            _amount_cents = int(str(form.get("amount_cents") or "0").strip() or 0)
+        except Exception:
+            _amount_cents = 0
+        if _amount_cents > 0 and plan_name in entitlements.PLAN_DEFINITIONS:
+            from app_core import paymob as _paymob
+
+            _config = _paymob.get_config()
+            if getattr(_config, "secret_key", None) and getattr(_config, "public_key", None):
+                try:
+                    _paymob.create_subscription_plan(
+                        {"name": f"spms-{plan_name}", "amount_cents": _amount_cents, "currency": "EGP"}
+                    )
+                except Exception:
+                    pass  # plan may already exist; enrollment is the load-bearing step
+                _url = _paymob.enroll_subscription(
+                    {
+                        "amount_cents": _amount_cents,
+                        "currency": "EGP",
+                        "metadata": {"tenant_id": str(slug), "plan_name": plan_name},
+                    },
+                    secret_key=getattr(_config, "secret_key", None),
+                    public_key=getattr(_config, "public_key", None),
+                )
+                if isinstance(_url, str) and _url.startswith(("http://", "https://")):
+                    from fastapi.responses import RedirectResponse as _RedirectResponse
+
+                    from ui.web import deps as _deps2
+
+                    _r = _RedirectResponse(url=_url, status_code=303)
+                    _deps2.save_session(_r, _deps2.get_session(request))
+                    return _r
         details = f"requested_plan={plan_name} note={note}".strip()
         try:
             with tenant.tenant_context(slug):
@@ -806,14 +839,7 @@ def saas_tenants_page(request: Request):
             )
     except Exception:
         pass
-    try:
-        registration_rate_limit = {
-            "limit": int(os.environ.get("SPMS_TENANT_REGISTRATION_RATE_LIMIT_PER_HOUR", "100")),
-            "window_seconds": 3600,
-            "env": "SPMS_TENANT_REGISTRATION_RATE_LIMIT_PER_HOUR",
-        }
-    except Exception:
-        registration_rate_limit = {"limit": 100, "window_seconds": 3600, "env": "SPMS_TENANT_REGISTRATION_RATE_LIMIT_PER_HOUR"}
+    registration_rate_limit = tenant.registration_rate_limit_settings()
     return render(
         request,
         "saas/tenants.html",

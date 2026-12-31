@@ -75,7 +75,7 @@ def verify_totp(secret: str, code: str, *, at: float | None = None, window: int 
     for offset in range(-int(window), int(window) + 1):
         counter = now + offset
         try:
-            expected = _hotp(secret, counter)
+            expected = totp_at(secret, at=counter * TOTP_PERIOD)
         except Exception:
             return None
         if hmac.compare_digest(expected, candidate):

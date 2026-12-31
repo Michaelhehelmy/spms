@@ -337,7 +337,6 @@ async def paymob_webhook(request: Request):
             # to each folio's charges so the total recorded equals the webhook
             # amount and replays stay idempotent per reservation.
             total_for_split = amount_major if amount_major is not None else 0.0
-            amount_cents_total = int(round(float(total_for_split or 0) * 100))
             weights: list[float] = []
             for _rid in target_ids:
                 try:
@@ -345,16 +344,13 @@ async def paymob_webhook(request: Request):
                     weights.append(max(0.0, float(_bd.get("total_charges") or 0)))
                 except Exception:
                     weights.append(0.0)
-            weight_total = sum(weights)
-            remaining_cents = amount_cents_total
-            for idx, _rid in enumerate(target_ids):
-                if idx == len(target_ids) - 1:
-                    cents = remaining_cents
-                elif weight_total > 0:
-                    cents = int(amount_cents_total * weights[idx] / weight_total)
-                else:
-                    cents = amount_cents_total // len(target_ids)
-                remaining_cents -= cents
+            if sum(weights) <= 0:
+                weights = [1.0] * len(target_ids)
+            from app_core.domain.money import allocate_proportionally
+
+            allocations = allocate_proportionally(total_for_split, weights)
+            for _rid, _alloc in zip(target_ids, allocations):
+                cents = int(_alloc * 100)
                 if cents <= 0:
                     continue
                 try:
@@ -386,3 +382,44 @@ async def paymob_webhook(request: Request):
         _record()
 
     return JSONResponse({"ok": True, "status": "ok"}, status_code=200)
+
+
+@router.post("/api/paymob/webhook/payout")
+async def paymob_payout_webhook(request: Request):
+    """Payout callback receiver (disbursement status updates)."""
+    body = await request.body()
+    payload: Any = {}
+    if body:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except Exception:
+            payload = {}
+    if not isinstance(payload, dict):
+        payload = {"data": payload}
+
+    received = _received_hmac(request, payload)
+    if received:
+        try:
+            if not paymob.verify_webhook_hmac(payload, received):
+                raise HTTPException(status_code=400, detail="Invalid HMAC")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.warning("paymob_payout_webhook_hmac_error error=%s", exc)
+            raise HTTPException(status_code=400, detail="Invalid HMAC")
+
+    tenant_id = payload.get("tenant_id") or (payload.get("tenant") if isinstance(payload.get("tenant"), str) else None)
+
+    def _handle():
+        return services.payouts.handle_payout_callback(payload)
+
+    try:
+        if tenant_id:
+            with tenant.tenant_context(str(tenant_id)):
+                result = _handle()
+        else:
+            result = _handle()
+    except Exception as exc:
+        logger.warning("paymob_payout_webhook_failed error=%s", exc)
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, "result": result}, status_code=200)

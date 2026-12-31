@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from datetime import timedelta
 from typing import Any
 
-from .dates import parse_date, stay_nights_exclusive
+from .dates import iter_stay_dates, parse_date, stay_nights_exclusive
 
 
 def is_window_valid(check_in: Any, check_out: Any, min_nights: int = 1) -> bool:
@@ -56,13 +56,4 @@ def is_room_available_for_window(
 
 def occupied_night_dates(check_in: Any, check_out: Any):
     """Return occupied night dates for a stay window [check_in, check_out)."""
-    ci = parse_date(check_in)
-    co = parse_date(check_out)
-    if not ci or not co or co <= ci:
-        return []
-    out = []
-    cur = ci
-    while cur < co:
-        out.append(cur)
-        cur += timedelta(days=1)
-    return out
+    return iter_stay_dates(check_in, check_out)

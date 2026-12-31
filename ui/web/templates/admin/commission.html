@@ -40,6 +40,7 @@
       <th>Status</th>
       <th>Due</th>
       <th>Provider</th>
+      <th>Action</th>
     </tr>
   </thead>
   <tbody>
@@ -53,6 +54,7 @@
       <td><span class="badge {% if inv.status == 'paid' %}ok{% elif inv.status in ('overdue','failed') %}err{% elif inv.status in ('billed','processing') %}warn{% else %}muted{% endif %}">{{ inv.status }}</span></td>
       <td>{{ inv.due_at or '' }}</td>
       <td>{{ inv.provider_invoice_id or '' }}</td>
+      <td>{% if inv.status == 'draft' %}<form method="post" action="/admin/commission/{{ inv.id }}/bill" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><input type="hidden" name="tenant_id" value="{{ inv.tenant_id }}"/><button type="submit">Bill via Paymob</button></form>{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>
@@ -62,6 +64,12 @@
 {% endif %}
 
 <h3 class="admin-section">Payouts</h3>
+<form method="post" action="/admin/payouts/request" class="row" style="margin-bottom:10px"><input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+  <label>Tenant<input name="tenant_id" required placeholder="tenant-slug"/></label>
+  <label>Amount<input name="amount" type="number" step="0.01" min="0.01" required/></label>
+  <label>Type<input name="payout_type" value="commission"/></label>
+  <button type="submit">Request payout</button>
+</form>
 {% if payouts %}
 <div class="table-scroll"><table class="table" style="width:100%">
   <thead>

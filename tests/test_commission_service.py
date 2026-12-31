@@ -46,7 +46,28 @@ def test_compute_monthly_commission_aggregates(clean_db):
     assert res.gross_revenue == 15000
 
 
-def test_generate_and_bill_invoice(clean_db):
+def test_generate_and_bill_invoice(clean_db, monkeypatch):
+    from types import SimpleNamespace
+
+    from app_core import paymob as _paymob
+
+    monkeypatch.setattr(
+        _paymob,
+        "get_config",
+        lambda: SimpleNamespace(
+            is_configured=lambda: True,
+            moto_integration_id="999",
+            api_key="k",
+            secret_key="s",
+            base_url="https://accept.paymob.com",
+            public_key="pk",
+        ),
+    )
+    monkeypatch.setattr(
+        _paymob,
+        "create_payment_intention",
+        lambda *a, **k: "https://accept.paymob.com/i/test-link",
+    )
     period = __import__("datetime").datetime.now().strftime("%Y-%m")
     services.commission.record_revenue_entry("local-default", "payment", 1, 10000, "card")
     inv = services.commission.generate_commission_invoice("local-default", period)

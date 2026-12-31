@@ -329,7 +329,7 @@ def _capability_gated_action_for_request(request: Request) -> str | None:
         if _mode.get_edition() != "hosted":
             return None
         capability = _capability_for_path(str(getattr(request.url, "path", "") or ""))
-        if capability and not _mode.capability_enabled(capability):
+        if capability and (not _mode.capability_enabled(capability) or not _mode.feature_enabled(capability, True)):
             return capability
     except Exception:
         return None
@@ -359,7 +359,11 @@ def _plan_blocked_feature_for_request(request: Request) -> str | None:
     try:
         from app_core import entitlements
 
-        allowed = entitlements.feature_allowed(feature)
+        try:
+            entitlements.require_feature(feature)
+            allowed = True
+        except ValueError:
+            allowed = False
     except Exception:
         # Fail closed in hosted modes, stay permissive in local mode.
         try:
@@ -956,6 +960,22 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 _hdrs = _sensitive_exc.headers or {}
                 _loc = _hdrs.get("Location") or _hdrs.get("location") or "/unlock"
                 return RedirectResponse(url=_loc, status_code=_status if _status == 303 else 303)
+        # Strict RBAC mode: app pages require an authenticated local user
+        # (legacy/hybrid modes keep the unlock-only behavior unchanged).
+        if deps.web_auth_mode() == "strict":
+            _strict_path = str(request.url.path or "")
+            if not _app_unlock_exempt(_strict_path) and not _strict_path.startswith(("/public", "/api/public/")):
+                try:
+                    deps.require_authenticated_user(request)
+                except HTTPException:
+                    if _tenant_token is not None:
+                        try:
+                            tenant.reset_current_tenant_id(_tenant_token)
+                        except Exception:
+                            pass
+                    if "application/json" in (request.headers.get("accept") or ""):
+                        return JSONResponse({"detail": "Authenticated user required"}, status_code=403)
+                    return RedirectResponse(url="/settings/users", status_code=303)
         # RBAC groundwork: propagate request actor into service context for auditing (best-effort)
         _actor_token = None
         try:
@@ -1474,6 +1494,12 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             from app_core import mcp_server as _mcp_server
 
             app.include_router(_mcp_server.create_fastapi_router())
+            # Optional FastMCP-native surface when the fastmcp package is
+            # installed; the HTTP router above remains the mounted surface.
+            try:
+                app.state.fastmcp_server = _mcp_server.create_fastmcp_server()
+            except Exception:
+                app.state.fastmcp_server = None
             logger.info("web_mcp_http_mounted path=/mcp auth=bearer_token")
         except Exception:
             logger.warning("MCP HTTP router unavailable; /mcp disabled", exc_info=True)

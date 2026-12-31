@@ -1507,7 +1507,7 @@ def proposal_schemas() -> dict[str, dict[str, Any]]:
     for spec in CANONICAL_WRITES.values():
         if not spec.proposal_type:
             continue
-        schema = assistant_schema(spec.proposal_type)
+        schema = proposal_schema(spec.proposal_type)
         if schema is not None:
             out[spec.proposal_type] = schema
     return out

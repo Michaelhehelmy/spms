@@ -295,10 +295,10 @@ def _prepare(svc: Any, items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
         if not isinstance(item, dict):
             raise ValueError(f"items[{idx}] must be an object/dict.")
         kind = str(item.get("kind") or "").strip().lower()
-        if kind not in _ORDER_ITEM_KINDS:
+        if kind not in order_item_kinds():
             raise ValueError(
                 f"Unknown order item kind: {item.get('kind')!r} (items[{idx}]). "
-                f"Expected one of: {', '.join(_ORDER_ITEM_KINDS)}."
+                f"Expected one of: {', '.join(order_item_kinds())}."
             )
         if kind == "reservation":
             reservation_positions.append(idx)

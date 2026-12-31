@@ -26,7 +26,7 @@ def _detect_project_root() -> Path:
     try:
         import sys
 
-        if bool(getattr(sys, "frozen", False)) or "__compiled__" in globals():
+        if _is_frozen_runtime():
             exe = Path(getattr(sys, "executable", "") or "").resolve()
             if str(exe):
                 return exe.parent

@@ -33,6 +33,7 @@ def test_unlock_lock_recovery(client, monkeypatch):
     import ui.web.routes.settings_branding as sbr
 
     # recovery success
+    monkeypatch.setattr(sbr.services, "verify_recovery_code", lambda c: True)
     monkeypatch.setattr(sbr.services, "use_recovery_code", lambda c, n, cf: None)
     monkeypatch.setattr(deps, "unlock", lambda request, password, **kwargs: True)
     monkeypatch.setattr(sbr.services, "unlock_session", lambda p: True)

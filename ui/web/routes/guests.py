@@ -85,7 +85,27 @@ def guests(request: Request, q: str = "", tab: str = "directory"):
     tab = (tab or "directory").strip().lower()
     if tab not in {"directory"}:
         tab = "directory"
-    return render(request, "guests/list.html", {"title": "Guests", "q": q, "rows": rows, "active_tab": tab})
+    try:
+        duplicates = services.get_duplicate_suggestions()
+    except Exception:
+        duplicates = []
+    return render(
+        request,
+        "guests/list.html",
+        {"title": "Guests", "q": q, "rows": rows, "active_tab": tab, "duplicates": duplicates},
+    )
+
+
+@router.post("/guests/merge")
+async def guest_merge(request: Request):
+    form = await deps.require_unlocked_form(request, permission="guests.manage")
+    try:
+        winner_id = int(form.get("winner_id") or 0)
+        loser_id = int(form.get("loser_id") or 0)
+        moved = services.merge_guests(winner_id, loser_id, deps.service_password(request, form))
+        return flash_redirect(request, "/guests?tab=directory", f"Guests merged ({moved} reservation(s) moved)", "success")
+    except Exception as e:
+        return flash_redirect(request, "/guests?tab=directory", str(e), "error")
 
 
 @router.get("/guests/{gid}")

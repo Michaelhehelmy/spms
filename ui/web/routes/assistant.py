@@ -416,7 +416,6 @@ def _history(request: Request):
 
 @router.get("/assistant")
 def assistant_page(request: Request):
-    pending = get_pending_action(request)
     playbooks_ctx = []
     try:
         from app_core.assistant import playbooks as assistant_playbooks
@@ -426,16 +425,11 @@ def assistant_page(request: Request):
         playbooks_ctx = []
     ctx = {
         "title": "Manager Assistant",
-        "history": _history(request)[-20:],
-        "history_base": max(0, len(_history(request)) - 20),
-        "pending_action": pending,
-        "assistant_writes_enabled": _assistant_writes_enabled(),
         "assistant_locked": not _assistant_allowed(request),
         "llm": assistant.get_llm_config(),
-        "intents": assistant.INTENT_LABELS,
-        "show_assistant_debug": _show_assistant_debug(),
         "playbooks": playbooks_ctx,
         **_training_context(request),
+        **_messages_ctx(request),
     }
     return render(request, "assistant/index.html", ctx)
 
@@ -1687,6 +1681,40 @@ async def assistant_playbooks(request: Request, q: str = "", intent: str = "", r
         )
 
 
+@router.get("/assistant/playbooks/{playbook_id}")
+async def assistant_playbook_detail(request: Request, playbook_id: str):
+    if not _assistant_allowed(request):
+        return Response(
+            content=json.dumps({"ok": False, "error": "unlock_required"}),
+            media_type="application/json",
+            status_code=403,
+        )
+    try:
+        from app_core.assistant import playbooks
+
+        item = playbooks.get_playbook(playbook_id)
+        if item is None:
+            from app_core.assistant.brain import get_brain
+
+            skill = get_brain().get_skill(playbook_id)
+            if skill is not None:
+                item = skill
+        if item is None:
+            return Response(
+                content=json.dumps({"ok": False, "error": "not_found"}),
+                media_type="application/json",
+                status_code=404,
+            )
+        return _json_safe_value({"ok": True, "playbook": item})
+    except Exception:
+        logger.exception("assistant_playbook_detail_failed")
+        return Response(
+            content=json.dumps({"ok": False, "error": "playbook_failed"}),
+            media_type="application/json",
+            status_code=500,
+        )
+
+
 @router.get("/assistant/policy/audit")
 async def assistant_policy_audit(request: Request, limit: int = 100):
     if not _assistant_allowed(request):
@@ -2063,6 +2091,15 @@ async def assistant_models_pull_bundle(request: Request):
 
         bid = bundles.get_active_bundle_id()
         res = model_pull.pull_bundle_on_startup(bundle_id=bid)
+        try:
+            import os as _os
+
+            if str(_os.environ.get("SPMS_ASSISTANT_BRAIN_SYNC", "")).strip().lower() in ("1", "true", "yes", "on"):
+                from app_core.assistant.brain import sync_tools_into_brain
+
+                sync_tools_into_brain()
+        except Exception:
+            logger.debug("assistant brain sync after pull-bundle failed", exc_info=True)
         return _json_safe_value({"ok": True, "bundle_id": bid, "result": res})
     except Exception:
         logger.exception("assistant_models_pull_bundle_failed")

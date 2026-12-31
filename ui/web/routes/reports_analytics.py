@@ -17,16 +17,20 @@ def reports(request: Request, tab: str = "generate"):
     exports = []
     seen_exports: set[str] = set()
     paths.ensure_data_dirs()
-    if paths.EXPORT_DIR.exists():
-        for p in sorted(paths.EXPORT_DIR.glob("**/*"), reverse=True):
+    # Tenant-scoped artifact dirs (never the shared default dirs on a
+    # tenant host): mirrors deps.artifact_base_dir.
+    _export_base = deps.artifact_base_dir("export")
+    _invoice_base = deps.artifact_base_dir("invoice")
+    if _export_base.exists():
+        for p in sorted(_export_base.glob("**/*"), reverse=True):
             if p.is_file():
-                name = p.relative_to(paths.EXPORT_DIR).as_posix()
+                name = p.relative_to(_export_base).as_posix()
                 exports.append({"name": name, "kind": "export"})
                 seen_exports.add(name)
     invoices = []
     seen_invoices: set[str] = set()
-    if paths.INVOICE_DIR.exists():
-        for p in sorted(paths.INVOICE_DIR.glob("*.txt"), reverse=True)[:100]:
+    if _invoice_base.exists():
+        for p in sorted(_invoice_base.glob("*.txt"), reverse=True)[:100]:
             invoices.append({"name": p.name, "kind": "invoice"})
             seen_invoices.add(p.name)
     # Best-effort: include R2/object storage artifacts when configured.
@@ -38,11 +42,14 @@ def reports(request: Request, tab: str = "generate"):
                 from app_core import tenant as _tenant
 
                 tid = storage._normalize_key(_tenant.get_current_tenant_id() or _tenant.DEFAULT_TENANT_ID)
-                prefixes = [f"tenants/{tid}/exports/", f"tenants/{tid}/invoices/", "exports/", "invoices/"]
+                if tid != _tenant.DEFAULT_TENANT_ID:
+                    # Tenant hosts list only their own prefixed artifacts.
+                    prefixes = [f"tenants/{tid}/exports/", f"tenants/{tid}/invoices/"]
             except Exception:
                 pass
+            _list_keys = getattr(st, "list_prefix", None) or st.list
             for prefix in prefixes:
-                for key in st.list(prefix):
+                for key in _list_keys(prefix):
                     if prefix.endswith("exports/"):
                         name = key[len(prefix) :] if key.startswith(prefix) else key
                         if name and name not in seen_exports:
@@ -58,6 +65,10 @@ def reports(request: Request, tab: str = "generate"):
     tab = (tab or "generate").strip().lower()
     if tab not in {"generate", "downloads"}:
         tab = "generate"
+    try:
+        occupancy_heatmap = services.get_occupancy_heatmap_data(month_start, today)
+    except Exception:
+        occupancy_heatmap = None
     return render(
         request,
         "reports/index.html",
@@ -69,6 +80,7 @@ def reports(request: Request, tab: str = "generate"):
             "exports": exports[:100],
             "invoices": invoices,
             "active_tab": tab,
+            "occupancy_heatmap": occupancy_heatmap,
         },
     )
 

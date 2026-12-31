@@ -461,15 +461,58 @@ def generate_commission_invoice(tenant_id, period):
 
 
 def bill_commission_invoice(invoice_id):
-    """Bill a commission invoice via a Paymob payment link (stubbed)."""
+    """Bill a commission invoice via a real Paymob payment intention.
+
+    Creates a Paymob payment link for the invoice amount and marks the
+    invoice ``billed`` only when Paymob returns a usable link. Raises when
+    Paymob is not configured or returns no link (the invoice stays draft).
+    """
 
     iid = _norm_invoice_id(invoice_id)
-    inv = _get_invoice(iid)
+    inv = get_commission_invoice(iid)
     if not inv:
         raise ValueError("Unknown commission invoice: %r" % invoice_id)
 
-    # Stubbed Paymob payment link.
-    payment_link = "https://accept.paymob.com/i/%d" % iid
+    from .. import paymob as _paymob
+
+    config = _paymob.get_config()
+    if not config.is_configured():
+        raise RuntimeError("Paymob is not configured; cannot bill commission invoice.")
+    amount_cents = int(inv.get("amount_cents") or round(float(inv.get("amount") or 0) * 100))
+    if amount_cents <= 0:
+        raise ValueError("Commission invoice amount must be positive to bill.")
+    currency = str(inv.get("currency") or "EGP")
+    metadata = {
+        "tenant_id": str(inv.get("tenant_id") or ""),
+        "commission_invoice_id": str(iid),
+    }
+    result = _paymob.create_payment_intention(
+        amount_cents,
+        currency,
+        metadata,
+        getattr(config, "moto_integration_id", None),
+        api_key=getattr(config, "api_key", None),
+        secret_key=getattr(config, "secret_key", None),
+        base_url=getattr(config, "base_url", None),
+        public_key=getattr(config, "public_key", None),
+    )
+    payment_link = ""
+    if isinstance(result, str):
+        payment_link = result
+    elif isinstance(result, dict):
+        for _key in ("redirect_url", "iframe_url", "checkout_url", "url"):
+            if result.get(_key):
+                payment_link = str(result[_key])
+                break
+        if not payment_link and (result.get("client_secret") or result.get("clientSecret")):
+            _base = str(getattr(config, "base_url", "") or _paymob.DEFAULT_BASE_URL).rstrip("/")
+            payment_link = "%s/unifiedcheckout/?publicKey=%s&clientSecret=%s" % (
+                _base,
+                getattr(config, "public_key", "") or "",
+                result.get("client_secret") or result.get("clientSecret"),
+            )
+    if not payment_link:
+        raise RuntimeError("Paymob did not return a payment link for commission invoice.")
 
     with db.transaction() as conn:
         conn.execute(
@@ -479,7 +522,18 @@ def bill_commission_invoice(invoice_id):
             (payment_link, iid),
         )
 
-    inv2 = _get_invoice(iid) or {}
+    inv2 = get_commission_invoice(iid) or {}
+    # Informational VAT split of the (tax-inclusive) invoice amount.
+    try:
+        from ..domain.tax import split_gross
+        from ._monolith import get_tax_config
+
+        _split = split_gross(amount_cents / 100.0, float(get_tax_config().get("vat_rate") or 0) * 100)
+        net_of_vat = float(_split["net"])
+        vat_amount = float(_split["tax"])
+    except Exception:
+        net_of_vat = None
+        vat_amount = None
     return {
         "invoice_id": iid,
         "id": iid,
@@ -487,6 +541,8 @@ def bill_commission_invoice(invoice_id):
         "url": payment_link,
         "paymob_payment_link": payment_link,
         "status": "billed",
+        "net_of_vat": net_of_vat,
+        "vat_amount": vat_amount,
         "invoice": inv2,
     }
 

@@ -83,11 +83,15 @@ def datetimeformat(value: Any) -> str:
         try:
             dt = datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
         except Exception:
-            return s
+            from app_core.domain.dates import format_date
+
+            return format_date(s) or s
     try:
+        from app_core.domain.dates import format_datetime
+
         now = datetime.now(dt.tzinfo) if dt.tzinfo else datetime.now()
         delta = (now - dt).total_seconds()
-        absolute = dt.strftime("%d %b, %H:%M")
+        absolute = format_datetime(dt, "%d %b, %H:%M")
         if delta < 60:
             return "just now"
         if delta < 3600:
@@ -228,6 +232,7 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
         "turnstile_site_key": turnstile_site_key,
         "cash_shifts_enabled": cash_shifts_enabled,
         "shift_modal_required": shift_modal_required,
+        "language": services.get_language(),
     }
     if ctx:
         context.update(ctx)

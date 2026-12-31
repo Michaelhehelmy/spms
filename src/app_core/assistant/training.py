@@ -564,7 +564,7 @@ def build_sanitized_dataset(*, actor: str = "assistant_training") -> dict[str, A
     dataset_id = f"sanitized-dataset-{ts}"
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     jsonl_path = PROCESSED_DIR / f"{dataset_id}.jsonl"
-    manifest_path = PROCESSED_DIR / f"{dataset_id}.manifest.json"
+    manifest_path = _dataset_manifest_path(jsonl_path)
 
     serialized_lines = []
     total_bytes = 0
@@ -726,7 +726,7 @@ def get_sanitized_dataset(dataset_id: str) -> dict[str, Any] | None:
     # prevent path traversal
     if "/" in did or "\\" in did or ".." in did:
         return None
-    mp = PROCESSED_DIR / f"{did}.manifest.json"
+    mp = _dataset_manifest_path(PROCESSED_DIR / f"{did}.jsonl")
     if not mp.exists():
         # allow passing full id without prefix? no, be strict
         return None

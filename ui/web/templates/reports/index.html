@@ -40,6 +40,13 @@
     <p class="muted">Exports are saved and listed in the Downloads tab.</p>
   </div>
 </div>
+{% if occupancy_heatmap %}
+<div class="panel"><h3>Occupancy heatmap (this month)</h3>
+  <div class="table-scroll"><table><tr><th>Room</th>{% for d in occupancy_heatmap.dates %}<th>{{d[8:]}}</th>{% endfor %}</tr>
+  {% for room in occupancy_heatmap.rooms %}<tr><td>{{room}}</td>{% for cell in occupancy_heatmap.matrix[loop.index0] %}<td>{{'●' if cell else '·'}}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ occupancy_heatmap.dates|length + 1 }}" class="muted">No rooms</td></tr>{% endfor %}
+  </table></div>
+</div>
+{% endif %}
 
 {% elif active_tab == 'downloads' %}
 {{ subtab_help('Access generated exports and invoices (unlock required to download/view protected files).') }}

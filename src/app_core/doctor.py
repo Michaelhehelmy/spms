@@ -1094,6 +1094,13 @@ def collect_health(check_updates: bool = False) -> dict[str, Any]:
         report["notes"].append(f"Could not collect mode diagnostics: {e}")
 
     try:
+        from . import paymob as _paymob_mod
+
+        report["paymob"] = {"configured": bool(_paymob_mod.get_paymob_config().is_configured())}
+    except Exception as e:
+        report["paymob"] = {"error": str(e)}
+
+    try:
         paths.ensure_data_dirs()
     except Exception as e:
         report["notes"].append(f"Could not ensure data dirs: {e}")

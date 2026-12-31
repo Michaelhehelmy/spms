@@ -20,6 +20,8 @@
 <div class="panel"><h3>Issues</h3>
   {% if result.issues %}<pre>{{ result.issues | tojson(indent=2) }}</pre>{% else %}<p class="muted">No issues.</p>{% endif %}
 </div>
-<div class="panel"><h3>Note</h3><p class="muted">{{ result.note }}</p></div>
+<div class="panel"><h3>Note</h3><p class="muted">{{ result.note }}</p>
+  <p class="muted">Attribution signature: {% if attribution_ok %}OK — {{ attribution_msg }}{% else %}<strong>Problem:</strong> {{ attribution_msg }}{% endif %}</p>
+  {% if runtime_summary %}<p class="muted">Runtime data: {{ runtime_summary.data_dir }} (preserved on update/backup/restore: {{ 'yes' if runtime_summary.preserved_on_update_backup_restore else 'no' }}). Session cookie encrypted: {{ 'yes' if session_cookie_encrypted else 'no (install cryptography)' }}.</p>{% endif %}</div>
 <p><a href="/settings">← Back to Settings</a></p>
 {% endblock %}

@@ -63,15 +63,21 @@ def arrivals_in_house_departures(on_date: Any = None) -> dict[str, Any]:
     def _rows(rows):
         return [dict(r) for r in rows]
 
+    arrival_rows = _rows(arrivals)
+    departure_rows = _rows(departures)
+    in_house_rows = _rows(in_house)
     return {
         "date": day,
-        "arrivals": _rows(arrivals),
-        "departures": _rows(departures),
-        "in_house": _rows(in_house),
+        "arrivals": arrival_rows,
+        "departures": departure_rows,
+        "in_house": in_house_rows,
         "counts": {
-            "arrivals": len(arrivals),
-            "departures": len(departures),
-            "in_house": len(in_house),
+            "arrivals": dm.count_arrivals(arrival_rows, day),
+            "departures": dm.count_departures(departure_rows, day),
+            # Legacy semantics: every Checked In reservation (incl. overstays),
+            # which dm.count_in_house (stay-covers-day) intentionally does not match.
+            "in_house": len(in_house_rows),
+            "in_house_today": dm.count_in_house(in_house_rows, day),
         },
     }
 
@@ -109,22 +115,13 @@ def occupancy_adr_revpar(start: Any, end: Any) -> dict[str, Any]:
     available_room_nights = int(total_rooms) * int(days)
 
     rows = conn.execute(
-        """SELECT check_in_date, check_out_date FROM reservations
+        """SELECT check_in_date, check_out_date, status FROM reservations
            WHERE status IN ('Reserved','Checked In','Checked Out')
              AND NOT (check_out_date <= ? OR check_in_date >= ?)""",
         (start_s, end_s),
     ).fetchall()
-    occupied_room_nights = 0
     end_excl = d2 + timedelta(days=1)
-    for r in rows:
-        ci = parse_date(r["check_in_date"])
-        co = parse_date(r["check_out_date"])
-        if not ci or not co:
-            continue
-        a = max(ci, d1)
-        b = min(co, end_excl)
-        if b > a:
-            occupied_room_nights += (b - a).days
+    occupied_room_nights = dm.room_nights_sold([dict(r) for r in rows], start_s, end_excl)
 
     rev = (
         conn.execute(
@@ -163,11 +160,17 @@ def reservation_outstanding(reservation_id: int) -> dict[str, Any]:
     rid = int(reservation_id)
     out: dict[str, Any] = {"reservation_id": rid, "outstanding": 0.0}
     try:
-        from ._monolith import calculate_guest_balance  # local import, additive use
+        from ._monolith import calculate_guest_balance, get_balance_breakdown  # local import, additive use
 
         bal = float(calculate_guest_balance(rid) or 0)
-        out["outstanding"] = round(bal if bal > 0 else 0.0, 2)
         out["balance"] = round(bal, 2)
+        try:
+            breakdown = get_balance_breakdown(rid) or {}
+            out["outstanding"] = round(
+                dm.outstanding_amount(breakdown.get("total_charges") or 0, breakdown.get("total_paid") or 0), 2
+            )
+        except Exception:
+            out["outstanding"] = round(dm.outstanding_amount(bal, 0), 2)
     except Exception as e:
         out["error"] = str(e)
     return out

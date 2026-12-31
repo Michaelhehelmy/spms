@@ -746,3 +746,52 @@ def admin_payments(request: Request):
 def admin_commission(request: Request):
     _require_platform_admin(request)
     return _page(request, "admin/commission.html", _admin_payments_context(request))
+
+
+@router.post("/admin/commission/{invoice_id}/bill")
+async def admin_commission_bill(request: Request, invoice_id: int):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    tenant_key = _action_key(str(form.get("tenant_id") or ""))
+    try:
+        with tenant.tenant_context(tenant_key):
+            billed = services.commission.bill_commission_invoice(invoice_id)
+        _audit("commission_bill", tenant_key, f"invoice={invoice_id} link={billed.get('payment_link') or ''}")
+        return _action_response(
+            request,
+            "/admin/commission",
+            ok=True,
+            message=f"Commission invoice {invoice_id} billed for {tenant_key}.",
+            level="success",
+            extra={"invoice_id": invoice_id, "payment_link": billed.get("payment_link")},
+        )
+    except Exception as exc:
+        _audit("commission_bill_failed", tenant_key, str(exc))
+        return _action_response(request, "/admin/commission", ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/payouts/request")
+async def admin_payout_request(request: Request):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    tenant_key = _action_key(str(form.get("tenant_id") or ""))
+    try:
+        amount_cents = int(round(float(str(form.get("amount") or "0")) * 100))
+        if amount_cents <= 0:
+            raise ValueError("Amount must be positive.")
+        with tenant.tenant_context(tenant_key):
+            payout_id = services.payouts.create_payout_ledger_entry(
+                tenant_key, amount_cents, str(form.get("payout_type") or "commission")
+            )
+        _audit("payout_request", tenant_key, f"payout={payout_id} amount_cents={amount_cents}")
+        return _action_response(
+            request,
+            "/admin/commission",
+            ok=True,
+            message=f"Payout #{payout_id} requested for {tenant_key}.",
+            level="success",
+            extra={"payout_id": payout_id, "tenant_key": tenant_key},
+        )
+    except Exception as exc:
+        _audit("payout_request_failed", tenant_key, str(exc))
+        return _action_response(request, "/admin/commission", ok=False, message=str(exc), level="error")

@@ -1304,13 +1304,52 @@ def default_job_handlers() -> dict[str, Callable[[Job], Any]]:
     """
 
     def _usage_reconcile(job: Job) -> dict[str, Any]:
-        return reconcile_usage_counters()
+        # Counters are materialized per tenant DB; a single global job must
+        # iterate tenants (mirroring commission billing) or non-default
+        # tenants' counters are never reconciled.
+        from . import tenant as _tenant
+
+        keys: list[str] = []
+        try:
+            for row in _tenant.list_tenants(status="active") or []:
+                key = row.get("tenant_key") or row.get("tenant_id") or row.get("key")
+                if key:
+                    keys.append(str(key))
+        except Exception:
+            keys = []
+        if not keys:
+            try:
+                keys = [str(_tenant.get_current_tenant_id() or _tenant.DEFAULT_TENANT_ID)]
+            except Exception:
+                keys = [_tenant.DEFAULT_TENANT_ID]
+        if len(keys) == 1:
+            with _tenant.tenant_context(keys[0]):
+                return reconcile_usage_counters()
+        per_tenant: dict[str, Any] = {}
+        for key in keys:
+            try:
+                with _tenant.tenant_context(key):
+                    per_tenant[key] = reconcile_usage_counters()
+            except Exception:
+                continue
+        return {"per_tenant": per_tenant}
 
     def _backup_create(job: Job) -> dict[str, Any]:
         from . import doctor
 
         payload = dict(job.payload or {})
-        return doctor.create_backup(payload.get("backup_to") or None)
+        result = doctor.create_backup(payload.get("backup_to") or None)
+        rules = payload.get("lifecycle_rules")
+        if rules:
+            try:
+                from . import storage as _storage
+
+                apply_lifecycle = getattr(_storage.get_storage(), "apply_lifecycle_policy", None)
+                if callable(apply_lifecycle):
+                    result["lifecycle"] = apply_lifecycle(rules)
+            except Exception as exc:  # lifecycle is best-effort; backup already succeeded
+                result["lifecycle_error"] = str(exc)
+        return result
 
     def _email_send(job: Job) -> dict[str, Any]:
         from . import emailer
@@ -1410,11 +1449,34 @@ def default_job_handlers() -> dict[str, Callable[[Job], Any]]:
         return generated
 
     def _process_pending_payouts(job: Job) -> list[Any]:
+        from . import tenant as _tenant
         from .services import payouts as _payouts
 
         if not _paymob_configured():
             return []
-        return list(_payouts.process_pending_payouts())
+        # Payouts live in each tenant's DB; iterate tenants (like commission
+        # billing) instead of processing only the ambient/default DB.
+        keys: list[str] = []
+        try:
+            for row in _tenant.list_tenants(status="active") or []:
+                key = row.get("tenant_key") or row.get("tenant_id") or row.get("key")
+                if key:
+                    keys.append(str(key))
+        except Exception:
+            keys = []
+        if not keys:
+            try:
+                keys = [str(_tenant.get_current_tenant_id() or _tenant.DEFAULT_TENANT_ID)]
+            except Exception:
+                keys = [_tenant.DEFAULT_TENANT_ID]
+        results: list[Any] = []
+        for key in keys:
+            try:
+                with _tenant.tenant_context(key):
+                    results.extend(_payouts.process_pending_payouts())
+            except Exception:
+                continue
+        return results
 
     handlers = {
         "usage.reconcile": _usage_reconcile,

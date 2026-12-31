@@ -1906,6 +1906,7 @@ _INTENT_FORMATTERS = {
     "reservation_search": _fmt_reservation_search,
     "reservation_summary": _fmt_reservation,
     "reservation_balance": _fmt_reservation,
+    "reservation_financial_integrity": _fmt_reservation_financial_integrity,
     "guest_search": _fmt_guest_search,
     "guest_profile": _fmt_guest_profile,
     "guest_portfolio": _fmt_guest_portfolio,

@@ -278,9 +278,10 @@ def resolve_price(
             break
     unit = _apply_rule(chosen, product, quantity, moment, ctx) if chosen else base
     from ..domain.money import quantize_money
+    from ..domain.tax import line_totals
 
     unit_price = quantize_money(unit)
-    subtotal = quantize_money(unit_price * quantity)
+    subtotal = line_totals(quantity, unit_price)["subtotal"]
     return {
         "unit_price": float(unit_price),
         "quantity": quantity,
