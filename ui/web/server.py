@@ -941,6 +941,16 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                 "/recovery-codes",
             }
         )
+        # The one-time recovery-codes display is reached right after setup /
+        # password change, before any unlock exists; exempt it only while a
+        # freshly generated codes payload is pending in this session.
+        if _settings_read_path and _sensitive_admin_path == "/recovery-codes":
+            try:
+                _rc_payload = (deps.get_session(request) or {}).get("recovery_codes_once") or {}
+                if _rc_payload.get("codes"):
+                    _settings_read_path = False
+            except Exception:
+                pass
         if _assistant_admin_path or _settings_read_path:
             try:
                 deps.require_unlock(request)
