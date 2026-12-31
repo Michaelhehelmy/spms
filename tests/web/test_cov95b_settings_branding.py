@@ -171,6 +171,7 @@ def test_seed_import_none_read_and_unlink_exception(client, monkeypatch):
     monkeypatch.setattr(sb.deps, "require_unlock", lambda r: None)
     monkeypatch.setattr(sb.deps, "get_form", lambda r: _coro(form))
     monkeypatch.setattr(sb.deps, "service_password", lambda r, f, allow_session_sentinel=True: "pw")
+    monkeypatch.setattr(sb.deps, "require_high_risk_password", lambda r, f: "pw")
     monkeypatch.setattr(sb.services, "import_seed_config", lambda path, pw, confirm: {"summary": {"ok": 1}})
     # 463,464: unlink raises
     real_unlink = Path.unlink

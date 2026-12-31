@@ -9,36 +9,14 @@ from app_core import db, services, paths, barcodes, doctor, updater
 
 
 def _safe_init_db():
-    """Work around db.migrate fresh-schema COMMIT issue in this environment without modifying src."""
-    conn = db.connect()
-    try:
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
-    except sqlite3.Error:
-        version = 0
-    if version == 0:
-        conn.executescript(db._SCHEMA)
-        conn.execute(f"PRAGMA user_version={db.SCHEMA_VERSION}")
-        try:
-            conn.commit()
-        except sqlite3.Error:
-            pass
-    else:
-        # best-effort upgrade path
-        try:
-            services.init_db()  # may work for upgrades in some cases
-        except sqlite3.OperationalError as e:
-            if "cannot commit - no transaction is active" in str(e):
-                conn.execute(f"PRAGMA user_version={db.SCHEMA_VERSION}")
-                try:
-                    conn.commit()
-                except sqlite3.Error:
-                    pass
-            else:
-                raise
-    try:
-        services._seed_defaults()
-    except sqlite3.Error:
-        pass
+    """Initialize via the real migration+seed path (same as clean_db).
+
+    The historical hand-rolled base-schema bootstrap predates schema v43:
+    executing only ``db._SCHEMA`` leaves ``rooms`` without ``room_type_id``
+    or a ``room_types`` table, so seed inserts fail silently. The migrate
+    fresh-schema COMMIT issue it worked around no longer reproduces.
+    """
+    services.init_db()
 
 
 @pytest.fixture()
