@@ -8,6 +8,7 @@ from tests.web.test_csrf_matrix import CSRF_EXEMPT
 
 EXPECTED_CSRF_EXEMPTIONS = {
     ("POST", "/api/paymob/webhook"),
+    ("POST", "/api/paymob/webhook/payout"),
 }
 
 
