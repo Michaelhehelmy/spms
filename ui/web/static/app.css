@@ -201,6 +201,8 @@ form.inline{display:inline}
 #top-progress{position:fixed;top:0;left:0;height:2px;width:0;background:linear-gradient(90deg,var(--accent),var(--accent-2));z-index:9999;opacity:0;transition:opacity .2s}
 #top-progress.active{opacity:1;animation:progress 1.2s ease-in-out infinite}
 .htmx-loading button[type=submit],.htmx-loading .btn{opacity:.75}
+form.is-submitting{cursor:progress}
+form.is-submitting button[type=submit],form.is-submitting input[type=submit]{pointer-events:none;opacity:.6}
 
 /* Assistant / chat */
 .assistant-grid{max-width:100%}

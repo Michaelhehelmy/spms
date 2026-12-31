@@ -115,6 +115,27 @@
   document.body.addEventListener('htmx:responseError', function () { markLoading(false); });
   window.addEventListener('pageshow', setActiveNav);
 
+  // Plain (non-HTMX) forms: disable submit controls on first submit to
+  // prevent double-POSTs (checkout/booking double-taps) and show progress.
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || !form.getAttribute) return;
+    if (form.getAttribute('hx-post') || form.getAttribute('hx-get')) return; // HTMX path handles its own state
+    if (form.getAttribute('data-no-submit') === '1') return;
+    if (form.classList.contains('is-submitting')) { e.preventDefault(); return; }
+    form.classList.add('is-submitting');
+    form.querySelectorAll('button[type=submit],input[type=submit]').forEach(function (b) { b.disabled = true; });
+    markLoading(true);
+  }, true);
+  // Back/forward cache restore: clear the submitting state so the form is usable again.
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form.is-submitting').forEach(function (form) {
+      form.classList.remove('is-submitting');
+      form.querySelectorAll('button[type=submit],input[type=submit]').forEach(function (b) { b.disabled = false; });
+    });
+    markLoading(false);
+  });
+
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('/static/sw.js', { scope: '/' }).catch(function () {

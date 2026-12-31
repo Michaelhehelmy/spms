@@ -47,6 +47,21 @@ def test_public_coarse_targets():
     assert ".flash-dismiss" in coarse and "min-width:44px" in coarse
 
 
+# UX-2: plain-form submit feedback (disable + loading), pageshow restore.
+def test_submit_feedback_handler_and_css():
+    js = _read("ui/web/static/app.js")
+    assert "is-submitting" in js
+    assert "pageshow" in js
+    assert "markLoading(true)" in js
+    css = _read("ui/web/static/app.css")
+    assert "form.is-submitting" in css
+
+
+def test_public_booking_and_checkout_load_app_js():
+    for rel in ("ui/web/templates/public/site.html", "ui/web/templates/public/checkout.html"):
+        assert 'src="/static/app.js"' in _read(rel), rel
+
+
 # LT-3: font preloads (max 2, crossorigin, same-origin paths).
 def test_font_preloads_present():
     for rel in ("ui/web/templates/base.html", "ui/web/templates/public/_head.html"):
