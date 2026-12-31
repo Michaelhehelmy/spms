@@ -85,8 +85,18 @@ def _dashboard(page, base: str) -> None:
 
 
 def _open_widget(page):
-    """Click the FAB (assumes the widget is currently closed) and return the panel."""
+    """Open the widget and return the panel.
+
+    The widget is lazy-loaded (launcher + idle injection); it may also
+    auto-open from sessionStorage once injected. Accept either the FAB
+    click path or an already-open panel.
+    """
     panel = page.locator(".pm-aw-panel")
+    try:
+        expect(panel).to_be_visible(timeout=3000)
+        return panel
+    except AssertionError:
+        pass
     expect(page.locator("#pm-aw-fab")).to_be_visible()
     page.locator("#pm-aw-fab").click()
     expect(panel).to_be_visible()
@@ -96,10 +106,12 @@ def _open_widget(page):
 def _ensure_widget_open(page):
     """Open the widget only if it is not already open (e.g. sessionStorage kept it open)."""
     panel = page.locator(".pm-aw-panel")
-    if not panel.is_visible():
-        _open_widget(page)
-    expect(panel).to_be_visible()
-    return panel
+    try:
+        expect(panel).to_be_visible(timeout=5000)
+        return panel
+    except AssertionError:
+        pass
+    return _open_widget(page)
 
 
 def _widget_ask(page, text: str) -> int:

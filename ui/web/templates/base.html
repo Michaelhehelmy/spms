@@ -46,7 +46,10 @@
     }
     var btn=document.getElementById('pm-aw-launcher');
     if(btn) btn.addEventListener('click', load);
-    if('requestIdleCallback' in window){ window.requestIdleCallback(load, {timeout: 1500}); }
+    var wasOpen=false;
+    try { wasOpen = window.sessionStorage.getItem('pm_assistant_widget_open_v1') === '1'; } catch(e) {}
+    if(wasOpen){ load(); }
+    else if('requestIdleCallback' in window){ window.requestIdleCallback(load, {timeout: 1500}); }
     else { window.addEventListener('load', function(){ setTimeout(load, 1200); }); }
   })();
   </script>
