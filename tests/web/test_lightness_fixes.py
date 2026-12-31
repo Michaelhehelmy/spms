@@ -29,6 +29,24 @@ def test_font_face_unicode_range_and_swap():
     assert css.count("font-display:swap") >= 2
 
 
+# MOB-1/MOB-2: coarse-pointer input size + touch targets.
+def test_coarse_pointer_input_and_button_sizes():
+    css = _read("ui/web/static/app.css")
+    assert "@media (pointer: coarse)" in css
+    coarse = css.split("@media (pointer: coarse)", 1)[1]
+    assert "font-size:16px" in coarse
+    assert ".btn-sm" in coarse and "min-height:44px" in coarse
+
+
+# MOB-3: public nav / flash-dismiss targets on coarse pointers.
+def test_public_coarse_targets():
+    style = _read("ui/web/templates/public/_style.html")
+    assert "@media (pointer: coarse)" in style
+    coarse = style.split("@media (pointer: coarse)", 1)[1]
+    assert ".public-nav a" in coarse and "min-height:44px" in coarse
+    assert ".flash-dismiss" in coarse and "min-width:44px" in coarse
+
+
 # LT-3: font preloads (max 2, crossorigin, same-origin paths).
 def test_font_preloads_present():
     for rel in ("ui/web/templates/base.html", "ui/web/templates/public/_head.html"):

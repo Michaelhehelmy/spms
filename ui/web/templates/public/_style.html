@@ -92,6 +92,11 @@
     /* floating flashes (public pages) */
     body>.flash,.page-narrow .flash{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:80;max-width:min(92vw,560px);width:auto;box-shadow:var(--shadow-lg);display:flex;align-items:flex-start;gap:var(--s-2)}
     .flash-dismiss{margin-left:auto;background:none;border:0;color:inherit;font-size:1.1rem;line-height:1;cursor:pointer;padding:0 2px;min-height:0}
+    @media (pointer: coarse){
+      .public-nav a{min-height:44px;display:inline-flex;align-items:center}
+      .chip{min-height:44px}
+      .flash-dismiss{min-width:44px;min-height:44px}
+    }
     /* booking form steps */
     .booking-form{display:flex;flex-direction:column;gap:var(--s-6)}
     .bk-step{border:1px solid var(--line);border-radius:var(--r-xl);padding:var(--s-6);background:var(--surface);margin:0;min-width:0}
