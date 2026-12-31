@@ -761,6 +761,14 @@ async def setup_wizard_post(request: Request):
         if new_password:
             codes = services.set_super_password(new_password) or []
         if codes:
+            # Mirror the unlock-create flow: the owner just proved the new
+            # password, so establish the unlocked session before showing the
+            # one-time codes (a reload then passes the settings gate and the
+            # handler redirects home instead of bouncing to /unlock).
+            try:
+                deps.unlock(request, new_password)
+            except Exception:
+                pass
             deps.get_session(request)["recovery_codes_once"] = {"codes": list(codes), "next": "/"}
             r = deps.redirect("/recovery-codes")
             deps.save_session(r, deps.get_session(request))
