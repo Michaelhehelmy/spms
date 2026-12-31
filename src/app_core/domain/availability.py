@@ -7,7 +7,6 @@ availability logic can build on them without changing current behavior.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import timedelta
 from typing import Any
 
 from .dates import iter_stay_dates, parse_date, stay_nights_exclusive
