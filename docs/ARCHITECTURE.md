@@ -220,7 +220,7 @@ re-migrated by the control DB's startup migration. `db.ensure_current_schema()`
 closes that gap: middleware runs it lazily on the first request to a
 tenant host (cached per process/path afterwards), startup runs
 `tenant.migrate_all_tenants()` for hosted installs, and
-`python3 -m app_core.doctor --migrate-tenants` backfills on demand. Every
+`PYTHONPATH=src python3 -m app_core.doctor --migrate-tenants` backfills on demand. Every
 upgrade takes the usual pre-migration snapshot of that tenant's DB first.
 Diagnostics (`doctor.collect_health`, support report) inspect the
 *effective* (request tenant) DB and report its path, tenant id,

@@ -102,7 +102,7 @@ at the current schema on provisioning, and stale ones now self-heal:
   schema section reports the *request tenant's* DB (`db.path`,
   `db.tenant_id`, `user_version` vs expected, missing tables) — not the
   control DB.
-- **Manual backfill:** `python3 -m app_core.doctor --migrate-tenants`
+- **Manual backfill:** `PYTHONPATH=src python3 -m app_core.doctor --migrate-tenants`
   migrates every tenant DB and prints per-tenant results (snapshot first).
 - **Inspect:** `sqlite3 <PM_DATA_DIR>/tenants/<slug>/property_manager.db
   "PRAGMA user_version; SELECT name FROM sqlite_master WHERE type='table';"`
