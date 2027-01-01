@@ -140,6 +140,9 @@ def test_doctor_collect_health_io_and_ledger_branches(clean_db, tmp_path, monkey
     # sidecar detection except 446-447
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr(paths, "DB_PATH", tmp_path / "property_manager.db")
+    # collect_health inspects the effective DB (db.DB_PATH for the default
+    # tenant), so point both at the missing file.
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "property_manager.db")
     paths.ensure_data_dirs()
     real_path = Path
     state = {"wal_exists_calls": 0}
@@ -189,6 +192,7 @@ def test_doctor_collect_health_io_and_ledger_branches(clean_db, tmp_path, monkey
     c.close()
     monkeypatch.setattr(paths, "DATA_DIR", hdir)
     monkeypatch.setattr(paths, "DB_PATH", db_path)
+    monkeypatch.setattr(db, "DB_PATH", db_path)
     monkeypatch.setattr(paths, "EXPORT_DIR", hdir / "exports")
     monkeypatch.setattr(paths, "INVOICE_DIR", hdir / "invoices")
     monkeypatch.setattr(paths, "ensure_data_dirs", lambda: None)

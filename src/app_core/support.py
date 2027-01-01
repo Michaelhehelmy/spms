@@ -183,6 +183,8 @@ def _safe_doctor_summary(check_updates: bool = False) -> dict[str, Any]:
             "matches_expected": schema_info.get("matches_expected"),
             "tables_ok": tables_info.get("ok"),
             "missing_tables_count": len(missing_tables),
+            "db_path": (h.get("db") or {}).get("path"),
+            "tenant_id": (h.get("db") or {}).get("tenant_id"),
         },
         "integrity": _summarize_integrity(h.get("integrity") or {}),
         "config_issues": [],

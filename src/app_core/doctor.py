@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -90,13 +91,29 @@ def _inspect_db_conn(conn: sqlite3.Connection) -> dict[str, Any]:
     return {"schema": schema, "integrity": integrity, "consistency": consistency}
 
 
+def _expected_tables() -> list[str]:
+    """Tables a current-schema DB must contain.
+
+    Derived from the live ``db._SCHEMA`` DDL (plus migration-only tables
+    such as ``room_types`` from _migrate_to_42) instead of the historical
+    hand list, so newly added tables are checked automatically — the old
+    static list predated room_types and reported a stale tenant DB healthy.
+    """
+    names = set(_EXPECTED_TABLES)
+    schema_sql = str(getattr(db, "_SCHEMA", "") or "")
+    names.update(re.findall(r"CREATE TABLE(?:\s+IF NOT EXISTS)?\s+\"?([A-Za-z_][A-Za-z0-9_]*)", schema_sql))
+    names.add("room_types")
+    return sorted(names)
+
+
 def _schema_table_checks(conn: sqlite3.Connection) -> dict[str, Any]:
+    expected = _expected_tables()
     try:
         present = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        missing = [t for t in _EXPECTED_TABLES if t not in present]
+        missing = [t for t in expected if t not in present]
         return {"ok": len(missing) == 0, "missing_tables": missing, "present_count": len(present)}
     except Exception as e:
-        return {"ok": False, "error": str(e), "missing_tables": _EXPECTED_TABLES[:], "present_count": 0}
+        return {"ok": False, "error": str(e), "missing_tables": expected[:], "present_count": 0}
 
 
 def _batch_stock_consistency(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -1121,8 +1138,23 @@ def collect_health(check_updates: bool = False) -> dict[str, Any]:
     except Exception:
         pass
 
-    db_path = Path(paths.DB_PATH)
+    # Inspect the EFFECTIVE database (the request tenant's DB), not the
+    # static control/default path: a stale tenant DB must show up here as
+    # missing tables / version mismatch instead of being masked by the
+    # healthy control DB. CLI runs without a tenant context resolve to the
+    # default DB either way.
+    try:
+        db_path = Path(db.effective_db_path())
+    except Exception:
+        db_path = Path(paths.DB_PATH)
     report["db"]["path"] = str(db_path)
+    report["db"]["is_control_db"] = db_path == Path(paths.DB_PATH)
+    try:
+        from . import tenant as _tenant_mod
+
+        report["db"]["tenant_id"] = _tenant_mod.get_current_tenant_id()
+    except Exception:
+        pass
     report["db"]["exists"] = db_path.exists()
     if db_path.exists():
         try:
@@ -1384,7 +1416,31 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Read-only registry-wide DB/backup readiness check for hosted (multi-tenant) installs",
     )
+    ap.add_argument(
+        "--migrate-tenants",
+        dest="migrate_tenants",
+        action="store_true",
+        help="Migrate every tenant DB to the current schema (hosted installs); prints per-tenant results",
+    )
     args = ap.parse_args(argv)
+
+    if args.migrate_tenants:
+        if args.backup or args.backup_to or args.verify_backup or args.all_tenants:
+            ap.error("--migrate-tenants cannot be combined with --backup/--verify-backup/--all-tenants")
+        from . import tenant as _tenant_mod
+
+        results = _tenant_mod.migrate_all_tenants()
+        if args.json:
+            print(json.dumps({"tenants": results}, indent=2, default=str))
+        else:
+            for row in results:
+                detail = row.get("error") or ""
+                print(
+                    f"{row.get('tenant_key')}: {row.get('status')}"
+                    f" ({row.get('from_version')} -> {row.get('to_version')}) {detail}".rstrip()
+                )
+            print(f"{len(results)} tenant(s) processed")
+        return 1 if any(r.get("status") == "error" for r in results) else 0
 
     if args.all_tenants:
         if args.backup or args.backup_to or args.verify_backup:

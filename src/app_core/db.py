@@ -3080,6 +3080,62 @@ def _snapshot_before_migration(version: int) -> None:
         )
 
 
+def schema_version_of(path: Any) -> int | None:
+    """Read ``PRAGMA user_version`` from a DB file without opening the app
+    connection (read-only URI; never creates the file). None when absent."""
+    target = str(path or "")
+    if not target or target == ":memory:" or not os.path.isfile(target):
+        return None
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{target}?mode=ro", uri=True, timeout=5.0)
+        row = conn.execute("PRAGMA user_version").fetchone()
+        return int(row[0]) if row else None
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+_schema_current_paths: set[str] = set()
+
+
+def ensure_current_schema(*, force: bool = False) -> bool:
+    """Migrate the effective DB to SCHEMA_VERSION if it is stale.
+
+    Tenant DBs are created at the then-current schema (provisioning calls
+    init_db under the tenant context) but nothing re-migrated them after
+    upgrades — a tenant created before v42 never gained ``room_types``.
+    This is the lazy self-heal: cheap version check per path per process,
+    full ``migrate()`` (with pre-migration snapshot) only when stale.
+    Returns True when the effective DB is at SCHEMA_VERSION afterwards.
+    Missing/empty files are left alone (creation stays with init_db paths).
+    """
+    target = str(effective_db_path())
+    if not target or target == ":memory:" or target.startswith("file:"):
+        return False
+    with _lock:
+        if not force and target in _schema_current_paths:
+            return True
+        if not os.path.isfile(target) or os.path.getsize(target) == 0:
+            return False
+        version = schema_version_of(target)
+        if version is None:
+            return False
+        if version == SCHEMA_VERSION:
+            _schema_current_paths.add(target)
+            return True
+        if version > SCHEMA_VERSION:
+            return False
+        migrate()
+        _schema_current_paths.add(target)
+        return True
+
+
 def migrate():
     """Create or upgrade schema to SCHEMA_VERSION.
 

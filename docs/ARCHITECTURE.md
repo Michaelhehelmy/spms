@@ -210,6 +210,23 @@ never gated. This keeps the gate correct when surfaces move, instead of
 depending on a path exemption list staying in sync (see
 `docs/security.md`).
 
+## Tenant DB schema migrations
+
+Each tenant has its own SQLite file (`tenants/<slug>/property_manager.db`);
+the control DB holds the registry. A tenant DB is initialized at the
+current schema when the tenant is provisioned (registration approval calls
+`init_db` under the tenant context), but older tenant DBs are **not**
+re-migrated by the control DB's startup migration. `db.ensure_current_schema()`
+closes that gap: middleware runs it lazily on the first request to a
+tenant host (cached per process/path afterwards), startup runs
+`tenant.migrate_all_tenants()` for hosted installs, and
+`python3 -m app_core.doctor --migrate-tenants` backfills on demand. Every
+upgrade takes the usual pre-migration snapshot of that tenant's DB first.
+Diagnostics (`doctor.collect_health`, support report) inspect the
+*effective* (request tenant) DB and report its path, tenant id,
+`user_version`, and missing tables — a stale tenant DB no longer hides
+behind the healthy control DB. See `docs/TROUBLESHOOTING.md` §7b.
+
 ## Invariants to preserve
 - Shared backend source of truth in `app_core`
 - SQLite web runtime: `--workers 1`

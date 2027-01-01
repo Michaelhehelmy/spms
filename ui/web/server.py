@@ -706,6 +706,26 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         except Exception as exc:
             logger.exception("web_startup_warning_failed error=%s", _safe_detail(exc))
         services.init_db()
+        # Backfill tenant DBs created before recent schema upgrades
+        # (best-effort per tenant; failures logged, never fatal at startup).
+        try:
+            if tenant.tenant_host_routing_enabled():
+                _mig_results = tenant.migrate_all_tenants()
+                _applied = [r for r in _mig_results if r.get("status") == "migrated"]
+                if _applied:
+                    logger.info(
+                        "web_startup_tenant_migrations applied=%s",
+                        [r.get("tenant_key") for r in _applied],
+                    )
+                for _r in _mig_results:
+                    if _r.get("status") == "error":
+                        logger.warning(
+                            "web_startup_tenant_migration_failed tenant=%s error=%s",
+                            _r.get("tenant_key"),
+                            _r.get("error"),
+                        )
+        except Exception:
+            logger.exception("web_startup_tenant_migrations_failed")
         services.set_language(services.get_setting("language", "en"))
         # P0-9: assistant model auto-pull is opt-in only (SPMS_ASSISTANT_MODEL_PULL=1).
         # Plain http sources, missing sha256, and partial-path application are rejected
@@ -969,6 +989,20 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     return JSONResponse({"detail": "Unknown tenant"}, status_code=404)
         except Exception:
             pass
+        # Lazy per-tenant schema migration: tenant DBs are only initialized
+        # at provisioning, so a tenant created before a schema upgrade would
+        # otherwise stay stale forever (missing newer tables). The tenant
+        # context is already installed above, so this migrates that tenant's
+        # DB (with snapshot) before any handler touches it. Best-effort:
+        # failures are logged and the request proceeds against the stale DB.
+        try:
+            if tenant.get_current_tenant_id() != tenant.DEFAULT_TENANT_ID:
+                db.ensure_current_schema()
+        except Exception:
+            logger.exception(
+                "web_tenant_schema_ensure_failed tenant=%s",
+                getattr(request.state, "tenant_id", "?"),
+            )
         # Canonical custom-domain redirect: on a tenant slug host with a
         # fully verified custom domain (apex + spms. both verified), 301 to
         # the canonical custom host before any surface handling. Static

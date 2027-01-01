@@ -1491,6 +1491,54 @@ def provision_tenant_data(
         return provision_tenant(slug, name=name, plan_name=plan_name, metadata=meta)
 
 
+def migrate_all_tenants() -> list[dict[str, Any]]:
+    """Bring every registered tenant DB to the current schema.
+
+    Tenant DBs are only initialized at provisioning time, so tenants created
+    before a schema upgrade stay stale until something migrates them (e.g.
+    a pre-v42 tenant never gains ``room_types``). This pass runs the same
+    migration chain per tenant DB (with the usual pre-migration snapshot),
+    isolating failures per tenant. Returns one result row per tenant.
+    """
+    from app_core import db as _db
+    from app_core import paths as _paths
+
+    results: list[dict[str, Any]] = []
+    try:
+        rows = list_tenants(limit=1000) or []
+    except Exception:
+        rows = []
+    for row in rows:
+        key = normalize_tenant_key(row.get("tenant_key"), default="")
+        if not key or key == DEFAULT_TENANT_ID:
+            continue
+        try:
+            tpath = str(_paths.tenant_db_path(key))
+        except Exception:
+            tpath = ""
+        if not tpath or not Path(tpath).is_file():
+            results.append({"tenant_key": key, "status": "missing_db"})
+            continue
+        before = _db.schema_version_of(tpath)
+        try:
+            with tenant_context(key):
+                _db.ensure_current_schema(force=True)
+            after = _db.schema_version_of(tpath)
+            results.append(
+                {
+                    "tenant_key": key,
+                    "status": "migrated" if before != after else "current",
+                    "from_version": before,
+                    "to_version": after,
+                }
+            )
+        except Exception as exc:
+            results.append(
+                {"tenant_key": key, "status": "error", "from_version": before, "error": str(exc)}
+            )
+    return results
+
+
 # ── Public registration (cloud signup) ───────────────────────────────────
 
 

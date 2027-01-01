@@ -89,6 +89,27 @@ Collect: OS/platform, install method, command used, full error output, whether W
 - **Verify fails:** do not restore from that file; inspect storage/media and create a fresh verified backup.
 - **Restore issues:** restore must be **manual/offline** (app stopped), files placed in correct `PM_DATA_DIR`, permissions fixed, app restarted, and integrity rechecked. Keep pre-restore safety copies.
 
+## 7b) Tenant host errors: "no such table" (stale tenant DB)
+
+Symptom: a page on one tenant host (e.g. `/settings?tab=rooms`) fails with
+`OperationalError: no such table: room_types` while other pages work.
+Cause: that tenant's DB file (`<PM_DATA_DIR>/tenants/<slug>/property_manager.db`)
+predates a schema upgrade and was never migrated. Tenant DBs are created
+at the current schema on provisioning, and stale ones now self-heal:
+
+- **Automatic:** on the first request to the tenant host after an upgrade
+  (lazy check in middleware), at startup (hosted mode), and the doctor's
+  schema section reports the *request tenant's* DB (`db.path`,
+  `db.tenant_id`, `user_version` vs expected, missing tables) — not the
+  control DB.
+- **Manual backfill:** `python3 -m app_core.doctor --migrate-tenants`
+  migrates every tenant DB and prints per-tenant results (snapshot first).
+- **Inspect:** `sqlite3 <PM_DATA_DIR>/tenants/<slug>/property_manager.db
+  "PRAGMA user_version; SELECT name FROM sqlite_master WHERE type='table';"`
+  or `python3 -m app_core.doctor --all-tenants` (read-only status).
+- Never fix by copying tables from the control DB or deleting the tenant
+  DB; run the migration pass above.
+
 ## 8) Performance and operational issues (basic)
 
 - **Slow responses on low-resource devices:** prefer Web UI; reduce concurrent load; keep web single-worker as required; ensure adequate storage I/O.
