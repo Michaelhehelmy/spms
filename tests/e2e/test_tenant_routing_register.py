@@ -226,11 +226,11 @@ def test_alias_host_serves_default_tenant_branding(tenant_server):
     assert tenant_server.default_business_name in body
     assert tenant_server.sunny_business_name not in body
 
-    # Alias root: public face of the tenant, redirects to the public page
-    # (default tenant has public_page_enabled=true in this fixture).
-    status, headers, _body = _fetch(tenant_server, "/", tenant_server.alias_host)
-    assert status == 303
-    assert headers.get("location") == "/public"
+    # Alias root: public face of the tenant, served at / (default tenant
+    # has public_page_enabled=true in this fixture; public-root rewrite).
+    status, _headers, body = _fetch(tenant_server, "/", tenant_server.alias_host)
+    assert status == 200, body[:500]
+    assert tenant_server.default_business_name in body
 
 
 def test_operator_host_restrictions(tenant_server):
@@ -239,10 +239,11 @@ def test_operator_host_restrictions(tenant_server):
     assert status == 404
     assert "Not available on this host" in body
 
-    # ...root redirects to the public page (public enabled on default tenant)...
-    status, headers, _body = _fetch(tenant_server, "/", tenant_server.operator_host)
-    assert status == 303
-    assert headers.get("location") == "/public"
+    # ...root serves the public page (public enabled on default tenant;
+    # public-root rewrite serves it at / with no redirect hop)...
+    status, _headers, body = _fetch(tenant_server, "/", tenant_server.operator_host)
+    assert status == 200, body[:500]
+    assert tenant_server.default_business_name in body
 
     # ...and registration stays available.
     status, _headers, body = _fetch(tenant_server, "/register", tenant_server.operator_host)
