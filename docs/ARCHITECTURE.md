@@ -186,7 +186,15 @@ is surface-based: app paths on the apex are rejected, the app lives on
 Cloudflare account, registration auto-provisions DNS records + both
 custom hostnames and polls for certificate activation
 (`provision_mode='auto'` in `tenant_aliases`); other domains use the
-manual DNS flow with the same polling (`docs/DEPLOYMENT.md` §12.1). The apex
+manual DNS flow with the same polling (`docs/DEPLOYMENT.md` §12.1). The
+operator console (`admin.spmsos.com`, `ui/web/routes/admin.py`) can manage
+custom domains for any tenant — view, add, re-verify (poll), re-provision,
+and remove per tenant (`/admin/tenants/{slug}/domains…`), plus a
+cross-tenant support list (`GET /admin/domains`) — by calling the same
+`custom_domains` service functions as the tenant-side Settings → Domains
+flow, so same-account auto-provisioning behaves identically whoever clicks
+the button. Every admin action is audit-logged in the control DB
+(`custom_domain_*` actions, actor `platform-admin`). The apex
 `spmsos.com` marketing site remains a separate Cloudflare Worker
 (`website/`); its `/register*` paths must be routed to this origin by
 Cloudflare configuration (see `docs/DEPLOYMENT.md` §12).

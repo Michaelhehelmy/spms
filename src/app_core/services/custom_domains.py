@@ -713,6 +713,126 @@ def refresh_custom_domain_status(domain: Any) -> dict[str, Any]:
     return out
 
 
+def expected_dns_records(domain: Any) -> list[dict[str, Any]]:
+    """DNS records a tenant must add for the manual provisioning flow."""
+    apex = _apex_of(str(domain or ""))
+    fallback = _fallback_origin() or "<CF_SAAS_FALLBACK_ORIGIN>"
+    return [
+        {"type": "CNAME", "name": "@", "content": fallback, "hostname": apex},
+        {"type": "CNAME", "name": "spms", "content": fallback, "hostname": _app_hostname(apex)},
+    ]
+
+
+def reprovision_custom_domain(tenant_id: Any, domain: Any) -> dict[str, Any]:
+    """Re-run provisioning for an existing custom domain (admin support).
+
+    Ensures both CF custom hostnames exist (creating any that are missing),
+    re-checks same-account status and (re)creates DNS records when the
+    domain now lives in the platform account, then polls status. Safe to
+    call repeatedly: DNS creation is idempotent.
+    """
+    tenant_key = str(tenant_id or "").strip()
+    apex = _apex_of(str(domain or ""))
+    if not apex:
+        raise ValueError("domain is required")
+    hosts = [(apex, "public")]
+    if _app_hostname(apex) != apex:
+        hosts.append((_app_hostname(apex), "app"))
+    for host, surface in hosts:
+        row = _alias_row(host) or {}
+        cf_id = row.get("cf_hostname_id")
+        found = _find_custom_hostname(host)
+        if isinstance(found, dict) and found.get("id"):
+            cf_id = found.get("id")
+        if not cf_id:
+            created, _payload = _create_cf_hostname(host)
+            cf_id = created.get("id")
+        _upsert_alias(
+            host,
+            tenant_key or str(row.get("tenant_id") or ""),
+            surface=surface,
+            alias_type="custom",
+            verified_at=row.get("verified_at"),
+            cf_hostname_id=cf_id,
+            provision_mode=row.get("provision_mode"),
+        )
+    provision_mode = "manual"
+    dns_info: dict[str, Any] | None = None
+    dns_error = None
+    same_account = False
+    zone: dict[str, Any] | None = None
+    try:
+        zone = find_zone_for_domain(apex)
+    except Exception as exc:
+        logger.warning("custom-domain reprovision zone lookup failed domain=%s error=%s", apex, exc)
+    if zone is not None:
+        try:
+            same_account = is_same_account_zone(zone)
+        except Exception:
+            same_account = False
+    fallback = _fallback_origin()
+    if same_account and zone is not None:
+        if fallback:
+            try:
+                dns_info = create_dns_records(str(zone.get("id") or ""), apex, fallback)
+                provision_mode = "auto"
+            except Exception as exc:
+                dns_error = str(exc)
+                logger.warning("custom-domain reprovision DNS failed domain=%s error=%s", apex, exc)
+        else:
+            dns_error = "domain is in the platform Cloudflare account but CF_SAAS_FALLBACK_ORIGIN is not configured"
+    if provision_mode == "auto":
+        for host, surface in hosts:
+            row = _alias_row(host) or {}
+            _upsert_alias(
+                host,
+                tenant_key or str(row.get("tenant_id") or ""),
+                surface=surface,
+                alias_type="custom",
+                verified_at=row.get("verified_at"),
+                provision_mode="auto",
+            )
+    refresh: dict[str, Any] = {}
+    try:
+        refresh = refresh_custom_domain_status(apex)
+    except Exception as exc:
+        logger.warning("custom-domain reprovision refresh failed domain=%s error=%s", apex, exc)
+    _invalidate_alias_cache()
+    return {
+        "ok": True,
+        "tenant_id": tenant_key,
+        "domain": apex,
+        "hostname": apex,
+        "provision_mode": provision_mode,
+        "flow": provision_mode,
+        "same_account": same_account,
+        "dns": dns_info,
+        "dns_error": dns_error,
+        "refresh": refresh,
+    }
+
+
+def list_all_custom_domains() -> list[dict[str, Any]]:
+    """Every custom-domain alias row across tenants (support view)."""
+    conn = None
+    try:
+        conn = _control_conn()
+        _ensure_alias_table(conn)
+        rows = conn.execute(
+            "SELECT id, hostname, tenant_id, surface, type, verified_at, cf_hostname_id, provision_mode, created_at, updated_at "
+            "FROM tenant_aliases WHERE type='custom' ORDER BY tenant_id ASC, hostname ASC"
+        ).fetchall()
+    except Exception:
+        return []
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return _alias_rows_to_dicts(rows)
+
+
 def refresh_pending_custom_domains(tenant_id: Any) -> list[dict[str, Any]]:
     """Best-effort status refresh for a tenant's unverified custom domains."""
     if not _api_token() or not _zone_id():
@@ -934,26 +1054,7 @@ def remove_custom_domain(domain: Any) -> dict[str, Any]:
     }
 
 
-def list_custom_domains(tenant_id: Any) -> list[dict[str, Any]]:
-    """List custom domain aliases stored for a tenant (control DB)."""
-    tenant_key = str(tenant_id or "").strip()
-    conn = None
-    try:
-        conn = _control_conn()
-        _ensure_alias_table(conn)
-        rows = conn.execute(
-            "SELECT id, hostname, tenant_id, surface, type, verified_at, cf_hostname_id, provision_mode, created_at, updated_at "
-            "FROM tenant_aliases WHERE tenant_id=? ORDER BY id ASC",
-            (tenant_key,),
-        ).fetchall()
-    except Exception:
-        return []
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+def _alias_rows_to_dicts(rows: Any) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in rows or []:
         try:
@@ -988,7 +1089,31 @@ def list_custom_domains(tenant_id: Any) -> list[dict[str, Any]]:
     return out
 
 
+def list_custom_domains(tenant_id: Any) -> list[dict[str, Any]]:
+    """List custom domain aliases stored for a tenant (control DB)."""
+    tenant_key = str(tenant_id or "").strip()
+    conn = None
+    try:
+        conn = _control_conn()
+        _ensure_alias_table(conn)
+        rows = conn.execute(
+            "SELECT id, hostname, tenant_id, surface, type, verified_at, cf_hostname_id, provision_mode, created_at, updated_at "
+            "FROM tenant_aliases WHERE tenant_id=? ORDER BY id ASC",
+            (tenant_key,),
+        ).fetchall()
+    except Exception:
+        return []
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return _alias_rows_to_dicts(rows)
+
+
 # Backwards-friendly aliases.
+domain_apex = _apex_of
 list_custom_domains_for_tenant = list_custom_domains
 register_custom_hostname = register_custom_domain
 verify_custom_hostname = verify_custom_domain

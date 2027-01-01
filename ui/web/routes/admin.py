@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import time
 from datetime import datetime, timezone
@@ -448,6 +449,13 @@ def admin_tenant_detail(request: Request, slug: str):
     except OSError:
         db_exists, db_size = False, 0
     data_root = _tenant_data_root(key)
+    try:
+        from app_core.services import custom_domains as _cdsvc
+
+        _cdsvc.refresh_pending_custom_domains(key)
+        custom_domains = _custom_domain_groups(_cdsvc.list_custom_domains(key))
+    except Exception:
+        custom_domains = []
     return _page(
         request,
         "admin/tenant_detail.html",
@@ -459,6 +467,7 @@ def admin_tenant_detail(request: Request, slug: str):
             "usage_info": usage_info,
             "registration": registration,
             "domains": _tenant_domains(key, row),
+            "custom_domains": custom_domains,
             "db_info": {"path": str(db_path), "exists": db_exists, "size_human": _human_bytes(db_size)},
             "data_root": str(data_root) if data_root is not None else "",
             "data_size_human": _dir_size_human(data_root),
@@ -467,6 +476,236 @@ def admin_tenant_detail(request: Request, slug: str):
             "base_domain": tenant.tenant_base_domain(),
         },
     )
+
+
+# ── Tenant custom domains (admin-managed, same service as tenant-side) ──
+
+_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+
+
+def _custom_domain_groups(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group alias rows into per-apex domain views with derived status."""
+    from app_core.services import custom_domains as cdsvc
+
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    order: list[tuple[str, str]] = []
+    for row in rows or []:
+        host = str(row.get("hostname") or "").strip().lower().rstrip(".")
+        if not host:
+            continue
+        is_app = str(row.get("surface") or "") == "app"
+        apex = host[len("spms.") :] if is_app and host.startswith("spms.") else host
+        owner = str(row.get("tenant_id") or "")
+        gkey = (owner, apex)
+        group = groups.get(gkey)
+        if group is None:
+            group = {
+                "domain": apex,
+                "tenant_id": owner,
+                "provision_mode": None,
+                "hostnames": [],
+                "verified": False,
+                "status": "pending",
+                "dns_records": [],
+            }
+            groups[gkey] = group
+            order.append(gkey)
+        group["hostnames"].append(
+            {
+                "hostname": host,
+                "surface": row.get("surface"),
+                "verified_at": row.get("verified_at"),
+                "cf_hostname_id": row.get("cf_hostname_id"),
+                "provision_mode": row.get("provision_mode"),
+            }
+        )
+        if not group.get("provision_mode"):
+            group["provision_mode"] = row.get("provision_mode")
+    out: list[dict[str, Any]] = []
+    for gkey in order:
+        group = groups[gkey]
+        verified = bool(group["hostnames"]) and all(h.get("verified_at") for h in group["hostnames"])
+        group["verified"] = verified
+        if verified:
+            group["status"] = "active"
+        elif str(group.get("provision_mode") or "") == "auto":
+            group["status"] = "provisioning"
+        elif str(group.get("provision_mode") or "") == "manual":
+            group["status"] = "manual_dns_required"
+            group["dns_records"] = cdsvc.expected_dns_records(group["domain"])
+        else:
+            group["status"] = "pending"
+        out.append(group)
+    return out
+
+
+def _require_tenant_domain(key: str, hostname: str) -> str:
+    """Return the apex, asserting the domain belongs to this tenant."""
+    from app_core.services import custom_domains as cdsvc
+
+    apex = cdsvc.domain_apex(hostname)
+    hosts = {str(r.get("hostname") or "").strip().lower() for r in cdsvc.list_custom_domains(key)}
+    if apex not in hosts and f"spms.{apex}" not in hosts:
+        _audit("custom_domain_unknown_domain", key, f"domain={apex}")
+        raise HTTPException(status_code=404, detail="Unknown custom domain for tenant")
+    return apex
+
+
+@router.get("/admin/domains")
+def admin_all_domains(request: Request):
+    _require_platform_admin(request)
+    from app_core.services import custom_domains as cdsvc
+
+    return JSONResponse({"ok": True, "domains": _custom_domain_groups(cdsvc.list_all_custom_domains())})
+
+
+@router.get("/admin/tenants/{slug}/domains")
+def admin_tenant_domains(request: Request, slug: str):
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    from app_core.services import custom_domains as cdsvc
+
+    try:
+        cdsvc.refresh_pending_custom_domains(key)
+    except Exception:
+        pass
+    return JSONResponse(
+        {"ok": True, "tenant_key": key, "domains": _custom_domain_groups(cdsvc.list_custom_domains(key))}
+    )
+
+
+@router.post("/admin/tenants/{slug}/domains")
+async def admin_tenant_domain_add(request: Request, slug: str):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    from app_core.services import custom_domains as cdsvc
+
+    domain = str(form.get("domain") or form.get("hostname") or "").strip().lower().rstrip(".")
+    if not _DOMAIN_RE.match(domain):
+        _audit("custom_domain_add_failed", key, f"domain={domain} error=invalid domain format")
+        return _action_response(
+            request, _detail_url(key), ok=False, message=f"Invalid domain: {domain!r}", level="error"
+        )
+    try:
+        result = cdsvc.register_custom_domain(key, domain)
+        mode = str(result.get("provision_mode") or "manual")
+        _audit("custom_domain_add", key, f"domain={domain} mode={mode} same_account={bool(result.get('same_account'))}")
+        if mode == "auto":
+            message = f"Custom domain {domain} added for {key} — DNS configured automatically. Waiting for certificates…"
+        elif result.get("dns_error"):
+            message = (
+                f"Custom domain {domain} added for {key}, but automatic DNS setup failed "
+                f"({result.get('dns_error')}); manual DNS records are required."
+            )
+        else:
+            message = f"Custom domain {domain} added for {key} (manual DNS). Add the DNS records shown for this domain, then verify."
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=message,
+            level="success",
+            extra={
+                "tenant_key": key,
+                "domain": domain,
+                "provision_mode": mode,
+                "same_account": bool(result.get("same_account")),
+                "dns_error": result.get("dns_error"),
+            },
+        )
+    except Exception as exc:
+        _audit("custom_domain_add_failed", key, f"domain={domain} error={exc}")
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/tenants/{slug}/domains/{hostname}/verify")
+async def admin_tenant_domain_verify(request: Request, slug: str, hostname: str):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    from app_core.services import custom_domains as cdsvc
+
+    apex = _require_tenant_domain(key, hostname)
+    try:
+        cdsvc.refresh_custom_domain_status(apex)
+        verified = tenant.resolve_verified_custom_domain(key) == apex
+        _audit("custom_domain_verify", key, f"domain={apex} verified={verified}")
+        message = f"Domain {apex} is verified for {key}." if verified else f"Domain {apex} is still pending verification."
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=message,
+            level="success",
+            extra={"tenant_key": key, "domain": apex, "verified": verified},
+        )
+    except Exception as exc:
+        _audit("custom_domain_verify_failed", key, f"domain={apex} error={exc}")
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/tenants/{slug}/domains/{hostname}/provision")
+async def admin_tenant_domain_provision(request: Request, slug: str, hostname: str):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    from app_core.services import custom_domains as cdsvc
+
+    apex = _require_tenant_domain(key, hostname)
+    try:
+        result = cdsvc.reprovision_custom_domain(key, apex)
+        mode = str(result.get("provision_mode") or "manual")
+        _audit("custom_domain_provision", key, f"domain={apex} mode={mode} same_account={bool(result.get('same_account'))}")
+        if mode == "auto":
+            message = f"Domain {apex} re-provisioned for {key} — DNS configured automatically."
+        elif result.get("dns_error"):
+            message = f"Domain {apex} re-provision attempted for {key}; automatic DNS failed ({result.get('dns_error')}); manual records required."
+        else:
+            message = f"Domain {apex} re-provisioned for {key} (manual DNS). Records: see this domain's DNS instructions."
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=message,
+            level="success",
+            extra={
+                "tenant_key": key,
+                "domain": apex,
+                "provision_mode": mode,
+                "same_account": bool(result.get("same_account")),
+                "dns_error": result.get("dns_error"),
+            },
+        )
+    except Exception as exc:
+        _audit("custom_domain_provision_failed", key, f"domain={apex} error={exc}")
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
+
+
+@router.post("/admin/tenants/{slug}/domains/{hostname}/remove")
+async def admin_tenant_domain_remove(request: Request, slug: str, hostname: str):
+    form = await deps.get_form(request)
+    _require_platform_admin(request)
+    key = _action_key(slug)
+    from app_core.services import custom_domains as cdsvc
+
+    apex = _require_tenant_domain(key, hostname)
+    try:
+        cdsvc.remove_custom_domain(apex)
+        _audit("custom_domain_remove", key, f"domain={apex}")
+        return _action_response(
+            request,
+            _detail_url(key),
+            ok=True,
+            message=f"Custom domain {apex} removed from {key} (Cloudflare hostnames deleted).",
+            level="success",
+            extra={"tenant_key": key, "domain": apex},
+        )
+    except Exception as exc:
+        _audit("custom_domain_remove_failed", key, f"domain={apex} error={exc}")
+        return _action_response(request, _detail_url(key), ok=False, message=str(exc), level="error")
 
 
 # ── Tenant actions ──────────────────────────────────────────────────────

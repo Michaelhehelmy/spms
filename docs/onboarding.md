@@ -34,3 +34,7 @@ your site normally. Once both are verified, your slug address
 automatically 301-redirects to your own domain everywhere — public pages
 to `<your-domain>`, dashboard pages to `spms.<your-domain>`. Remove the
 domain in Settings any time and the slug address serves again.
+
+Prefer not to touch DNS at all? If your domain is in our Cloudflare
+account, our team can also add and provision it for you from the operator
+console — same automatic setup, zero work on your side.

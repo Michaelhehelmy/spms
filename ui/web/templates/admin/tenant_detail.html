@@ -40,6 +40,40 @@
   </dl>
 </div>
 
+<div class="panel admin-section">
+  <h3>Custom Domains</h3>
+  {% for g in custom_domains %}
+  <div style="margin-bottom:10px">
+    <div>
+      <code>{{ g.domain }}</code>
+      <span class="badge {% if g.status == 'active' %}ok{% elif g.status == 'manual_dns_required' %}warn{% else %}muted{% endif %}">{{ g.status }}</span>
+      {% if g.provision_mode %}<span class="badge">{{ g.provision_mode }}</span>{% endif %}
+    </div>
+    <div class="small muted">
+      {% for h in g.hostnames %}<div><code>{{ h.hostname }}</code> · {{ h.verified_at or 'pending' }}{% if h.cf_hostname_id %} · cf {{ h.cf_hostname_id[:8] }}…{% endif %}</div>{% endfor %}
+    </div>
+    {% if g.dns_records %}
+    <p class="small">DNS records to add:<br/>{% for r in g.dns_records %}<code>{{ r.type }} {{ r.name }} → {{ r.content }}</code><br/>{% endfor %}</p>
+    {% endif %}
+    <div class="admin-actions">
+      {% if not g.verified %}
+      <form method="post" action="/admin/tenants/{{ tenant_key }}/domains/{{ g.domain }}/verify"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button>Verify now</button></form>
+      {% endif %}
+      <form method="post" action="/admin/tenants/{{ tenant_key }}/domains/{{ g.domain }}/provision"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button>Re-provision</button></form>
+      <form method="post" action="/admin/tenants/{{ tenant_key }}/domains/{{ g.domain }}/remove" onsubmit="return confirm('Remove {{ g.domain }} (Cloudflare hostnames will be deleted)?')"><input type="hidden" name="csrf" value="{{ csrf_token }}"/><button class="err">Remove</button></form>
+    </div>
+  </div>
+  {% else %}
+  <p class="muted small">No custom domains yet.</p>
+  {% endfor %}
+  <form method="post" action="/admin/tenants/{{ tenant_key }}/domains" style="margin-top:10px">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"/>
+    <label>Domain <input name="domain" placeholder="example.com" required="required"/></label>
+    <button>Add custom domain</button>
+  </form>
+  <p class="muted small">Domains in the platform Cloudflare account are provisioned automatically (DNS + certificates). Other domains need the DNS records above added at the tenant's provider.</p>
+</div>
+
 <div class="admin-cards admin-section">
   <div class="panel">
     <h3>Plan</h3>
