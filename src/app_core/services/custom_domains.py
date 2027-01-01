@@ -262,21 +262,33 @@ def _upsert_alias(
             except sqlite3.IntegrityError:
                 row = conn.execute("SELECT id FROM tenant_aliases WHERE hostname=?", (hostname,)).fetchone()
         if row is not None:
-            sets = "tenant_id=?, surface=?, type=?, verified_at=?"
-            params: list[Any] = [tenant_id, surface, alias_type, verified_at]
             # Only overwrite provisioning metadata when the caller supplies
             # it (verification updates must not wipe the stored CF id/mode).
-            if cf_hostname_id is not None:
-                sets += ", cf_hostname_id=?"
-                params.append(cf_hostname_id)
-            if provision_mode is not None:
-                sets += ", provision_mode=?"
-                params.append(provision_mode)
-            params.append(hostname)
-            conn.execute(
-                f"UPDATE tenant_aliases SET {sets}, updated_at=datetime('now','localtime') WHERE hostname=?",
-                tuple(params),
-            )
+            # Static statement shapes per branch (no string-built SQL).
+            if cf_hostname_id is not None and provision_mode is not None:
+                conn.execute(
+                    "UPDATE tenant_aliases SET tenant_id=?, surface=?, type=?, verified_at=?, cf_hostname_id=?, provision_mode=?, "
+                    "updated_at=datetime('now','localtime') WHERE hostname=?",
+                    (tenant_id, surface, alias_type, verified_at, cf_hostname_id, provision_mode, hostname),
+                )
+            elif cf_hostname_id is not None:
+                conn.execute(
+                    "UPDATE tenant_aliases SET tenant_id=?, surface=?, type=?, verified_at=?, cf_hostname_id=?, "
+                    "updated_at=datetime('now','localtime') WHERE hostname=?",
+                    (tenant_id, surface, alias_type, verified_at, cf_hostname_id, hostname),
+                )
+            elif provision_mode is not None:
+                conn.execute(
+                    "UPDATE tenant_aliases SET tenant_id=?, surface=?, type=?, verified_at=?, provision_mode=?, "
+                    "updated_at=datetime('now','localtime') WHERE hostname=?",
+                    (tenant_id, surface, alias_type, verified_at, provision_mode, hostname),
+                )
+            else:
+                conn.execute(
+                    "UPDATE tenant_aliases SET tenant_id=?, surface=?, type=?, verified_at=?, "
+                    "updated_at=datetime('now','localtime') WHERE hostname=?",
+                    (tenant_id, surface, alias_type, verified_at, hostname),
+                )
             conn.commit()
     except Exception:
         pass
