@@ -709,10 +709,15 @@ def resolve_tenant_from_request(request: Any = None) -> str:
         except Exception:
             host_value = None
         try:
-            if host_value and host_is_operator_or_alias(host_value):
+            if host_value and (
+                host_is_operator_or_alias(host_value)
+                or _normalize_hostname(host_value) == tenant_base_domain()
+            ):
                 # Platform/operator hosts (admin console, app host, operator
-                # aliases) run on the control-plane default tenant: never fail
-                # strict resolution for them.
+                # aliases, and the base-domain apex itself) run on the
+                # control-plane default tenant: never fail strict resolution
+                # for them. The apex hosts public registration
+                # (spmsos.com/register), which requires the default context.
                 return DEFAULT_TENANT_ID
         except Exception:
             pass

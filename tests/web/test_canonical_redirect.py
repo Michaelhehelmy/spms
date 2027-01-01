@@ -101,3 +101,15 @@ def test_register_reachable_on_apex_host(acacia_tenant, monkeypatch):
     monkeypatch.setenv(tenant.TENANT_REGISTRATION_ENABLED_ENV, "1")
     r = _get(acacia_tenant, "spmsos.com", "/register")
     assert r.status_code == 200
+
+
+def test_register_reachable_on_apex_host_in_strict_mode(acacia_tenant, monkeypatch):
+    # Hosted strict deployments must not 503 the apex registration host:
+    # spmsos.com is a platform host on the default tenant, not a tenant slug.
+    monkeypatch.setenv(tenant.TENANT_REGISTRATION_ENABLED_ENV, "1")
+    monkeypatch.setenv("SPMS_STRICT_TENANT", "1")
+    r = _get(acacia_tenant, "spmsos.com", "/register")
+    assert r.status_code == 200
+    # Unresolvable hosts still fail closed.
+    r = _get(acacia_tenant, "unknown.example.org", "/register")
+    assert r.status_code == 503

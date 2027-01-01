@@ -271,6 +271,11 @@ def test_strict_tenant_resolution_raises_instead_of_defaulting(clean_db, monkeyp
     with pytest.raises(TenantResolutionError):
         tenant.resolve_tenant_from_request(req)
 
+    # The base-domain apex is a platform host (public registration lives
+    # there): strict resolution serves it from the default tenant.
+    apex_req = type("R", (), {"headers": {"host": "spmsos.com"}})()
+    assert tenant.resolve_tenant_from_request(apex_req) == tenant.DEFAULT_TENANT_ID
+
 
 # ── P3-7: entitlements use the tenant's plan and fail closed ───────────────
 
