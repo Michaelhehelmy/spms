@@ -120,13 +120,34 @@ def _zone_path(suffix: str = "") -> str:
     return base
 
 
-def _ensure_alias_table() -> None:
+def _control_conn() -> sqlite3.Connection:
+    """Connection to the CONTROL (default tenant) database file.
+
+    ``tenant_aliases`` lives in the control DB (that is what host resolution
+    reads) regardless of the current tenant context — writing through the
+    tenant-effective connection would strand rows in the tenant DB file on
+    hosted deployments.
+    """
+    from app_core import db as _db
+
+    conn = sqlite3.connect(str(_db.DB_PATH), timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+_ALIAS_COLUMNS = (
+    ("cf_hostname_id", "TEXT"),
+    ("provision_mode", "TEXT"),
+)
+
+
+def _ensure_alias_table(conn: sqlite3.Connection | None = None) -> None:
+    own = conn is None
     try:
-        from app_core import db as _db
-    except Exception:
-        return
-    try:
-        _db.execute(
+        if own:
+            conn = _control_conn()
+        assert conn is not None
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS tenant_aliases (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -135,16 +156,31 @@ def _ensure_alias_table() -> None:
                 surface TEXT NOT NULL DEFAULT 'public',
                 type TEXT NOT NULL DEFAULT 'alias',
                 verified_at TEXT,
+                cf_hostname_id TEXT,
+                provision_mode TEXT,
                 created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
                 updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
             )
             """
         )
-        _db.execute(
+        conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_aliases_hostname ON tenant_aliases(hostname)"
         )
+        # Additive columns for pre-existing tables (migration v44 does the
+        # same on the schema path; this keeps ad-hoc control DBs current).
+        existing = {str(r[1]) for r in conn.execute("PRAGMA table_info(tenant_aliases)").fetchall()}
+        for col, decl in _ALIAS_COLUMNS:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE tenant_aliases ADD COLUMN {col} {decl}")
+        conn.commit()
     except Exception:
         pass
+    finally:
+        if own and conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _invalidate_alias_cache() -> None:
@@ -156,44 +192,74 @@ def _invalidate_alias_cache() -> None:
         pass
 
 
-def _upsert_alias(hostname: str, tenant_id: str, *, surface: str, alias_type: str, verified_at: Any) -> None:
-    _ensure_alias_table()
+def _upsert_alias(
+    hostname: str,
+    tenant_id: str,
+    *,
+    surface: str,
+    alias_type: str,
+    verified_at: Any,
+    cf_hostname_id: Any = None,
+    provision_mode: Any = None,
+) -> None:
+    conn = None
     try:
-        from app_core import db as _db
-    except Exception:
-        return
-    try:
-        row = _db.query("SELECT id FROM tenant_aliases WHERE hostname=?", (hostname,)).fetchone()
-    except Exception:
-        row = None
-    if row is None:
-        try:
-            _db.execute(
-                "INSERT INTO tenant_aliases (hostname, tenant_id, surface, type, verified_at) VALUES (?, ?, ?, ?, ?)",
-                (hostname, tenant_id, surface, alias_type, verified_at),
+        conn = _control_conn()
+        _ensure_alias_table(conn)
+        row = conn.execute("SELECT id FROM tenant_aliases WHERE hostname=?", (hostname,)).fetchone()
+        if row is None:
+            try:
+                conn.execute(
+                    "INSERT INTO tenant_aliases (hostname, tenant_id, surface, type, verified_at, cf_hostname_id, provision_mode) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (hostname, tenant_id, surface, alias_type, verified_at, cf_hostname_id, provision_mode),
+                )
+                conn.commit()
+                return
+            except sqlite3.IntegrityError:
+                row = conn.execute("SELECT id FROM tenant_aliases WHERE hostname=?", (hostname,)).fetchone()
+        if row is not None:
+            sets = "tenant_id=?, surface=?, type=?, verified_at=?"
+            params: list[Any] = [tenant_id, surface, alias_type, verified_at]
+            # Only overwrite provisioning metadata when the caller supplies
+            # it (verification updates must not wipe the stored CF id/mode).
+            if cf_hostname_id is not None:
+                sets += ", cf_hostname_id=?"
+                params.append(cf_hostname_id)
+            if provision_mode is not None:
+                sets += ", provision_mode=?"
+                params.append(provision_mode)
+            params.append(hostname)
+            conn.execute(
+                f"UPDATE tenant_aliases SET {sets}, updated_at=datetime('now','localtime') WHERE hostname=?",
+                tuple(params),
             )
-            return
-        except sqlite3.IntegrityError:
-            row = _db.query("SELECT id FROM tenant_aliases WHERE hostname=?", (hostname,)).fetchone()
-    try:
-        _db.execute(
-            "UPDATE tenant_aliases SET tenant_id=?, surface=?, type=?, verified_at=?, updated_at=datetime('now','localtime') WHERE hostname=?",
-            (tenant_id, surface, alias_type, verified_at, hostname),
-        )
+            conn.commit()
     except Exception:
         pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _delete_alias(hostname: str) -> None:
-    _ensure_alias_table()
+    conn = None
     try:
-        from app_core import db as _db
-    except Exception:
-        return
-    try:
-        _db.execute("DELETE FROM tenant_aliases WHERE hostname=?", (hostname,))
+        conn = _control_conn()
+        _ensure_alias_table(conn)
+        conn.execute("DELETE FROM tenant_aliases WHERE hostname=?", (hostname,))
+        conn.commit()
     except Exception:
         pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _find_custom_hostname(domain: str) -> dict[str, Any] | None:
@@ -373,11 +439,11 @@ def verify_custom_domain(domain: Any) -> dict[str, Any]:
 
 
 def _alias_tenant_for(hostname: str) -> str:
-    _ensure_alias_table()
+    conn = None
     try:
-        from app_core import db as _db
-
-        row = _db.query("SELECT tenant_id FROM tenant_aliases WHERE hostname=?", (hostname,)).fetchone()
+        conn = _control_conn()
+        _ensure_alias_table(conn)
+        row = conn.execute("SELECT tenant_id FROM tenant_aliases WHERE hostname=?", (hostname,)).fetchone()
         if row is not None:
             try:
                 return str(row["tenant_id"] or "")
@@ -385,6 +451,12 @@ def _alias_tenant_for(hostname: str) -> str:
                 return str(row[0] or "")
     except Exception:
         pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
     return ""
 
 
@@ -464,21 +536,25 @@ def remove_custom_domain(domain: Any) -> dict[str, Any]:
 
 
 def list_custom_domains(tenant_id: Any) -> list[dict[str, Any]]:
-    """List custom domain aliases stored for a tenant."""
+    """List custom domain aliases stored for a tenant (control DB)."""
     tenant_key = str(tenant_id or "").strip()
-    _ensure_alias_table()
+    conn = None
     try:
-        from app_core import db as _db
-    except Exception:
-        return []
-    try:
-        rows = _db.query(
-            "SELECT id, hostname, tenant_id, surface, type, verified_at, created_at, updated_at "
+        conn = _control_conn()
+        _ensure_alias_table(conn)
+        rows = conn.execute(
+            "SELECT id, hostname, tenant_id, surface, type, verified_at, cf_hostname_id, provision_mode, created_at, updated_at "
             "FROM tenant_aliases WHERE tenant_id=? ORDER BY id ASC",
             (tenant_key,),
         ).fetchall()
     except Exception:
         return []
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
     out: list[dict[str, Any]] = []
     for row in rows or []:
         try:
@@ -490,6 +566,8 @@ def list_custom_domains(tenant_id: Any) -> list[dict[str, Any]]:
                 "surface": row["surface"],
                 "type": row["type"],
                 "verified_at": row["verified_at"],
+                "cf_hostname_id": row["cf_hostname_id"],
+                "provision_mode": row["provision_mode"],
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
             }
@@ -502,8 +580,10 @@ def list_custom_domains(tenant_id: Any) -> list[dict[str, Any]]:
                 "surface": row[3],
                 "type": row[4],
                 "verified_at": row[5],
-                "created_at": row[6],
-                "updated_at": row[7],
+                "cf_hostname_id": row[6],
+                "provision_mode": row[7],
+                "created_at": row[8],
+                "updated_at": row[9],
             }
         out.append(item)
     return out

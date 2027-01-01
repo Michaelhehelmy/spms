@@ -370,10 +370,11 @@ def determine_surface(request: Request) -> str:
     the base-domain apex / reserved subdomains (platform hosts on the
     default tenant), a fully verified custom domain
     (``tenant.resolve_verified_custom_domain`` — both apex and ``spms.``
-    hostnames verified), and tenant slug/alias resolution. Root-served
-    public paths are public only on slug hosts (and the verified custom
-    apex) when the tenant's public page is enabled; pending custom-domain
-    aliases keep their current gated-at-root behavior.
+    hostnames verified), and tenant slug/alias resolution. A custom-domain
+    apex (verified or still pending) serves the public surface at ``/``
+    whenever the tenant's public page is enabled; app paths on the apex
+    stay app surface so host gates reject them there. Verification only
+    affects the slug-host canonical redirect and canonical URL preference.
     """
     try:
         host = _normalize_host(request.headers.get("host"))
@@ -400,18 +401,65 @@ def determine_surface(request: Request) -> str:
         base = ""
     if host and base and host == base:
         return "apex"
+    # A /spms entry is always the app surface, whatever the host: the
+    # prompt/entry rewrite already stripped the prefix from the scope path.
+    if entry:
+        return "app"
+    try:
+        raw_path = str(getattr(getattr(request, "url", None), "path", "") or "")
+    except Exception:
+        raw_path = ""
+    candidates = {raw_path, path}
+    _public_on_cache: list[bool | None] = [None]
+
+    def _public_on() -> bool:
+        if _public_on_cache[0] is None:
+            try:
+                _public_on_cache[0] = (
+                    str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
+                )
+            except Exception:
+                _public_on_cache[0] = False
+        return bool(_public_on_cache[0])
+
+    def _explicit_public(p: str) -> bool:
+        return (
+            p == "/public"
+            or p.startswith(("/public/", "/api/public/", "/media/", "/static/"))
+            or p
+            in ("/robots.txt", "/sitemap.xml", "/favicon.ico", "/health", "/healthz", "/readyz")
+        )
+
+    def _root_served_public() -> bool:
+        # Root-served public paths: raw path is what the client asked for
+        # (/, /catalog, ...); scope path is post-rewrite (/public,
+        # /public/catalog, ...). Either shape counts.
+        if "/" in candidates or "/public" in candidates:
+            return True
+        return any(
+            c in ("/catalog", "/cart", "/checkout")
+            or c.startswith(("/catalog/", "/rooms/", "/cart/", "/checkout/", "/booking/", "/order/"))
+            for c in candidates
+        )
+
     # Verified custom domain (current tenant context was installed by
-    # tenant resolution): apex is always public, spms.<apex> always app.
+    # tenant resolution): spms.<apex> is always app; the apex is public for
+    # public paths and app for app paths (rejected by the host gate there).
     try:
         custom = tenant.resolve_verified_custom_domain()
     except Exception:
         custom = None
     if custom:
-        if host == custom:
-            return "public"
         if host == f"spms.{custom}":
             return "app"
-    # Tenant slug / alias host.
+        if host == custom:
+            if _explicit_public(raw_path) or _explicit_public(path):
+                return "public"
+            if _public_on() and _root_served_public():
+                return "public"
+            return "app"
+    # Tenant slug / alias host (includes unverified custom domains: their
+    # apex serves the public surface at / when the public page is enabled).
     slug = None
     alias = None
     try:
@@ -423,36 +471,10 @@ def determine_surface(request: Request) -> str:
     except Exception:
         pass
     if slug or alias:
-        if entry:
-            return "app"
-        # Explicit /public/* requests are public on any tenant host. Check
-        # the RAW path here: the public-root rewrite also lands on /public
-        # in scope for a rewritten /, but a pending (unverified) custom
-        # alias root keeps its current gated behavior, while slug roots are
-        # classified public by the public_page_enabled check below.
-        try:
-            raw_path = str(getattr(getattr(request, "url", None), "path", "") or "")
-        except Exception:
-            raw_path = ""
-        if raw_path == "/public" or raw_path.startswith("/public/"):
+        if _explicit_public(raw_path):
             return "public"
-        try:
-            public_on = str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
-        except Exception:
-            public_on = False
-        if public_on and slug:
-            # Root-served public paths: the raw path is what the client asked
-            # for (/ , /catalog, ...); the scope path is post-rewrite
-            # (/public, /public/catalog, ...). Either shape counts.
-            candidates = {raw_path, path}
-            if "/" in candidates or "/public" in candidates:
-                return "public"
-            if any(
-                c in ("/catalog", "/cart", "/checkout")
-                or c.startswith(("/catalog/", "/rooms/", "/cart/", "/checkout/", "/booking/", "/order/"))
-                for c in candidates
-            ):
-                return "public"
+        if _public_on() and _root_served_public():
+            return "public"
         return "app"
     # Reserved operator subdomains (app., www., ...) serve the default tenant.
     try:
@@ -1064,34 +1086,52 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                         pass
                 return JSONResponse({"detail": "Not found"}, status_code=404)
             elif tenant.tenant_host_routing_enabled() and tenant.host_is_operator_or_alias(_host) and not (str(_host or "").strip().lower().split(":", 1)[0].startswith("spms.") or (tenant.resolve_tenant_alias(str(_host or "").strip().lower().split(":", 1)[0]) and str(_host or "").strip().lower().split(":", 1)[0].endswith("." + str(tenant.tenant_base_domain() or "").strip().lower()))):
-                _public_on = (
-                    str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
-                )
-                if _path == "/":
-                    if _tenant_token is not None:
-                        try:
-                            tenant.reset_current_tenant_id(_tenant_token)
-                        except Exception:
-                            pass
-                    if _public_on:
-                        return RedirectResponse(url="/public", status_code=303)
-                    return JSONResponse({"detail": "Not available on this host"}, status_code=404)
-                _allowed = _path in (
-                    "/register",
-                    "/robots.txt",
-                    "/sitemap.xml",
-                    "/favicon.ico",
-                    "/health",
-                    "/healthz",
-                    "/readyz",
-                ) or _path.startswith(("/public", "/api/public/", "/media/", "/static/"))
-                if not _allowed:
+                # Surface-based operator/alias-host gate: the public surface
+                # is always allowed on these hosts (custom-domain apexes
+                # serve the storefront at / whether verified or not); the
+                # app surface is rejected here (the app lives on slug /spms
+                # and spms.<custom> hosts, never on a custom apex or a
+                # reserved host); admin/apex/unknown surfaces keep the
+                # legacy allowlist below unchanged.
+                _surface = getattr(request.state, "surface", None)
+                if _surface == "public":
+                    pass
+                elif _surface == "app":
                     if _tenant_token is not None:
                         try:
                             tenant.reset_current_tenant_id(_tenant_token)
                         except Exception:
                             pass
                     return JSONResponse({"detail": "Not available on this host"}, status_code=404)
+                else:
+                    _public_on = (
+                        str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
+                    )
+                    if _path == "/":
+                        if _tenant_token is not None:
+                            try:
+                                tenant.reset_current_tenant_id(_tenant_token)
+                            except Exception:
+                                pass
+                        if _public_on:
+                            return RedirectResponse(url="/public", status_code=303)
+                        return JSONResponse({"detail": "Not available on this host"}, status_code=404)
+                    _allowed = _path in (
+                        "/register",
+                        "/robots.txt",
+                        "/sitemap.xml",
+                        "/favicon.ico",
+                        "/health",
+                        "/healthz",
+                        "/readyz",
+                    ) or _path.startswith(("/public", "/api/public/", "/media/", "/static/"))
+                    if not _allowed:
+                        if _tenant_token is not None:
+                            try:
+                                tenant.reset_current_tenant_id(_tenant_token)
+                            except Exception:
+                                pass
+                        return JSONResponse({"detail": "Not available on this host"}, status_code=404)
         except Exception:
             pass
         # Single-password gate mode (SPMS_REQUIRE_UNLOCK_FOR_APP=1): the

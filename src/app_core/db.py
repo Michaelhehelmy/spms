@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 DATA_DIR = paths.DATA_DIR
 BASE_DIR = paths.BASE_DIR
 DB_PATH = paths.DB_PATH
-SCHEMA_VERSION = 43
+SCHEMA_VERSION = 44
 
 
 class TenantResolutionError(RuntimeError):
@@ -1391,6 +1391,8 @@ CREATE TABLE tenant_aliases (
     surface TEXT NOT NULL DEFAULT 'public',
     type TEXT NOT NULL DEFAULT 'alias',
     verified_at TEXT,
+    cf_hostname_id TEXT,
+    provision_mode TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -2822,6 +2824,21 @@ def _migrate_to_42(conn):
         pass
 
 
+def _migrate_to_44(conn):
+    """v44: tenant_aliases gains Cloudflare provisioning metadata (additive).
+
+    ``cf_hostname_id`` stores the Cloudflare for SaaS custom-hostname id and
+    ``provision_mode`` records how the domain was provisioned (``auto`` =
+    same-account DNS created by the platform, ``manual`` = tenant-managed
+    DNS). Idempotent via _ensure_column.
+    """
+    if not _table_exists(conn, "tenant_aliases"):
+        return
+    cols = _table_columns(conn, "tenant_aliases")
+    cols = _ensure_column(conn, "tenant_aliases", "cf_hostname_id", "TEXT", cols)
+    _ensure_column(conn, "tenant_aliases", "provision_mode", "TEXT", cols)
+
+
 def _migrate_to_43(conn):
     """v43: tenant-scoped room numbers and required room_type_id on rooms.
 
@@ -3122,6 +3139,7 @@ def migrate():
                     _migrate_to_41(conn)
                     _migrate_to_42(conn)
                     _migrate_to_43(conn)
+                    _migrate_to_44(conn)
                     _rooms_fk_violations = [
                         r for r in conn.execute("PRAGMA foreign_key_check").fetchall() if str(r[2]) == "rooms"
                     ]

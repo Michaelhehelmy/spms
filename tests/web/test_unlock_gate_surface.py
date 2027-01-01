@@ -143,13 +143,13 @@ def test_verified_custom_app_host_root_locked_gated(acacia_tenant):
         _clear_aliases()
 
 
-def test_pending_custom_apex_root_locked_gated_as_before(acacia_tenant):
-    # Half-verified custom domain: matches pre-fix behavior (alias host at
-    # root stays on the gated path; only slug hosts and fully verified
-    # apexes serve the storefront at / without unlock).
+def test_pending_custom_apex_root_locked_serves_storefront(acacia_tenant):
+    # Half-verified custom domain: the apex serves the public surface at /
+    # when the public page is enabled (verification gates only the slug
+    # 301, per the custom-domain gate pass) — never unlock-gated.
     _set_aliases(apex_verified=True, app_verified=False)
     try:
-        _assert_gated(_get(acacia_tenant, CUSTOM, "/"), "/")
+        _assert_storefront(_get(acacia_tenant, CUSTOM, "/"))
     finally:
         _clear_aliases()
 
