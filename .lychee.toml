@@ -20,6 +20,10 @@ exclude = [
   '^mailto:',
   # Placeholder/tag template URL shown in documentation
   'raw\.githubusercontent\.com/Michaelhehelmy/spms/<tag-or-commit>/',
+  # Apex registration goes live once the operator adds the Cloudflare route
+  # for /register* to the app origin (see docs/DEPLOYMENT.md section 12);
+  # remove this exclusion when that route is deployed.
+  '^https://spmsos\.com/register$',
 ]
 
 exclude_path = [
