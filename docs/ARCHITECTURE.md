@@ -183,6 +183,17 @@ preference (`tenant.resolve_verified_custom_domain`). The apex
 (`website/`); its `/register*` paths must be routed to this origin by
 Cloudflare configuration (see `docs/DEPLOYMENT.md` §12).
 
+Surface classification is centralized in `determine_surface()`
+(`ui/web/server.py`), computed in middleware after tenant resolution and
+the `/spms` + public-root rewrites and stored on `request.state.surface`
+(`public` / `app` / `admin` / `apex` / `unknown`). The single-password
+unlock gate (`SPMS_REQUIRE_UNLOCK_FOR_APP`) gates only the app surface;
+the public surface (storefront at `/` on public-enabled slug hosts,
+root-served public paths, `/public/*`, verified custom-domain apex) is
+never gated. This keeps the gate correct when surfaces move, instead of
+depending on a path exemption list staying in sync (see
+`docs/security.md`).
+
 ## Invariants to preserve
 - Shared backend source of truth in `app_core`
 - SQLite web runtime: `--workers 1`

@@ -338,6 +338,132 @@ def _canonical_redirect_target(path: str, custom_domain: str) -> str | None:
     return f"https://spms.{custom_domain}{p}"
 
 
+def _request_surface_path(request: Request) -> str:
+    """Internal routing path for surface classification.
+
+    Middleware rewrites (``/spms/*`` and the public-root rewrite) mutate
+    ``scope["path"]`` but not the raw path, and ``request.url.path`` still
+    reflects the raw path — so surface checks must read the scope path.
+    """
+    try:
+        scope_path = str((getattr(request, "scope", None) or {}).get("path") or "")
+    except Exception:
+        scope_path = ""
+    if scope_path:
+        return scope_path
+    try:
+        return str(getattr(getattr(request, "url", None), "path", "") or "/")
+    except Exception:
+        return "/"
+
+
+def determine_surface(request: Request) -> str:
+    """Return ``'public' | 'app' | 'admin' | 'apex' | 'unknown'`` for a request.
+
+    Single source of truth for "what surface is this request", computed once
+    in middleware after tenant resolution and the ``/spms`` + public-root
+    rewrites, and stored on ``request.state.surface``. The unlock gate keys
+    off this instead of a path list, so moving a surface (e.g. the public
+    storefront from ``/public`` to ``/``) cannot silently break the gate.
+
+    Host classification reuses the existing helpers: the admin console host,
+    the base-domain apex / reserved subdomains (platform hosts on the
+    default tenant), a fully verified custom domain
+    (``tenant.resolve_verified_custom_domain`` — both apex and ``spms.``
+    hostnames verified), and tenant slug/alias resolution. Root-served
+    public paths are public only on slug hosts (and the verified custom
+    apex) when the tenant's public page is enabled; pending custom-domain
+    aliases keep their current gated-at-root behavior.
+    """
+    try:
+        host = _normalize_host(request.headers.get("host"))
+    except Exception:
+        host = ""
+    path = _request_surface_path(request)
+    try:
+        entry = bool(getattr(getattr(request, "state", None), "spms_entry", False))
+    except Exception:
+        entry = False
+    # Admin console host: Cloudflare Access gates it at the edge; the app's
+    # admin gating is separate (added later in middleware) and unchanged.
+    try:
+        if host and is_admin_console_host(host):
+            return "admin"
+    except Exception:
+        pass
+    # Base-domain apex (spmsos.com): platform host, no tenant workspace.
+    # Reached only via the registered FastAPI routes (registration, auth
+    # flows); the path exemptions in _app_unlock_exempt cover those.
+    try:
+        base = _normalize_host(tenant.tenant_base_domain())
+    except Exception:
+        base = ""
+    if host and base and host == base:
+        return "apex"
+    # Verified custom domain (current tenant context was installed by
+    # tenant resolution): apex is always public, spms.<apex> always app.
+    try:
+        custom = tenant.resolve_verified_custom_domain()
+    except Exception:
+        custom = None
+    if custom:
+        if host == custom:
+            return "public"
+        if host == f"spms.{custom}":
+            return "app"
+    # Tenant slug / alias host.
+    slug = None
+    alias = None
+    try:
+        slug = tenant.resolve_tenant_from_host(host)
+    except Exception:
+        pass
+    try:
+        alias = tenant.resolve_tenant_alias(host)
+    except Exception:
+        pass
+    if slug or alias:
+        if entry:
+            return "app"
+        # Explicit /public/* requests are public on any tenant host. Check
+        # the RAW path here: the public-root rewrite also lands on /public
+        # in scope for a rewritten /, but a pending (unverified) custom
+        # alias root keeps its current gated behavior, while slug roots are
+        # classified public by the public_page_enabled check below.
+        try:
+            raw_path = str(getattr(getattr(request, "url", None), "path", "") or "")
+        except Exception:
+            raw_path = ""
+        if raw_path == "/public" or raw_path.startswith("/public/"):
+            return "public"
+        try:
+            public_on = str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true"
+        except Exception:
+            public_on = False
+        if public_on and slug:
+            # Root-served public paths: the raw path is what the client asked
+            # for (/ , /catalog, ...); the scope path is post-rewrite
+            # (/public, /public/catalog, ...). Either shape counts.
+            candidates = {raw_path, path}
+            if "/" in candidates or "/public" in candidates:
+                return "public"
+            if any(
+                c in ("/catalog", "/cart", "/checkout")
+                or c.startswith(("/catalog/", "/rooms/", "/cart/", "/checkout/", "/booking/", "/order/"))
+                for c in candidates
+            ):
+                return "public"
+        return "app"
+    # Reserved operator subdomains (app., www., ...) serve the default tenant.
+    try:
+        res = tenant.resolve_tenant(host)
+        if isinstance(res, dict) and str(res.get("type") or "") in ("reserved", "base"):
+            return "apex"
+    except Exception:
+        pass
+    return "unknown"
+
+
 def _capability_gated_action_for_request(request: Request) -> str | None:
     """Hosted-edition capability that blocks this request, if any.
 
@@ -888,6 +1014,14 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                             _path = request.scope["path"]
             except Exception:
                 pass
+            # Surface classification: single source of truth for downstream
+            # gates. Determined after tenant resolution and both rewrites
+            # (/spms entry, public-root serving), before admin gating and
+            # the unlock gate below.
+            try:
+                request.state.surface = determine_surface(request)
+            except Exception:
+                request.state.surface = "app"
             if is_admin_console_host(_host):
                 # The platform operator console manages every tenant, so the
                 # hosted capability gate does not apply on this host (each
@@ -962,9 +1096,22 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
             pass
         # Single-password gate mode (SPMS_REQUIRE_UNLOCK_FOR_APP=1): the
         # per-browser super-password unlock is the only gate for app pages.
+        # The gate is surface-aware: the public surface (storefront at / on
+        # public-enabled slug hosts and verified custom-domain apexes, and
+        # /public/*) is never gated — request.state.surface is determined in
+        # middleware above, so moving the public surface cannot re-break this
+        # (the old path list predated the /public -> / surface move, and
+        # request.url.path still reflects the pre-rewrite raw path). The
+        # path exemptions in _app_unlock_exempt are preserved for non-public
+        # paths (/unlock, /login flows, /static, health, reset-password...);
+        # admin/apex behavior is unchanged.
         # P0-2: do NOT swallow non-HTTP exceptions — a gate error must fail closed,
         # not silently pass the request through unlocked.
-        if deps.require_unlock_for_app_enabled() and not _app_unlock_exempt(str(request.url.path or "/")):
+        if (
+            deps.require_unlock_for_app_enabled()
+            and not _app_unlock_exempt(str(request.url.path or "/"))
+            and getattr(request.state, "surface", None) != "public"
+        ):
             try:
                 deps.require_unlock(request)
             except HTTPException as _unlock_exc:
