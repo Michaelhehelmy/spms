@@ -299,6 +299,10 @@ def custom_domains_page(request: Request):
         domains = custom_domains_service.list_custom_domains(slug)
     except Exception:
         domains = []
+    try:
+        verified_custom = tenant.resolve_verified_custom_domain(slug)
+    except Exception:
+        verified_custom = None
     return render(
         request,
         "saas/custom_domains.html",
@@ -306,9 +310,13 @@ def custom_domains_page(request: Request):
             "title": "Custom domains",
             "tenant_key": slug,
             "domains": domains,
+            "verified_custom_domain": verified_custom,
+            "custom_domain_pending": bool(domains) and not verified_custom,
             "dns_instructions": (
-                "Add a CNAME from your domain to the fallback origin, plus the "
-                "verification TXT record Cloudflare returns, then click Verify."
+                "Add a CNAME from your apex domain to the fallback origin and a "
+                "CNAME for spms.<your-domain> to the same origin, plus the "
+                "verification TXT records Cloudflare returns, then click Verify. "
+                "Both hostnames must verify before the slug host redirects."
             ),
         },
     )

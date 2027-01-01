@@ -620,6 +620,7 @@ def verify_email(request: Request):
             "tenant_key": tenant_key,
             "workspace_name": workspace_name,
             "workspace_url": workspace_url,
+            "dashboard_url": (workspace_url + "/spms") if workspace_url else "",
         },
     )
 

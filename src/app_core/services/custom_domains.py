@@ -248,12 +248,11 @@ def _check_payload(payload: dict[str, Any]) -> None:
         raise CustomDomainError(msg)
 
 
-def register_custom_domain(tenant_id: Any, domain: Any) -> dict[str, Any]:
-    """Create a Cloudflare for SaaS custom hostname and store a tenant alias."""
-    tenant_key = str(tenant_id or "").strip()
-    hostname = _normalize_domain(domain)
-    if not hostname:
-        raise ValueError("domain is required")
+def _app_hostname(apex: str) -> str:
+    return apex if apex.startswith("spms.") else f"spms.{apex}"
+
+
+def _create_cf_hostname(hostname: str) -> tuple[dict[str, Any], dict[str, Any]]:
     body = {
         "hostname": hostname,
         "ssl": {"method": DEFAULT_SSL_METHOD, "type": DEFAULT_SSL_TYPE},
@@ -265,8 +264,32 @@ def register_custom_domain(tenant_id: Any, domain: Any) -> dict[str, Any]:
     except Exception as exc:
         raise CustomDomainError(f"Cloudflare for SaaS create failed: {exc}") from exc
     _check_payload(payload)
-    result = _result_from_payload(payload)
+    return _result_from_payload(payload), payload
+
+
+def register_custom_domain(tenant_id: Any, domain: Any) -> dict[str, Any]:
+    """Create Cloudflare custom hostnames (apex + ``spms.`` app) and store aliases.
+
+    Both hostnames must verify before the slug host redirects (see
+    ``tenant.resolve_verified_custom_domain``). Apex creation failure aborts;
+    app-hostname failure is reported in ``app_error`` and can be retried via
+    :func:`verify_custom_domain`.
+    """
+    tenant_key = str(tenant_id or "").strip()
+    hostname = _normalize_domain(domain)
+    if not hostname:
+        raise ValueError("domain is required")
+    result, payload = _create_cf_hostname(hostname)
     _upsert_alias(hostname, tenant_key, surface="public", alias_type="custom", verified_at=None)
+    app_hostname = _app_hostname(hostname)
+    app_result: dict[str, Any] = {}
+    app_error = None
+    if app_hostname != hostname:
+        try:
+            app_result, _app_payload = _create_cf_hostname(app_hostname)
+            _upsert_alias(app_hostname, tenant_key, surface="app", alias_type="custom", verified_at=None)
+        except Exception as exc:
+            app_error = str(exc)
     _invalidate_alias_cache()
     return {
         "ok": True,
@@ -278,16 +301,15 @@ def register_custom_domain(tenant_id: Any, domain: Any) -> dict[str, Any]:
         "ssl_status": (result.get("ssl") or {}).get("status") if isinstance(result.get("ssl"), dict) else None,
         "ownership_verification": result.get("ownership_verification"),
         "ownership_verification_http": result.get("ownership_verification_http"),
+        "app_hostname": app_hostname,
+        "app_status": app_result.get("status"),
+        "app_error": app_error,
         "result": result,
         "response": payload,
     }
 
 
-def verify_custom_domain(domain: Any) -> dict[str, Any]:
-    """Trigger verification for a custom hostname (PATCH no-change)."""
-    hostname = _normalize_domain(domain)
-    if not hostname:
-        raise ValueError("domain is required")
+def _verify_one_hostname(hostname: str, surface: str) -> dict[str, Any]:
     record = _find_custom_hostname(hostname)
     payload: dict[str, Any] = {}
     result: dict[str, Any] = {}
@@ -303,32 +325,50 @@ def verify_custom_domain(domain: Any) -> dict[str, Any]:
         _check_payload(payload)
         result = _result_from_payload(payload)
     else:
-        # Fall back to a GET so callers still get a status payload.
         try:
             _status, payload = _http_request("GET", _zone_path(f"?{urllib.parse.urlencode({'hostname': hostname})}"))
         except Exception as exc:
             raise CustomDomainError(f"Cloudflare for SaaS verify failed: {exc}") from exc
         _check_payload(payload)
         result = _result_from_payload(payload)
-    # Update verified_at when active.
     status = result.get("status")
     ssl_status = (result.get("ssl") or {}).get("status") if isinstance(result.get("ssl"), dict) else None
     verified_at = None
     if str(status or "").lower() == "active" or str(ssl_status or "").lower() == "active":
         verified_at = _now_iso()
-        _upsert_alias(hostname, _alias_tenant_for(hostname), surface="public", alias_type="custom", verified_at=verified_at)
-        # Preserve existing tenant_id if alias exists; _alias_tenant_for handles lookup.
-    _invalidate_alias_cache()
+        _upsert_alias(hostname, _alias_tenant_for(hostname), surface=surface, alias_type="custom", verified_at=verified_at)
     return {
-        "ok": True,
-        "domain": hostname,
-        "hostname": hostname,
-        "id": result.get("id") or cf_id,
         "status": status,
         "ssl_status": ssl_status,
         "verified_at": verified_at,
+        "id": result.get("id") or cf_id,
         "result": result,
         "response": payload,
+    }
+
+
+def verify_custom_domain(domain: Any) -> dict[str, Any]:
+    """Trigger verification for BOTH custom hostnames (apex + ``spms.`` app)."""
+    hostname = _normalize_domain(domain)
+    if not hostname:
+        raise ValueError("domain is required")
+    apex = hostname[len("spms."):] if hostname.startswith("spms.") else hostname
+    primary = _verify_one_hostname(apex, "public")
+    app_out = _verify_one_hostname(_app_hostname(apex), "app")
+    _invalidate_alias_cache()
+    return {
+        "ok": True,
+        "domain": apex,
+        "hostname": apex,
+        "id": primary["id"],
+        "status": primary["status"],
+        "ssl_status": primary["ssl_status"],
+        "verified_at": primary["verified_at"],
+        "app_hostname": _app_hostname(apex),
+        "app_status": app_out["status"],
+        "app_verified_at": app_out["verified_at"],
+        "result": primary["result"],
+        "response": primary["response"],
     }
 
 
@@ -399,11 +439,23 @@ def remove_custom_domain(domain: Any) -> dict[str, Any]:
             # Delete responses may omit success; ignore if HTTP succeeded.
             pass
     _delete_alias(hostname)
+    # Also remove the app hostname (spms.<apex>) best-effort.
+    _app_host = _app_hostname(hostname)
+    if _app_host != hostname:
+        try:
+            _app_record = _find_custom_hostname(_app_host)
+            _app_cf_id = _app_record.get("id") if isinstance(_app_record, dict) else None
+            if _app_cf_id:
+                _http_request("DELETE", _zone_path(f"/{_app_cf_id}"))
+        except Exception:
+            pass
+        _delete_alias(_app_host)
     _invalidate_alias_cache()
     return {
         "ok": True,
         "domain": hostname,
         "hostname": hostname,
+        "app_hostname": _app_host,
         "id": cf_id,
         "removed": True,
         "result": _result_from_payload(payload) if payload else {},

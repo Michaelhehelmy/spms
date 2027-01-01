@@ -168,6 +168,21 @@ Design intent: keep business rules and data access centralized in `app_core` so 
   local values in the same column, and set `TZ` on the host for hosted
   multi-property deployments served from one process.
 
+## Canonical custom-domain routing
+
+When a tenant has a **verified** custom domain (both the apex alias and
+its `spms.` app alias carry `verified_at` in `tenant_aliases`), the slug
+host 301-redirects to the canonical custom host: public paths to
+`https://<custom-domain>/…` (with `/public` stripped) and app paths to
+`https://spms.<custom-domain>/…` (with `/spms` stripped), query strings
+preserved, static assets exempt. Pending or removed domains never
+redirect — the slug host keeps serving. Canonical tags, `sitemap.xml`,
+and `robots.txt` all resolve through the same verified-custom-domain
+preference (`tenant.resolve_verified_custom_domain`). The apex
+`spmsos.com` marketing site remains a separate Cloudflare Worker
+(`website/`); its `/register*` paths must be routed to this origin by
+Cloudflare configuration (see `docs/DEPLOYMENT.md` §12).
+
 ## Invariants to preserve
 - Shared backend source of truth in `app_core`
 - SQLite web runtime: `--workers 1`

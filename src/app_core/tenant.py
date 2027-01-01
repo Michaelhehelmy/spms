@@ -511,9 +511,55 @@ def resolve_tenant_alias(host: Any) -> str | None:
     if not h:
         return None
     info = _alias_entries().get(h)
-    if isinstance(info, dict) and info.get("type") == "alias":
+    if isinstance(info, dict) and info.get("type") in ("alias", "custom"):
         return str(info.get("tenant_id") or "") or None
     return tenant_alias_map().get(h)
+
+
+def resolve_verified_custom_domain(tenant_key: Any = None) -> str | None:
+    """Return the tenant's verified custom apex domain, or None.
+
+    Verified means **both** the apex alias (``custom-domain.com``) and the
+    app alias (``spms.custom-domain.com``) carry a ``verified_at`` stamp in
+    ``tenant_aliases`` (env/registry aliases have none and never count).
+    Half-verified domains return None so slug hosts keep serving normally
+    instead of redirecting into a half-broken canonical state. Results come
+    from the cached alias map, invalidated on every alias write.
+    """
+    try:
+        key = normalize_tenant_key(
+            tenant_key if tenant_key is not None else get_current_tenant_id(),
+            default="",
+        )
+    except Exception:
+        return None
+    if not key:
+        return None
+    try:
+        entries = _alias_entries() or {}
+    except Exception:
+        return None
+    apexes = []
+    for hostname, info in entries.items():
+        if not isinstance(info, dict):
+            continue
+        if normalize_tenant_key(info.get("tenant_id"), default="") != key:
+            continue
+        if not info.get("verified_at"):
+            continue
+        host = _normalize_hostname(hostname)
+        if not host or host.startswith("spms."):
+            continue
+        apexes.append(host)
+    for apex in sorted(apexes):
+        app_info = entries.get(f"spms.{apex}") or {}
+        if (
+            isinstance(app_info, dict)
+            and normalize_tenant_key(app_info.get("tenant_id"), default="") == key
+            and app_info.get("verified_at")
+        ):
+            return apex
+    return None
 
 
 def resolve_tenant(host: Any) -> Any:
@@ -589,7 +635,9 @@ def host_is_operator_or_alias(host: Any) -> bool:
     if not isinstance(res, dict):
         return False
     rtype = str(res.get("type") or "")
-    if rtype in ("alias", "reserved"):
+    # DB-registered custom hostnames carry type "custom" (registry/env aliases
+    # use "alias"); both are public-facing alias hosts.
+    if rtype in ("alias", "reserved", "custom"):
         return True
     return False
 

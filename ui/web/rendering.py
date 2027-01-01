@@ -286,31 +286,80 @@ def _clean_link_path(path: Any) -> str:
     return text + query
 
 
+def _normalized_host(request: Any) -> str:
+    try:
+        host = str(getattr(getattr(request, "headers", None), "get", lambda *_a, **_k: "")("host") or "").strip().lower()
+    except Exception:
+        host = ""
+    if not host:
+        try:
+            host = str(getattr(getattr(request, "url", None), "netloc", "") or "")
+        except Exception:
+            host = ""
+    return host.split(":", 1)[0].rstrip(".").strip()
+
+
+def _strip_surface_prefix(core: str, prefix: str) -> str:
+    """Internal path without the surface prefix (/spms or /public); "" for the surface root."""
+    if core == prefix:
+        return ""
+    if core.startswith(prefix + "/"):
+        return core[len(prefix) :]
+    return core
+
+
 def app_url(path: Any, request: Any) -> str:
-    """Absolute URL for an app-surface path, accounting for /spms canonical routing."""
+    """Absolute canonical URL for an app-surface path, host-aware.
+
+    - Verified custom domain: ``https://spms.<custom>{path}`` (canonical app host).
+    - App-root host (``spms.<custom>``): ``{base}{path}`` with no ``/spms`` prefix.
+    - Slug/default hosts: ``{base}/spms{path}`` (canonical routing prefix).
+    """
     base = _request_base_url(request)
     cleaned = _clean_link_path(path)
-    core = cleaned.split("?", 1)[0]
-    if core in ("", "/"):
-        suffix = cleaned[len(core):] if len(cleaned) >= len(core) else ""
-        target = "/spms" + suffix
-    elif core == "/spms" or core.startswith("/spms/"):
-        target = cleaned
-    else:
-        target = "/spms" + cleaned
-    return f"{base}{target}"
+    core, _, _q = cleaned.partition("?")
+    suffix = f"?{_q}" if _q else ""
+    rest = _strip_surface_prefix(core, "/spms")
+    try:
+        from app_core import tenant as _tenant
+
+        custom = _tenant.resolve_verified_custom_domain()
+    except Exception:
+        custom = None
+    if custom:
+        return f"https://spms.{custom}{rest or '/'}{suffix}"
+    host = _normalized_host(request)
+    if host.startswith("spms."):
+        return f"{base}{rest or '/'}{suffix}"
+    return f"{base}/spms{rest}{suffix}" if rest else f"{base}/spms{suffix}"
 
 
 def public_url(path: Any, request: Any) -> str:
-    """Absolute URL for a public-surface path, accounting for /public canonical routing."""
+    """Absolute canonical URL for a public-surface path, host-aware.
+
+    - Verified custom domain: ``https://<custom>{rest}`` (no ``/public`` prefix).
+    - App-root host (``spms.<custom>``): absolute URL on the apex custom domain.
+    - Slug/default hosts: ``{base}{rest}`` (public content is root-served).
+    """
     base = _request_base_url(request)
     cleaned = _clean_link_path(path)
-    core = cleaned.split("?", 1)[0]
-    if core in ("", "/"):
-        suffix = cleaned[len(core):] if len(cleaned) >= len(core) else ""
-        target = "/public" + suffix
-    elif core == "/public" or core.startswith("/public/"):
-        target = cleaned
-    else:
-        target = "/public" + cleaned
-    return f"{base}{target}"
+    core, _, _q = cleaned.partition("?")
+    suffix = f"?{_q}" if _q else ""
+    rest = _strip_surface_prefix(core, "/public") or "/"
+    try:
+        from app_core import tenant as _tenant
+
+        custom = _tenant.resolve_verified_custom_domain()
+    except Exception:
+        custom = None
+    if custom:
+        return f"https://{custom}{rest}{suffix}"
+    host = _normalized_host(request)
+    if host.startswith("spms."):
+        scheme = "https"
+        try:
+            scheme = str(getattr(getattr(request, "url", None), "scheme", "") or scheme) or scheme
+        except Exception:
+            pass
+        return f"{scheme}://{host[len('spms.'):]}" + rest + suffix
+    return f"{base}{rest}{suffix}"

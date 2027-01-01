@@ -201,3 +201,40 @@ This is a Python web app, so icons/shortcuts are provided by the OS/browser or a
 
 - **Automated/tooling:** bootstrap/setup scripts, dependency install, git fast-forward updates (when clean), in-app update check/apply (ff-only), DB migrations on startup, health probes, doctor checks, backup/verify helpers.
 - **Operational/manual:** choosing topology and TLS/proxy/VPN, DNS/domain/cert lifecycle (except ACME automation at proxy if configured), firewall/network segmentation, secret generation/rotation/storage, service account/permissions hardening, monitoring/alerting/SIEM, backup scheduling/offsite retention, restore execution and validation, capacity/DR planning, go-live/pilot sign-off.
+
+## 12) Hosted multi-tenant hosting (Cloudflare)
+
+Domain model: `spmsos.com` (apex) is the marketing + registration site;
+each tenant gets `<tenant>.spmsos.com` (public) and
+`<tenant>.spmsos.com/spms` (app). When a tenant's custom domain is
+**verified** (both `custom-domain.com` and `spms.custom-domain.com`
+active in Cloudflare for SaaS), the slug host 301-redirects to the
+custom domain; until both verify, the slug host serves normally.
+
+Operator configuration required (cannot be done from the app):
+
+- **Apex registration route:** add a Cloudflare route (Workers route or
+  Page Rule / Origin Rule) sending `spmsos.com/register*` — and the
+  auth-flow paths `/verify-email*`, `/forgot-password*`,
+  `/reset-password*` — to the FastAPI origin, bypassing the static
+  Workers marketing site for those paths. The Workers site links
+  "Register your business" to `https://spmsos.com/register`. Do **not**
+  put Cloudflare Access in front of these paths (public signup must be
+  anonymous-reachable; the app also exempts them from its Access guard).
+  Enable registrations with `SPMS_TENANT_REGISTRATION_ENABLED=1`.
+- **Tenant slug hosts:** wildcard DNS/route `<tenant>.spmsos.com` (and
+  fallthrough origin) to the FastAPI origin with host routing enabled
+  (`SPMS_TENANT_HOST_ROUTING=1`).
+- **CF for SaaS custom hostnames:** per tenant, register **both**
+  hostnames — `custom-domain.com` (public) and
+  `spms.custom-domain.com` (app) — as custom hostnames on the SaaS zone.
+  The app creates both when a tenant registers a domain in
+  Settings → Domains and marks each verified only when Cloudflare
+  reports it active. The 301 canonical redirect fires only when both
+  are verified.
+- **Tenant DNS instructions to show customers:** `CNAME custom-domain.com
+  → <tenant>.spmsos.com` (via your SaaS fallback origin), plus the
+  verification TXT records Cloudflare returns, and
+  `CNAME spms.custom-domain.com → <tenant>.spmsos.com`.
+- **Admin host:** `admin.spmsos.com` → FastAPI origin, protected by
+  Cloudflare Access at the edge (plus the app's own unlock gate).

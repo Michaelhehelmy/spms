@@ -50,8 +50,9 @@ def test_root_redirects_to_public_on_alias_host(client, monkeypatch):
     _enable_public_with_room()
     monkeypatch.setenv("SPMS_TENANT_HOST_ALIASES", "acaciacamp.com=local-default")
     r = client.get("/", headers={"Host": "acaciacamp.com"}, follow_redirects=False)
-    assert r.status_code == 303
-    assert r.headers.get("location") == "/public"
+    # Public-root rewrite: the storefront is served at / (no redirect hop).
+    assert r.status_code == 200
+    assert "Deluxe" in r.text
     # Non-alias hosts keep serving the app dashboard at root.
     r2 = client.get("/", headers={"Host": "testserver"}, follow_redirects=False)
     assert r2.status_code == 200
@@ -65,7 +66,8 @@ def test_robots_and_sitemap(client):
     assert "Allow: /public/" in robots.text
     sitemap = client.get("/sitemap.xml")
     assert sitemap.status_code == 200
-    assert "<loc>http://testserver/public</loc>" in sitemap.text
+    assert "<loc>http://testserver/</loc>" in sitemap.text
+    assert "<loc>http://testserver/public</loc>" not in sitemap.text
 
 
 def test_public_page_mobile_markers(client):
@@ -206,7 +208,7 @@ def test_room_type_page_and_seo(client):
     r = client.get("/public/rooms/deluxe")
     assert r.status_code == 200
     assert 'rel="canonical"' in r.text
-    assert "/public/rooms/deluxe" in r.text
+    assert "/rooms/deluxe" in r.text
     assert '"@type":"Room"' in r.text
     missing = client.get("/public/rooms/no-such-type")
     assert missing.status_code == 404

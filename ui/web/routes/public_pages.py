@@ -163,12 +163,6 @@ def _room_gallery(room: dict) -> list[str]:
     return [str(x) for x in raw if str(x).strip()] if isinstance(raw, list) else []
 
 
-@router.get("/")
-def public_root(request: Request):
-    # Root is the public storefront entry on tenant hosts; alias for /public.
-    return public_site(request)
-
-
 @router.get("/public")
 def public_site(request: Request):
     _require_public()
@@ -186,8 +180,8 @@ def public_site(request: Request):
         "activities": services.list_public_activities() if prop["show_activities"] else [],
         "offers": services.list_public_offers() if prop["show_offers"] else {"services": [], "packages": []},
         "gallery_images": _gallery_images(),
-        "canonical_base": _base_url(request),
-        "canonical_url": _base_url(request) + "/public",
+        "canonical_base": _canonical_base_url(request),
+        "canonical_url": _canonical_base_url(request) + "/",
         "hero_image": prop.get("hero_image_setting")
         or next((t.get("image_path") for t in room_types if t.get("image_path")), ""),
         "amenities_strip": _amenities_strip(room_types, menu["meals"] if prop["show_menu"] else []),
@@ -218,8 +212,8 @@ def public_room_type_page(request: Request, slug: str):
         "room_type": match,
         "rooms": rooms,
         "gallery_images": gallery[:12],
-        "canonical_base": _base_url(request),
-        "canonical_url": _base_url(request) + "/public/rooms/" + slug,
+        "canonical_base": _canonical_base_url(request),
+        "canonical_url": _canonical_base_url(request) + "/rooms/" + slug,
         "hero_image": match.get("image_path") or "",
     }
     return _no_store(render(request, "public/room_type.html", ctx))
@@ -274,24 +268,14 @@ def _canonical_host(request: Request) -> str:
             if host:
                 return host
 
-    # Tenant custom-domain alias (non-base-domain) is canonical when present.
+    # A fully verified custom domain (apex + spms. both verified) is
+    # canonical; unverified aliases never win over the request host.
     try:
         from app_core import tenant as _tenant
 
-        tenant_key = _tenant.get_current_tenant_id()
-        base_domain = str(_tenant.tenant_base_domain() or "").strip().lower().rstrip(".")
-        candidates: list[str] = []
-        for host, owner in (_tenant.tenant_alias_map() or {}).items():
-            h = str(host or "").strip().lower().rstrip(".")
-            if not h or owner != tenant_key:
-                continue
-            if base_domain and (h == base_domain or h.endswith("." + base_domain)):
-                continue
-            if h.startswith("spms.") or h.startswith("spmsos."):
-                continue
-            candidates.append(h)
-        if candidates:
-            return min(candidates, key=lambda h: (h.count("."), len(h)))
+        verified = _tenant.resolve_verified_custom_domain()
+        if verified:
+            return verified
     except Exception:
         pass
 
@@ -366,19 +350,19 @@ def sitemap_xml(request: Request):
         seen.add(url)
         entries.append((url, lastmod or today))
 
-    # Root + public landing surface.
+    # Root + public landing surface (root-served canonical paths; the
+    # /public-prefixed duplicates are intentionally not listed).
     _add("/")
-    _add("/public")
 
     # Public catalog index + products.
-    _add("/public/catalog")
+    _add("/catalog")
     try:
         for _p in services.list_public_products()[:200]:
             pid = _p.get("id")
             if pid is None:
                 continue
             lm = _iso_date(_p.get("updated_at") or _p.get("created_at"))
-            _add(f"/public/catalog/{int(pid)}", lm)
+            _add(f"/catalog/{int(pid)}", lm)
     except Exception:
         pass
 
@@ -387,7 +371,7 @@ def sitemap_xml(request: Request):
         for _rt in services.public_room_types():
             _slug = _room_type_slug(str(_rt.get("room_type") or ""))
             if _slug:
-                _add(f"/public/rooms/{_slug}")
+                _add(f"/rooms/{_slug}")
     except Exception:
         pass
 
@@ -873,8 +857,8 @@ def public_catalog_page(request: Request, type: str = "", category: str = "", q:
         "filter_type": type,
         "filter_category": category,
         "query": q,
-        "canonical_base": _base_url(request),
-        "canonical_url": _base_url(request) + "/public/catalog",
+        "canonical_base": _canonical_base_url(request),
+        "canonical_url": _canonical_base_url(request) + "/catalog",
         "hero_image": prop.get("hero_image_setting") or "",
         "cart_count": sum(int(e.get("qty") or 0) for e in _cart_state(request)),
     }
@@ -904,8 +888,8 @@ def public_product_page(request: Request, product_id: int):
         "params": params,
         "quote": quote,
         "related": related,
-        "canonical_base": _base_url(request),
-        "canonical_url": f"{_base_url(request)}/public/catalog/{int(product_id)}",
+        "canonical_base": _canonical_base_url(request),
+        "canonical_url": f"{_canonical_base_url(request)}/catalog/{int(product_id)}",
         "hero_image": str(product.get("image_path") or prop.get("hero_image_setting") or ""),
         "cart_count": sum(int(e.get("qty") or 0) for e in _cart_state(request)),
     }
@@ -1009,7 +993,7 @@ def public_cart_page(request: Request):
         "property": prop,
         "lines": lines,
         "totals": totals,
-        "canonical_base": _base_url(request),
+        "canonical_base": _canonical_base_url(request),
         "hero_image": prop.get("hero_image_setting") or "",
     }
     return _no_store(render(request, "public/cart.html", ctx))
@@ -1090,7 +1074,7 @@ def public_checkout_page(request: Request):
         "lines": lines,
         "totals": totals,
         "fulfillment_types": services.FULFILLMENT_TYPES,
-        "canonical_base": _base_url(request),
+        "canonical_base": _canonical_base_url(request),
         "hero_image": prop.get("hero_image_setting") or "",
     }
     return _no_store(render(request, "public/checkout.html", ctx))
@@ -1169,7 +1153,7 @@ def public_order_status(request: Request, order_number: str, contact: str = ""):
         "title": f"Order {order['order_number']}",
         "property": prop,
         "order": order,
-        "canonical_base": _base_url(request),
+        "canonical_base": _canonical_base_url(request),
         "hero_image": prop.get("hero_image_setting") or "",
     }
     return _no_store(render(request, "public/order.html", ctx))

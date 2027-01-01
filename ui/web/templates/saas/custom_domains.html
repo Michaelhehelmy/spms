@@ -2,6 +2,13 @@
 {% from "partials/ui.html" import page_header %}
 {% block content %}
 {{ page_header('Custom domains', 'Manage Cloudflare for SaaS custom hostnames for this workspace.') }}
+{% if verified_custom_domain %}
+<div class="flash success">Verified — your site is now at <strong>{{ verified_custom_domain }}</strong> (dashboard at <strong>spms.{{ verified_custom_domain }}</strong>). Your slug host redirects there automatically.</div>
+{% elif custom_domain_pending %}
+<p class="muted">Waiting for DNS / certificate verification — until both hostnames verify, your slug host serves your site.</p>
+{% else %}
+<p class="muted">No custom domain yet — your site is served at your slug host. Add one below and both hostnames must verify before the slug host redirects.</p>
+{% endif %}
 
 <div class="panel">
   <h3>Registered custom domains</h3>

@@ -200,12 +200,11 @@ def test_operator_hosts_blocked_from_app_ui(client, registration_on, monkeypatch
     from app_core import services as _svc
 
     _svc.set_setting("public_page_enabled", "true")
+    # Public-root rewrite: alias hosts serve the storefront at / (200), no redirect hop.
     root_on = client.get("/", headers={"Host": "acaciacamp.com"}, follow_redirects=False)
-    assert root_on.status_code == 303
-    assert root_on.headers.get("location") == "/public"
+    assert root_on.status_code == 200
     root_app = client.get("/", headers={"Host": "app.spmsos.com"}, follow_redirects=False)
-    assert root_app.status_code == 303
-    assert root_app.headers.get("location") == "/public"
+    assert root_app.status_code == 200
 
 
 def test_unlock_create_shows_recovery_codes_once(client):

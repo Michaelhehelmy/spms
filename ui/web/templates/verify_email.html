@@ -12,6 +12,8 @@
   <p class="{{ 'ok' if ok else 'err' }}" style="font-weight:600">{{ message }}</p>
   {% if ok and activated %}
   <p><a href="{{ workspace_url or ('https://' ~ tenant_key ~ '.' ~ tenant_base_domain) }}">Open your camp →</a></p>
+  {% if dashboard_url %}<p class="muted">Your dashboard: <a href="{{ dashboard_url }}">{{ dashboard_url }}</a></p>{% endif %}
+  <p class="muted">Want your own domain? Add it later in Settings → Domains — once verified, your slug host will redirect there automatically.</p>
   {% elif ok %}
   <p class="muted">An administrator will review the registration. You will be able to sign in after approval.</p>
   {% endif %}

@@ -31,7 +31,7 @@ def dashboard(request: Request, day: str | None = None):
         _host = str(request.headers.get("host") or "").strip().lower().split(":", 1)[0]
         _is_tenant_host = bool(
             tenant.resolve_tenant_alias(_host) or tenant.resolve_tenant_from_host(_host)
-        )
+        ) and not _host.startswith("spms.")
         _spms_entry = bool(getattr(request.state, "spms_entry", False))
         if (
             _is_tenant_host
@@ -63,19 +63,4 @@ def dashboard(request: Request, day: str | None = None):
         "in_house": ops.get("in_house", []),
     }
     return render(request, "dashboard.html", ctx)
-
-
-@router.get("/spms")
-def spms_entry(request: Request):
-    from fastapi.responses import RedirectResponse
-
-    return RedirectResponse(url="/", status_code=302)
-
-
-@router.get("/spms/{path:path}")
-def spms_path_entry(path: str):
-    from fastapi.responses import RedirectResponse
-
-    return RedirectResponse(url="/" + path, status_code=302)
-
 

@@ -314,6 +314,30 @@ def _capability_for_path(path: str) -> str | None:
     return None
 
 
+def _canonical_redirect_target(path: str, custom_domain: str) -> str | None:
+    """Map a slug-host path to its canonical custom-domain URL (301 target).
+
+    Public paths map to the apex custom host with the ``/public`` prefix
+    stripped; app paths map to ``spms.<custom>`` with the ``/spms`` prefix
+    stripped; everything else is app-side and maps to the app host at the
+    same path. Static assets are never redirected (None).
+    """
+    p = str(path or "/")
+    if p.startswith("/static/"):
+        return None
+    if p == "/public":
+        return f"https://{custom_domain}/"
+    if p.startswith("/public/"):
+        return f"https://{custom_domain}{p[len('/public'):]}"
+    if p == "/spms" or p == "/spms/":
+        return f"https://spms.{custom_domain}/"
+    if p.startswith("/spms/"):
+        return f"https://spms.{custom_domain}{p[len('/spms'):]}"
+    if p == "/":
+        return f"https://{custom_domain}/"
+    return f"https://spms.{custom_domain}{p}"
+
+
 def _capability_gated_action_for_request(request: Request) -> str | None:
     """Hosted-edition capability that blocks this request, if any.
 
@@ -424,6 +448,11 @@ def _cloudflare_access_exempt(path: str) -> bool:
         return True
     # Paymob webhooks are unauthenticated callbacks.
     if p == "/api/paymob/webhook" or p.startswith("/api/paymob/"):
+        return True
+    # Public signup/recovery flows must stay anonymous-reachable (the apex
+    # registration entry point); they are token/rate-limit/Turnstile guarded
+    # in their handlers.
+    if p in ("/register", "/verify-email", "/forgot-password", "/reset-password", "/reset-password/done"):
         return True
     return False
 
@@ -792,6 +821,29 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     return JSONResponse({"detail": "Unknown tenant"}, status_code=404)
         except Exception:
             pass
+        # Canonical custom-domain redirect: on a tenant slug host with a
+        # fully verified custom domain (apex + spms. both verified), 301 to
+        # the canonical custom host before any surface handling. Static
+        # assets are never redirected; query strings are preserved.
+        try:
+            if (
+                tenant.tenant_host_routing_enabled()
+                and str(request.method or "GET").upper() in ("GET", "HEAD")
+                and tenant.resolve_tenant_from_host(request.headers.get("host")) is not None
+            ):
+                _custom_domain = tenant.resolve_verified_custom_domain()
+                if _custom_domain:
+                    _target = _canonical_redirect_target(str(request.url.path or "/"), _custom_domain)
+                    if _target:
+                        if _tenant_token is not None:
+                            try:
+                                tenant.reset_current_tenant_id(_tenant_token)
+                            except Exception:
+                                pass
+                        _qs = f"?{request.url.query}" if request.url.query else ""
+                        return RedirectResponse(url=f"{_target}{_qs}", status_code=301)
+        except Exception:
+            pass
         # Operator/alias/reserved hosts (custom domains, app.spmsos.com) must
         # never serve the full app UI — only public paths (public pages,
         # media, registration, health/static). Tenant slug hosts and the
@@ -815,12 +867,25 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
                     _rewritten = "/"
                 request.scope["path"] = _rewritten
                 _path = _rewritten
-            # Tenant slug hosts: when public page is enabled, serve the
-            # storefront at the root and keep the app under /spms.
+            # Public-root serving: on slug/alias hosts with the public page
+            # enabled, rewrite root public paths onto /public/* internally
+            # so canonical URLs live at the host root (no redirect hop).
+            # /spms entries (already rewritten above) are untouched.
             try:
-                if _path == "/" and tenant.resolve_tenant_from_host(request.headers.get("host")) is not None:
-                    if str(services.get_setting("public_page_enabled", "false")).strip().lower() == "true":
-                        return RedirectResponse(url="/public", status_code=303)
+                if not getattr(request.state, "spms_entry", False) and not is_admin_console_host(_host):
+                    _is_slug_host = tenant.resolve_tenant_from_host(_host) is not None
+                    _is_alias_host = tenant.host_is_operator_or_alias(_host)
+                    if (_is_slug_host or _is_alias_host) and str(
+                        services.get_setting("public_page_enabled", "false")
+                    ).strip().lower() == "true":
+                        _pub_exact = ("/catalog", "/cart", "/checkout")
+                        _pub_prefixes = ("/catalog/", "/rooms/", "/cart/", "/checkout/", "/booking/", "/order/")
+                        if _path == "/":
+                            request.scope["path"] = "/public"
+                            _path = "/public"
+                        elif _path in _pub_exact or _path.startswith(_pub_prefixes):
+                            request.scope["path"] = "/public" + _path
+                            _path = request.scope["path"]
             except Exception:
                 pass
             if is_admin_console_host(_host):

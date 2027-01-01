@@ -29,7 +29,7 @@ def test_landing_presents_spms_os_cloud_subscription():
     assert html.count("spmsos.com") >= 1
     hrefs = re.findall(r'href="([^"]+)"', html)
     assert any(
-        urlparse(h).hostname == "app.spmsos.com" and urlparse(h).path == "/register" for h in hrefs
+        urlparse(h).hostname == "spmsos.com" and urlparse(h).path == "/register" for h in hrefs
     )
 
 

@@ -372,7 +372,8 @@ def test_public_robots_and_sitemap(e2e_server, page, setup_app, unlock):
     assert sitemap.status == 200
     stxt = sitemap.text()
     assert "<urlset" in stxt
-    assert f"<loc>{base}/public</loc>" in stxt
+    assert f"<loc>{base}/</loc>" in stxt
+    assert f"<loc>{base}/public</loc>" not in stxt
 
 
 def test_public_offers_section(e2e_server, page, setup_app, unlock):
@@ -518,7 +519,8 @@ def test_public_sitemap_includes_room_type_urls(e2e_server, page, setup_app, unl
     resp = page.request.get(base + "/sitemap.xml")
     assert resp.status == 200
     body = resp.text()
-    assert f"/public/rooms/{_room_slug()}" in body
+    assert f"/rooms/{_room_slug()}" in body
+    assert f"/public/rooms/{_room_slug()}" not in body
 
 
 def test_public_booking_room_type_select_and_extras(e2e_server, page, setup_app, unlock):
