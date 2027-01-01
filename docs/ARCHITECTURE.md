@@ -178,7 +178,15 @@ host 301-redirects to the canonical custom host: public paths to
 preserved, static assets exempt. Pending or removed domains never
 redirect — the slug host keeps serving. Canonical tags, `sitemap.xml`,
 and `robots.txt` all resolve through the same verified-custom-domain
-preference (`tenant.resolve_verified_custom_domain`). The apex
+preference (`tenant.resolve_verified_custom_domain`). Any registered
+custom-domain apex — verified or still pending — serves the public
+surface at `/` when the tenant's public page is enabled (the host gate
+is surface-based: app paths on the apex are rejected, the app lives on
+`spms.<custom>`). When a tenant's domain is a zone in the platform's
+Cloudflare account, registration auto-provisions DNS records + both
+custom hostnames and polls for certificate activation
+(`provision_mode='auto'` in `tenant_aliases`); other domains use the
+manual DNS flow with the same polling (`docs/DEPLOYMENT.md` §12.1). The apex
 `spmsos.com` marketing site remains a separate Cloudflare Worker
 (`website/`); its `/register*` paths must be routed to this origin by
 Cloudflare configuration (see `docs/DEPLOYMENT.md` §12).

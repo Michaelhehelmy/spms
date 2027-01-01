@@ -4,6 +4,8 @@
 {{ page_header('Custom domains', 'Manage Cloudflare for SaaS custom hostnames for this workspace.') }}
 {% if verified_custom_domain %}
 <div class="flash success">Verified — your site is now at <strong>{{ verified_custom_domain }}</strong> (dashboard at <strong>spms.{{ verified_custom_domain }}</strong>). Your slug host redirects there automatically.</div>
+{% elif custom_domain_auto_pending %}
+<p class="muted">Provisioning automatically — DNS records were created for you in Cloudflare. Waiting for certificates to issue; no DNS work needed. Your slug host keeps serving until both hostnames verify.</p>
 {% elif custom_domain_pending %}
 <p class="muted">Waiting for DNS / certificate verification — until both hostnames verify, your slug host serves your site.</p>
 {% else %}
@@ -19,7 +21,7 @@
       {% for d in domains %}
         <tr>
           <td><code>{{ d.get('hostname') or d.get('domain') }}</code></td>
-          <td>{{ d.get('status') or 'pending' }}</td>
+          <td>{{ d.get('status') or 'pending' }}{% if d.get('verified_at') %} · active{% elif d.get('provision_mode') %} · {{ d.get('provision_mode') }}{% endif %}</td>
           <td>{{ d.get('verified_at') or '—' }}</td>
         </tr>
       {% else %}

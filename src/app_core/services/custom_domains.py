@@ -9,13 +9,23 @@ mock ``urllib.request.urlopen`` just like the other Cloudflare helpers. The
 Cloudflare credentials are read from environment variables:
 
 * ``CLOUDFLARE_API_TOKEN`` (or ``CF_API_TOKEN`` / ``SPMS_CF_API_TOKEN``)
-* ``CLOUDFLARE_ZONE_ID`` (or ``CF_ZONE_ID`` / ``SPMS_CF_ZONE_ID``)
+* ``CLOUDFLARE_ZONE_ID`` (or ``CF_ZONE_ID`` / ``CF_PLATFORM_ZONE_ID`` / ``SPMS_CF_ZONE_ID``)
+* ``CF_ACCOUNT_ID`` (optional; enables same-account auto-provisioning detection)
+* ``CF_SAAS_FALLBACK_ORIGIN`` (fallback origin hostname for DNS records)
+
+Same-account auto-provisioning: when a tenant's domain is a zone in the
+platform's Cloudflare account, registration also creates the DNS records
+(CNAME apex + ``spms.`` to the SaaS fallback origin, A-record fallback)
+and records ``provision_mode='auto'``; otherwise ``provision_mode='manual'``
+and the tenant adds DNS at their provider.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
+import socket
 import sqlite3
 import urllib.error
 import urllib.parse
@@ -23,8 +33,23 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 CF_API_TOKEN_ENVS = ("CLOUDFLARE_API_TOKEN", "CF_API_TOKEN", "SPMS_CF_API_TOKEN")
-CF_ZONE_ID_ENVS = ("CLOUDFLARE_ZONE_ID", "CF_ZONE_ID", "SPMS_CF_ZONE_ID", "SPMS_CLOUDFLARE_ZONE_ID")
+CF_ZONE_ID_ENVS = (
+    "CLOUDFLARE_ZONE_ID",
+    "CF_PLATFORM_ZONE_ID",
+    "CF_ZONE_ID",
+    "SPMS_CF_ZONE_ID",
+    "SPMS_CLOUDFLARE_ZONE_ID",
+)
+CF_ACCOUNT_ID_ENVS = ("CF_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID", "SPMS_CF_ACCOUNT_ID")
+CF_FALLBACK_ORIGIN_ENVS = (
+    "CF_SAAS_FALLBACK_ORIGIN",
+    "CLOUDFLARE_SAAS_FALLBACK_ORIGIN",
+    "SPMS_CF_SAAS_FALLBACK_ORIGIN",
+    "CF_SAAS_FALLBACK_HOSTNAME",
+)
 
 CF_API_BASE = "https://api.cloudflare.com/client/v4"
 DEFAULT_SSL_METHOD = "http"
@@ -49,6 +74,24 @@ def _api_token() -> str:
 
 def _zone_id() -> str:
     return _env_first(CF_ZONE_ID_ENVS)
+
+
+def _account_id() -> str:
+    return _env_first(CF_ACCOUNT_ID_ENVS)
+
+
+def _fallback_origin() -> str:
+    """SaaS fallback origin hostname from env (scheme/path stripped)."""
+    raw = _env_first(CF_FALLBACK_ORIGIN_ENVS).lower()
+    for sep in ("://", "/", ":"):
+        if sep in raw:
+            raw = raw.split(sep, 1)[-1] if sep == "://" else raw.split(sep, 1)[0]
+    return raw.strip().rstrip(".")
+
+
+def _apex_of(hostname: str) -> str:
+    host = _normalize_domain(hostname)
+    return host[len("spms.") :] if host.startswith("spms.") else host
 
 
 def _normalize_domain(domain: Any) -> str:
@@ -286,6 +329,139 @@ def _find_custom_hostname(domain: str) -> dict[str, Any] | None:
     return None
 
 
+def find_zone_for_domain(domain: Any) -> dict[str, Any] | None:
+    """Look up a zone by apex name via ``GET /zones?name=<domain>`` (or None)."""
+    apex = _apex_of(str(domain or ""))
+    if not apex:
+        return None
+    try:
+        qs = urllib.parse.urlencode({"name": apex})
+        _status, payload = _http_request("GET", f"/zones?{qs}")
+    except Exception as exc:
+        raise CustomDomainError(f"Cloudflare zone lookup failed: {exc}") from exc
+    _check_payload(payload)
+    result = payload.get("result")
+    if isinstance(result, list):
+        for item in result:
+            if isinstance(item, dict) and str(item.get("name") or "").lower().rstrip(".") == apex:
+                return item
+        return result[0] if result and isinstance(result[0], dict) else None
+    if isinstance(result, dict):
+        return result
+    return None
+
+
+def is_same_account_zone(zone: Any) -> bool:
+    """True when ``zone`` belongs to the platform's Cloudflare account.
+
+    With ``CF_ACCOUNT_ID`` configured the zone's ``account.id`` must match;
+    without it, any zone visible to the platform token counts (the token is
+    account-scoped by the operator).
+    """
+    if not isinstance(zone, dict) or not zone:
+        return False
+    status = str(zone.get("status") or "").strip().lower()
+    if status and status != "active":
+        return False
+    account_id = _account_id()
+    if not account_id:
+        return True
+    raw_account = zone.get("account")
+    account: dict[str, Any] = raw_account if isinstance(raw_account, dict) else {}
+    return str(account.get("id") or "").strip() == account_id
+
+
+def build_dns_record_payloads(
+    apex: str,
+    fallback_origin: str,
+    *,
+    ips: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """DNS records pointing apex + ``spms.`` at the SaaS fallback origin.
+
+    CNAME mode (default; Cloudflare flattens apex CNAMEs): one record per
+    name. A-record mode (``ips`` given): one A record per IP per name.
+    """
+    apex = _apex_of(apex)
+    fallback = _fallback_origin() if fallback_origin is None else str(fallback_origin or "").strip().lower().rstrip(".")
+    payloads: list[dict[str, Any]] = []
+    if ips:
+        for name in ("@", "spms"):
+            for ip in ips:
+                payloads.append({"type": "A", "name": name, "content": str(ip), "ttl": 120, "proxied": True})
+        return payloads
+    for name in ("@", "spms"):
+        payloads.append({"type": "CNAME", "name": name, "content": fallback, "ttl": 120, "proxied": True})
+    return payloads
+
+
+def _resolve_fallback_ipv4s(fallback_origin: str) -> list[str]:
+    try:
+        _host, _aliases, ips = socket.gethostbyname_ex(str(fallback_origin or ""))
+    except Exception:
+        return []
+    out: list[str] = []
+    for ip in ips or []:
+        ip = str(ip or "").strip()
+        if ip and ip not in out:
+            out.append(ip)
+    return out
+
+
+def _is_already_exists_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "already exist" in msg or "81057" in msg or "81053" in msg
+
+
+def create_dns_records(zone_id: str, apex: str, fallback_origin: str) -> dict[str, Any]:
+    """Create apex + ``spms.`` DNS records in the tenant's own zone.
+
+    Tries CNAMEs first (Cloudflare CNAME flattening handles the apex);
+    on failure falls back to A records resolved from the fallback origin.
+    Already-existing records count as success (idempotent re-register).
+    Returns ``{"mode": ..., "created": [...], "errors": [...]}``.
+    """
+    apex = _apex_of(apex)
+    zone = str(zone_id or "").strip()
+    if not zone or not apex:
+        raise CustomDomainError("zone id and domain are required for DNS provisioning")
+    errors: list[str] = []
+    created: list[dict[str, Any]] = []
+    for payload in build_dns_record_payloads(apex, fallback_origin):
+        try:
+            _status, resp = _http_request("POST", f"/zones/{zone}/dns_records", body=payload)
+            _check_payload(resp)
+            created.append(payload)
+        except Exception as exc:
+            if _is_already_exists_error(exc):
+                created.append(payload)
+            else:
+                errors.append(str(exc))
+    if not errors:
+        return {"mode": "cname", "created": created, "errors": errors}
+    # Apex-CNAME fallback: A records to the fallback origin's IPs.
+    ips = _resolve_fallback_ipv4s(fallback_origin)
+    if not ips:
+        raise CustomDomainError(
+            "DNS provisioning failed and fallback origin did not resolve: " + "; ".join(errors)
+        )
+    a_created: list[dict[str, Any]] = []
+    a_errors: list[str] = []
+    for payload in build_dns_record_payloads(apex, fallback_origin, ips=ips):
+        try:
+            _status, resp = _http_request("POST", f"/zones/{zone}/dns_records", body=payload)
+            _check_payload(resp)
+            a_created.append(payload)
+        except Exception as exc:
+            if _is_already_exists_error(exc):
+                a_created.append(payload)
+            else:
+                a_errors.append(str(exc))
+    if a_errors:
+        raise CustomDomainError("DNS provisioning failed: " + "; ".join(errors + a_errors))
+    return {"mode": "a", "created": a_created, "errors": errors}
+
+
 def _result_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
     result = payload.get("result")
     if isinstance(result, dict):
@@ -346,16 +522,62 @@ def register_custom_domain(tenant_id: Any, domain: Any) -> dict[str, Any]:
     if not hostname:
         raise ValueError("domain is required")
     result, payload = _create_cf_hostname(hostname)
-    _upsert_alias(hostname, tenant_key, surface="public", alias_type="custom", verified_at=None)
     app_hostname = _app_hostname(hostname)
     app_result: dict[str, Any] = {}
     app_error = None
     if app_hostname != hostname:
         try:
             app_result, _app_payload = _create_cf_hostname(app_hostname)
-            _upsert_alias(app_hostname, tenant_key, surface="app", alias_type="custom", verified_at=None)
         except Exception as exc:
             app_error = str(exc)
+    # Same-account auto-provisioning: if the domain is a zone in the
+    # platform's Cloudflare account, create its DNS records for the tenant
+    # (zero DNS work). Any failure falls back to the manual flow.
+    provision_mode = "manual"
+    dns_info: dict[str, Any] | None = None
+    dns_error = None
+    zone: dict[str, Any] | None = None
+    same_account = False
+    try:
+        zone = find_zone_for_domain(hostname)
+    except Exception as exc:
+        logger.warning("custom-domain zone lookup failed domain=%s error=%s", hostname, exc)
+        zone = None
+    if zone is not None:
+        try:
+            same_account = is_same_account_zone(zone)
+        except Exception:
+            same_account = False
+    fallback = _fallback_origin()
+    if same_account and zone is not None:
+        if fallback:
+            try:
+                dns_info = create_dns_records(str(zone.get("id") or ""), _apex_of(hostname), fallback)
+                provision_mode = "auto"
+            except Exception as exc:
+                dns_error = str(exc)
+                logger.warning("custom-domain auto DNS failed domain=%s error=%s", hostname, exc)
+        else:
+            dns_error = "domain is in the platform Cloudflare account but CF_SAAS_FALLBACK_ORIGIN is not configured"
+    _upsert_alias(
+        hostname,
+        tenant_key,
+        surface="public",
+        alias_type="custom",
+        verified_at=None,
+        cf_hostname_id=result.get("id"),
+        provision_mode=provision_mode,
+    )
+    if app_hostname != hostname:
+        _upsert_alias(
+            app_hostname,
+            tenant_key,
+            surface="app",
+            alias_type="custom",
+            verified_at=None,
+            cf_hostname_id=app_result.get("id") if app_result else None,
+            provision_mode=provision_mode,
+        )
     _invalidate_alias_cache()
     return {
         "ok": True,
@@ -370,12 +592,162 @@ def register_custom_domain(tenant_id: Any, domain: Any) -> dict[str, Any]:
         "app_hostname": app_hostname,
         "app_status": app_result.get("status"),
         "app_error": app_error,
+        "app_id": app_result.get("id") if app_result else None,
+        "provision_mode": provision_mode,
+        "flow": provision_mode,
+        "same_account": same_account,
+        "zone_id": (zone or {}).get("id"),
+        "fallback_origin": fallback or None,
+        "dns": dns_info,
+        "dns_error": dns_error,
         "result": result,
         "response": payload,
     }
 
 
+def _alias_row(hostname: str) -> dict[str, Any] | None:
+    conn = None
+    try:
+        conn = _control_conn()
+        _ensure_alias_table(conn)
+        row = conn.execute(
+            "SELECT hostname, tenant_id, surface, type, verified_at, cf_hostname_id, provision_mode "
+            "FROM tenant_aliases WHERE hostname=?",
+            (str(hostname or "").strip().lower().rstrip("."),),
+        ).fetchone()
+        return dict(row) if row is not None else None
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _get_custom_hostname_by_id(cf_id: str) -> dict[str, Any]:
+    """Poll one custom hostname by its stored Cloudflare id."""
+    try:
+        _status, payload = _http_request("GET", _zone_path(f"/{cf_id}"))
+    except Exception as exc:
+        raise CustomDomainError(f"Cloudflare for SaaS status failed: {exc}") from exc
+    _check_payload(payload)
+    return _result_from_payload(payload)
+
+
+def _is_active(result: dict[str, Any]) -> bool:
+    status = str(result.get("status") or "").lower()
+    raw_ssl = result.get("ssl")
+    ssl: dict[str, Any] = raw_ssl if isinstance(raw_ssl, dict) else {}
+    ssl_status = str(ssl.get("status") or "").lower()
+    return status == "active" or ssl_status == "active"
+
+
+def refresh_custom_domain_status(domain: Any) -> dict[str, Any]:
+    """Poll CF status for both hostnames (no PATCH) and stamp verified_at.
+
+    Used by the settings page to auto-verify pending domains once DNS (or
+    same-account auto-provisioning) lets certificates issue — no tenant
+    action required beyond adding the domain.
+    """
+    hostname = _normalize_domain(domain)
+    if not hostname:
+        raise ValueError("domain is required")
+    apex = _apex_of(hostname)
+    out: dict[str, Any] = {"ok": True, "domain": apex}
+    for host, surface in ((apex, "public"), (_app_hostname(apex), "app")):
+        if host != apex and _app_hostname(apex) == apex:
+            continue
+        row = _alias_row(host) or {}
+        cf_id = row.get("cf_hostname_id")
+        result: dict[str, Any] = {}
+        try:
+            if cf_id:
+                result = _get_custom_hostname_by_id(str(cf_id))
+            else:
+                found = _find_custom_hostname(host)
+                result = found if isinstance(found, dict) else {}
+        except Exception as exc:
+            out[host] = {"status": None, "error": str(exc), "verified_at": row.get("verified_at")}
+            continue
+        verified_at = row.get("verified_at")
+        if result and _is_active(result):
+            verified_at = verified_at or _now_iso()
+            _upsert_alias(
+                host,
+                str(row.get("tenant_id") or _alias_tenant_for(host)),
+                surface=str(row.get("surface") or surface),
+                alias_type="custom",
+                verified_at=verified_at,
+                cf_hostname_id=result.get("id") or cf_id,
+            )
+        elif result.get("id") and not cf_id:
+            _upsert_alias(
+                host,
+                str(row.get("tenant_id") or _alias_tenant_for(host)),
+                surface=str(row.get("surface") or surface),
+                alias_type="custom",
+                verified_at=verified_at,
+                cf_hostname_id=result.get("id"),
+            )
+        out[host] = {
+            "status": result.get("status"),
+            "ssl_status": (result.get("ssl") or {}).get("status") if isinstance(result.get("ssl"), dict) else None,
+            "verified_at": verified_at,
+            "id": result.get("id") or cf_id,
+        }
+    _invalidate_alias_cache()
+    return out
+
+
+def refresh_pending_custom_domains(tenant_id: Any) -> list[dict[str, Any]]:
+    """Best-effort status refresh for a tenant's unverified custom domains."""
+    if not _api_token() or not _zone_id():
+        return []
+    refreshed: list[dict[str, Any]] = []
+    for row in list_custom_domains(tenant_id):
+        if row.get("verified_at"):
+            continue
+        if str(row.get("surface") or "") != "public":
+            continue
+        try:
+            refreshed.append(refresh_custom_domain_status(str(row.get("hostname") or "")))
+        except Exception as exc:  # best-effort page-load refresh; never break the page
+            logger.warning("custom-domain refresh failed tenant=%s error=%s", tenant_id, exc)
+    return refreshed
+
+
 def _verify_one_hostname(hostname: str, surface: str) -> dict[str, Any]:
+    # Poll by the stored Cloudflare id first: once active, stamp verified
+    # without re-triggering validation.
+    stored = _alias_row(hostname) or {}
+    stored_id = stored.get("cf_hostname_id")
+    if stored_id:
+        try:
+            polled = _get_custom_hostname_by_id(str(stored_id))
+        except Exception:
+            polled = {}
+        if polled and _is_active(polled):
+            verified_at = _now_iso()
+            _upsert_alias(
+                hostname,
+                str(stored.get("tenant_id") or _alias_tenant_for(hostname)),
+                surface=surface,
+                alias_type="custom",
+                verified_at=verified_at,
+                cf_hostname_id=polled.get("id") or stored_id,
+            )
+            return {
+                "status": polled.get("status"),
+                "ssl_status": (polled.get("ssl") or {}).get("status")
+                if isinstance(polled.get("ssl"), dict)
+                else None,
+                "verified_at": verified_at,
+                "id": polled.get("id") or stored_id,
+                "result": polled,
+                "response": polled,
+            }
     record = _find_custom_hostname(hostname)
     payload: dict[str, Any] = {}
     result: dict[str, Any] = {}
@@ -402,7 +774,14 @@ def _verify_one_hostname(hostname: str, surface: str) -> dict[str, Any]:
     verified_at = None
     if str(status or "").lower() == "active" or str(ssl_status or "").lower() == "active":
         verified_at = _now_iso()
-        _upsert_alias(hostname, _alias_tenant_for(hostname), surface=surface, alias_type="custom", verified_at=verified_at)
+        _upsert_alias(
+            hostname,
+            _alias_tenant_for(hostname),
+            surface=surface,
+            alias_type="custom",
+            verified_at=verified_at,
+            cf_hostname_id=result.get("id") or cf_id,
+        )
     return {
         "status": status,
         "ssl_status": ssl_status,
@@ -479,7 +858,15 @@ def get_domain_status(domain: Any) -> dict[str, Any] | None:
     if str(status or "").lower() == "active" or str(ssl_status or "").lower() == "active":
         tenant_key = _alias_tenant_for(hostname)
         if tenant_key:
-            _upsert_alias(hostname, tenant_key, surface="public", alias_type="custom", verified_at=_now_iso())
+            existing = _alias_row(hostname) or {}
+            _upsert_alias(
+                hostname,
+                tenant_key,
+                surface=str(existing.get("surface") or "public"),
+                alias_type="custom",
+                verified_at=_now_iso(),
+                cf_hostname_id=result.get("id"),
+            )
             _invalidate_alias_cache()
     return {
         "domain": hostname,

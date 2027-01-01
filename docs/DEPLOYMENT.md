@@ -238,3 +238,37 @@ Operator configuration required (cannot be done from the app):
   `CNAME spms.custom-domain.com → <tenant>.spmsos.com`.
 - **Admin host:** `admin.spmsos.com` → FastAPI origin, protected by
   Cloudflare Access at the edge (plus the app's own unlock gate).
+- **Custom-domain apex serving:** any registered custom domain (verified
+  or still pending) serves the tenant's public storefront at `/` when the
+  public page is enabled; app paths on the apex are rejected (the app
+  lives on `spms.<custom-domain>`). Verification only gates the slug-host
+  301 redirect and canonical preference.
+
+### 12.1 Same-account auto-provisioning
+
+When a tenant adds a domain that is a zone in the **same Cloudflare
+account as the platform**, the app provisions everything automatically —
+no tenant DNS work: DNS records (`CNAME @` + `CNAME spms` to the SaaS
+fallback origin, A-record fallback), both custom hostnames, and
+certificate polling (`verified_at` is stamped when Cloudflare reports
+both hostnames active; the Settings → Domains page polls on load, and
+**Trigger verification** polls on demand). Domains on other accounts
+follow the manual flow (custom hostnames registered, tenant shown the
+DNS records to add, same polling).
+
+Required environment (only for custom-domain provisioning):
+
+- `CF_API_TOKEN` — platform token with `Zone.DNS:Edit` on zones in the
+  account and `SSL and Certificates:Edit` on the platform (SaaS) zone.
+  (`CLOUDFLARE_API_TOKEN` / `SPMS_CF_API_TOKEN` also accepted.)
+- `CF_ACCOUNT_ID` — platform Cloudflare account ID used for the
+  same-account comparison (`GET /zones?name=<domain>`).
+- `CF_PLATFORM_ZONE_ID` — the `spmsos.com` zone ID hosting the
+  custom-hostnames API (`CLOUDFLARE_ZONE_ID` / `CF_ZONE_ID` also accepted).
+- `CF_SAAS_FALLBACK_ORIGIN` — SaaS fallback origin hostname that tenant
+  DNS records point at (e.g. `spms-origin.spmsos.com`).
+
+Enable CF for SaaS on the platform zone first (custom hostnames +
+fallback origin), then set the variables above. If
+`CF_SAAS_FALLBACK_ORIGIN` is unset or auto-DNS fails, registration falls
+back to the manual flow and the tenant sees DNS instructions.

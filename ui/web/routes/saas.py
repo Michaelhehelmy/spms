@@ -296,6 +296,12 @@ def custom_domains_page(request: Request):
             except Exception:
                 pass
     try:
+        # Best-effort poll: stamps verified_at once Cloudflare reports the
+        # hostnames active (auto DNS or tenant-added records), no click needed.
+        custom_domains_service.refresh_pending_custom_domains(slug)
+    except Exception:
+        pass
+    try:
         domains = custom_domains_service.list_custom_domains(slug)
     except Exception:
         domains = []
@@ -312,6 +318,9 @@ def custom_domains_page(request: Request):
             "domains": domains,
             "verified_custom_domain": verified_custom,
             "custom_domain_pending": bool(domains) and not verified_custom,
+            "custom_domain_auto_pending": any(
+                str(d.get("provision_mode") or "") == "auto" and not d.get("verified_at") for d in domains
+            ),
             "dns_instructions": (
                 "Add a CNAME from your apex domain to the fallback origin and a "
                 "CNAME for spms.<your-domain> to the same origin, plus the "
@@ -354,8 +363,22 @@ async def custom_domains_add(request: Request):
 
     domain = str(form.get("domain") or form.get("hostname") or "").strip().lower()
     try:
-        custom_domains_service.register_custom_domain(slug, domain)
-        deps.add_flash(request, f"Custom domain {domain} registered. Configure DNS, then verify.", "success")
+        result = custom_domains_service.register_custom_domain(slug, domain)
+        if result.get("provision_mode") == "auto":
+            deps.add_flash(
+                request,
+                f"Custom domain {domain} registered — DNS was configured automatically. Waiting for certificates to issue…",
+                "success",
+            )
+        elif result.get("dns_error"):
+            deps.add_flash(
+                request,
+                f"Custom domain {domain} registered. Automatic DNS setup was not available ({result.get('dns_error')}); "
+                "add the DNS records at your provider, then verify.",
+                "success",
+            )
+        else:
+            deps.add_flash(request, f"Custom domain {domain} registered. Configure DNS, then verify.", "success")
     except Exception as e:
         deps.add_flash(request, str(e), "error")
     r = deps.redirect("/settings/custom-domains")
