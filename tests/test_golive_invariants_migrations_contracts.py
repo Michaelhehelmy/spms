@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -199,7 +200,7 @@ def test_stock_batch_invariants_fefo_split_void_and_traceability(clean_db):
         2,
         1.0,
         received_at="2026-01-01 10:00:00",
-        expiry_date="2030-01-01",
+        expiry_date=(date.today() + timedelta(days=3650)).isoformat(),
         lot_code="LOT-1",
         password="testpass",
     )
@@ -208,7 +209,7 @@ def test_stock_batch_invariants_fefo_split_void_and_traceability(clean_db):
         3,
         1.0,
         received_at="2026-01-01 11:00:00",
-        expiry_date="2030-02-01",
+        expiry_date=(date.today() + timedelta(days=3655)).isoformat(),
         lot_code="LOT-2",
         password="testpass",
     )

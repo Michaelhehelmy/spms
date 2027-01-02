@@ -243,7 +243,7 @@ def test_fefo_expiry_warn_block_and_negative_stock_interaction(fresh_db):
         item_id, 2, 1.0, received_at="2025-01-01 10:00:00", expiry_date="2025-01-02", password="secret123"
     )
     good = services.create_inventory_batch(
-        item_id, 3, 1.0, received_at="2025-01-03 10:00:00", expiry_date="2030-01-01", password="secret123"
+        item_id, 3, 1.0, received_at="2025-01-03 10:00:00", expiry_date=(datetime.now() + timedelta(days=3650)).strftime("%Y-%m-%d"), password="secret123"
     )
 
     # warn/block settings: block expired should prevent selling if only expired allocatable? good exists though
@@ -370,10 +370,10 @@ def test_recipe_ingredient_deduction_with_batches_and_cogs(fresh_db):
             (menu_id, lime_id),
         )
     services.create_inventory_batch(
-        rum_id, 200, 0.02, received_at="2026-01-01 10:00:00", expiry_date="2027-01-01", password="secret123"
+        rum_id, 200, 0.02, received_at="2026-01-01 10:00:00", expiry_date=(datetime.now() + timedelta(days=3650)).strftime("%Y-%m-%d"), password="secret123"
     )
     services.create_inventory_batch(
-        lime_id, 100, 0.01, received_at="2026-01-01 10:00:00", expiry_date="2027-01-01", password="secret123"
+        lime_id, 100, 0.01, received_at="2026-01-01 10:00:00", expiry_date=(datetime.now() + timedelta(days=3650)).strftime("%Y-%m-%d"), password="secret123"
     )
     rid = _mk_room_reservation()
     res = services.add_pos_item(rid, "Daiquiri", 2, 12.0, inv_id=menu_id)

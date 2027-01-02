@@ -153,10 +153,10 @@ def test_batch_fefo_expiry_block_void_restore_and_recipe_cogs_rounding(unlocked)
     # split allocation, explicit batch selection path sanity, void/restore invariants
     item2 = _mk_tracked_item("SplitJuice", 0.0, 1.0, 3.0)
     s1 = services.create_inventory_batch(
-        item2, 1, 1.0, received_at="2026-02-01 00:00:00", expiry_date="2030-01-01", password="testpass"
+        item2, 1, 1.0, received_at="2026-02-01 00:00:00", expiry_date=(today + timedelta(days=3650)).isoformat(), password="testpass"
     )
     s2 = services.create_inventory_batch(
-        item2, 2, 1.0, received_at="2026-02-02 00:00:00", expiry_date="2030-02-01", password="testpass"
+        item2, 2, 1.0, received_at="2026-02-02 00:00:00", expiry_date=(today + timedelta(days=3655)).isoformat(), password="testpass"
     )
     rid2 = _mk_reservation(guest="G2", room_index=1)
     sale = services.add_pos_item(rid2, "SplitJuice", 3, 3.0, inv_id=item2)
@@ -205,10 +205,10 @@ def test_batch_fefo_expiry_block_void_restore_and_recipe_cogs_rounding(unlocked)
 def test_transactional_stock_batch_consistency_and_integrity(unlocked):
     item_id = _mk_tracked_item("AtomicCola", 0.0, 1.0, 2.0)
     b1 = services.create_inventory_batch(
-        item_id, 2, 1.0, received_at="2026-03-01 00:00:00", expiry_date="2028-01-01", password="testpass"
+        item_id, 2, 1.0, received_at="2026-03-01 00:00:00", expiry_date=(date.today() + timedelta(days=3650)).isoformat(), password="testpass"
     )
     b2 = services.create_inventory_batch(
-        item_id, 2, 1.0, received_at="2026-03-02 00:00:00", expiry_date="2028-06-01", password="testpass"
+        item_id, 2, 1.0, received_at="2026-03-02 00:00:00", expiry_date=(date.today() + timedelta(days=3655)).isoformat(), password="testpass"
     )
     rid = _mk_reservation(guest="Atomic")
 

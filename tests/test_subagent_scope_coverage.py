@@ -206,10 +206,10 @@ def test_batch_stock_quantity_invariant_and_fefo_expiry_edges(fresh):
         item_id, 4, 1.0, received_at="2025-01-01 10:00:00", expiry_date="2025-01-02", password="secret123"
     )
     b_soon = services.create_inventory_batch(
-        item_id, 5, 1.0, received_at="2030-01-02 10:00:00", expiry_date="2030-02-01", password="secret123"
+        item_id, 5, 1.0, received_at="2030-01-02 10:00:00", expiry_date=(datetime.now() + timedelta(days=3650)).strftime("%Y-%m-%d"), password="secret123"
     )
     b_later = services.create_inventory_batch(
-        item_id, 6, 1.0, received_at="2030-01-01 10:00:00", expiry_date="2030-12-01", password="secret123"
+        item_id, 6, 1.0, received_at="2030-01-01 10:00:00", expiry_date=(datetime.now() + timedelta(days=3655)).strftime("%Y-%m-%d"), password="secret123"
     )
     conn = db.connect()
     # receive creates matching stock/log invariants

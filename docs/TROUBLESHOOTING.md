@@ -106,7 +106,14 @@ at the current schema on provisioning, and stale ones now self-heal:
   migrates every tenant DB and prints per-tenant results (snapshot first).
 - **Inspect:** `sqlite3 <PM_DATA_DIR>/tenants/<slug>/property_manager.db
   "PRAGMA user_version; SELECT name FROM sqlite_master WHERE type='table';"`
-  or `python3 -m app_core.doctor --all-tenants` (read-only status).
+  or `PYTHONPATH=src python3 -m app_core.doctor --all-tenants` (read-only
+  per-tenant `user_version` + quick_check listing).
+- **Health endpoints vs doctor:** `/healthz`/`/readyz` are app-liveness
+  only (control DB initialized, data dirs writable) — they do **not**
+  probe tenant DBs, so a green `/healthz` never proves a tenant is
+  healthy. Per-tenant truth comes from the doctor: `--all-tenants` to
+  inspect (read-only), `--migrate-tenants` to backfill (writes, with
+  snapshots), or the in-app support report (now tenant-aware).
 - Never fix by copying tables from the control DB or deleting the tenant
   DB; run the migration pass above.
 - Pre-migration snapshots land in `<PM_DATA_DIR>/pre-migration/` (one per
