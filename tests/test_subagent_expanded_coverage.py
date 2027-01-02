@@ -243,7 +243,7 @@ def test_fefo_expiry_warn_block_and_negative_stock_interaction(fresh_db):
         item_id, 2, 1.0, received_at="2025-01-01 10:00:00", expiry_date="2025-01-02", password="secret123"
     )
     good = services.create_inventory_batch(
-        item_id, 3, 1.0, received_at="2025-01-03 10:00:00", expiry_date="2027-01-01", password="secret123"
+        item_id, 3, 1.0, received_at="2025-01-03 10:00:00", expiry_date="2030-01-01", password="secret123"
     )
 
     # warn/block settings: block expired should prevent selling if only expired allocatable? good exists though
