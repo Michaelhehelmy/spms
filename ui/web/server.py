@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -706,24 +707,37 @@ def create_app(*, init_db: bool = True, run_startup: bool = True) -> FastAPI:
         except Exception as exc:
             logger.exception("web_startup_warning_failed error=%s", _safe_detail(exc))
         services.init_db()
-        # Backfill tenant DBs created before recent schema upgrades
-        # (best-effort per tenant; failures logged, never fatal at startup).
+        # Backfill tenant DBs created before recent schema upgrades in a
+        # background sweep (best-effort per tenant; failures logged, never
+        # fatal). Non-blocking: with many tenants the sweep must not delay
+        # the port opening — requests to a still-stale tenant migrate lazily
+        # on first access via db.ensure_current_schema() in middleware, and
+        # both paths serialize on the db lock.
         try:
             if tenant.tenant_host_routing_enabled():
-                _mig_results = tenant.migrate_all_tenants()
-                _applied = [r for r in _mig_results if r.get("status") == "migrated"]
-                if _applied:
-                    logger.info(
-                        "web_startup_tenant_migrations applied=%s",
-                        [r.get("tenant_key") for r in _applied],
-                    )
-                for _r in _mig_results:
-                    if _r.get("status") == "error":
-                        logger.warning(
-                            "web_startup_tenant_migration_failed tenant=%s error=%s",
-                            _r.get("tenant_key"),
-                            _r.get("error"),
-                        )
+
+                def _tenant_migration_sweep() -> None:
+                    try:
+                        _mig_results = tenant.migrate_all_tenants()
+                        _applied = [r for r in _mig_results if r.get("status") == "migrated"]
+                        if _applied:
+                            logger.info(
+                                "web_startup_tenant_migrations applied=%s",
+                                [r.get("tenant_key") for r in _applied],
+                            )
+                        for _r in _mig_results:
+                            if _r.get("status") == "error":
+                                logger.warning(
+                                    "web_startup_tenant_migration_failed tenant=%s error=%s",
+                                    _r.get("tenant_key"),
+                                    _r.get("error"),
+                                )
+                    except Exception:
+                        logger.exception("web_startup_tenant_migrations_failed")
+
+                threading.Thread(
+                    target=_tenant_migration_sweep, name="tenant-migration-sweep", daemon=True
+                ).start()
         except Exception:
             logger.exception("web_startup_tenant_migrations_failed")
         services.set_language(services.get_setting("language", "en"))

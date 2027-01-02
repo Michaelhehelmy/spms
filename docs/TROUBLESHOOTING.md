@@ -109,6 +109,11 @@ at the current schema on provisioning, and stale ones now self-heal:
   or `python3 -m app_core.doctor --all-tenants` (read-only status).
 - Never fix by copying tables from the control DB or deleting the tenant
   DB; run the migration pass above.
+- Pre-migration snapshots land in `<PM_DATA_DIR>/pre-migration/` (one per
+  DB upgrade). They are not auto-pruned; delete older ones per your
+  retention policy. A failed migration leaves the DB at its previous
+  version (per-step rollback) — fix the cause (usually disk/snapshot
+  failure) and re-run; the next request retries automatically.
 
 ## 8) Performance and operational issues (basic)
 

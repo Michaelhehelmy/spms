@@ -219,9 +219,17 @@ current schema when the tenant is provisioned (registration approval calls
 re-migrated by the control DB's startup migration. `db.ensure_current_schema()`
 closes that gap: middleware runs it lazily on the first request to a
 tenant host (cached per process/path afterwards), startup runs
-`tenant.migrate_all_tenants()` for hosted installs, and
+`tenant.migrate_all_tenants()` in a background sweep for hosted installs
+(so startup never blocks on tenant count; the lazy path covers requests
+meanwhile), and
 `PYTHONPATH=src python3 -m app_core.doctor --migrate-tenants` backfills on demand. Every
-upgrade takes the usual pre-migration snapshot of that tenant's DB first.
+upgrade takes the usual pre-migration snapshot of that tenant's DB first
+(snapshots accumulate in `<PM_DATA_DIR>/pre-migration/` — one per DB
+upgrade event; prune manually per your retention policy). Migration is
+failure-safe: the snapshot gate aborts before any DDL, each step runs in
+its own transaction (rollback on error, `user_version` advances only on
+commit), steps are idempotent so a retry resumes, and concurrent
+first-requests serialize on the DB lock (single-worker deployment).
 Diagnostics (`doctor.collect_health`, support report) inspect the
 *effective* (request tenant) DB and report its path, tenant id,
 `user_version`, and missing tables — a stale tenant DB no longer hides

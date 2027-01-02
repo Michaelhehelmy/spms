@@ -127,6 +127,60 @@ def test_doctor_reports_tenant_db_not_control(clean_db):
         assert healed["schema"]["tables"]["ok"] is True
 
 
+def test_snapshot_failure_aborts_before_ddl_and_retry_succeeds(clean_db, monkeypatch):
+    tenant.provision_tenant_data("stalecamp", name="Stale Camp", plan_name="starter")
+    with tenant.tenant_context("stalecamp"):
+        services.add_room("A1", "Deluxe", 100.0)
+        rooms_before = db.query_one("SELECT COUNT(*) FROM rooms")[0]
+    path = _make_stale("stalecamp")
+
+    real_snapshot = doctor.pre_migration_snapshot
+    monkeypatch.setattr(
+        doctor,
+        "pre_migration_snapshot",
+        lambda dest_dir=None: {"ok": False, "path": None, "error": "boom", "backup": {}},
+    )
+    with tenant.tenant_context("stalecamp"):
+        with pytest.raises(RuntimeError, match="Pre-migration snapshot failed"):
+            db.ensure_current_schema()
+    # Untouched: still stale, no partial DDL, data intact.
+    assert db.schema_version_of(path) == 41
+    assert "room_types" not in _tenant_tables("stalecamp")
+    with tenant.tenant_context("stalecamp"):
+        assert db.query_one("SELECT COUNT(*) FROM rooms")[0] == rooms_before
+
+    # Retry with a working snapshot migrates cleanly.
+    monkeypatch.setattr(doctor, "pre_migration_snapshot", real_snapshot)
+    with tenant.tenant_context("stalecamp"):
+        assert db.ensure_current_schema() is True
+        assert db.query_one("SELECT COUNT(*) FROM rooms")[0] == rooms_before
+        assert services.get_room_types() is not None
+    assert db.schema_version_of(path) == db.SCHEMA_VERSION
+    assert "room_types" in _tenant_tables("stalecamp")
+
+
+def test_concurrent_ensure_current_schema_single_flight(clean_db):
+    from concurrent.futures import ThreadPoolExecutor
+
+    tenant.provision_tenant_data("stalecamp", name="Stale Camp", plan_name="starter")
+    with tenant.tenant_context("stalecamp"):
+        services.add_room("A1", "Deluxe", 100.0)
+        rooms_before = db.query_one("SELECT COUNT(*) FROM rooms")[0]
+    path = _make_stale("stalecamp")
+
+    def _ensure() -> bool:
+        with tenant.tenant_context("stalecamp"):
+            return db.ensure_current_schema()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _i: _ensure(), range(16)))
+    assert all(results)
+    assert db.schema_version_of(path) == db.SCHEMA_VERSION
+    assert "room_types" in _tenant_tables("stalecamp")
+    with tenant.tenant_context("stalecamp"):
+        assert db.query_one("SELECT COUNT(*) FROM rooms")[0] == rooms_before
+
+
 def test_schema_version_of_missing_file(clean_db):
     assert db.schema_version_of("/nonexistent/definitely-missing.db") is None
 
